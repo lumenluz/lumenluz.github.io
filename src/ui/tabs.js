@@ -80,15 +80,20 @@ export function walletTab(ctx, refresh, cleanup) {
   requestAnimationFrame(() => { const k = new Constellation(canvas, coins.map((c) => ({ ...c, value: c.lmn })), pick); cleanup.add(() => k.destroy()); });
 
   const phrase = h('div', { class: 'phrase blur' }, ...(wallet.state.phrase || '').split(' ').filter(Boolean).map((w, i) => h('span', {}, h('i', {}, i + 1), w)));
+  // Saldo = o que já é seu + o que chegou e espera bloco (inclui seu troco). Assim quem paga vê
+  // o valor sair e quem recebe vê o valor entrar NA HORA, sem esperar mineração.
   const sub = [];
   if (bal.immature) sub.push(`+${fmtLMN(bal.immature)} amadurecendo`);
-  if (bal.incoming) sub.push(`+${fmtLMN(bal.incoming)} a confirmar`);
+  if (bal.incoming) sub.push(`${fmtLMN(bal.incoming)} a confirmar`);
+  const stuck = chain.mempool.size > 0 && !ctx.net?.running && !(miner?.running);
+  const hint = stuck ? h('button', { class: 'confirm-hint', onclick: () => go('cadeia') }, 'para confirmar: ligue a internet em Cadeia, ou minere neste aparelho') : null;
   return h('div', { class: 'screen wallet' },
     h('div', { class: 'balance' },
-      h('small', {}, 'disponível'),
-      h('b', {}, fmtLMN(bal.spendable, 4)),
+      h('small', {}, 'saldo'),
+      h('b', {}, fmtLMN(bal.spendable + bal.incoming, 4)),
       h('span', {}, `LMN · ${coins.length} ${coins.length === 1 ? 'estrela' : 'estrelas'}`),
-      sub.length ? h('em', { class: 'sub-bal' }, sub.join(' · ')) : null),
+      sub.length ? h('em', { class: 'sub-bal' }, sub.join(' · ')) : null,
+      hint),
     h('div', { class: 'sky' }, canvas,
       coins.length ? null : h('button', { class: 'first-light', onclick: () => go('minerar') }, svgIcon('mine', 22), 'acender a primeira luz'),
       detail),

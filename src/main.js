@@ -37,10 +37,12 @@ document.getElementById('app').append(
 function updateHeader() {
   if (!ctx) return;
   const { chain, wallet } = ctx;
-  balanceEl.textContent = wallet.ready ? `${fmtLMN(wallet.balance(chain).spendable, 2)} LMN` : '';
+  const bal = wallet.ready ? wallet.balance(chain) : null;
+  balanceEl.textContent = bal ? `${fmtLMN(bal.spendable + bal.incoming, 2)} LMN${bal.incoming ? ' ·' : ''}` : '';
+  balanceEl.title = bal?.incoming ? `${fmtLMN(bal.incoming)} LMN a confirmar (esperando bloco)` : '';
   const ns = ctx.netStatus;
   const on = ns?.running;
-  heightEl.replaceChildren(h('i'), `${NET.id} · #${chain.height.toLocaleString('pt-BR')}${on ? ` · internet ${ns.connected}/${ns.relays.length}` : ' · offline'}`);
+  heightEl.replaceChildren(h('i'), h('span', { class: 'net-id' }, `${NET.id} · `), `#${chain.height.toLocaleString('pt-BR')}`, h('span', {}, on ? ` · internet ${ns.connected}/${ns.relays.length}` : ' · offline'));
   heightEl.className = `net ${on && ns.connected ? 'live' : on ? '' : 'off'}`;
   heightEl.title = on ? 'Sincronizando pela internet (relays Nostr). Tudo o que chega é validado neste aparelho.' : 'Internet desligada no LUMEN — sincronize por som, luz, texto ou arquivo';
 }
@@ -74,7 +76,10 @@ addEventListener('lumen:go', (e) => show(e.detail));
   const kv = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* ok */ } } };
   ctx = { chain, wallet, netStatus: null };
   ctx.net = new NostrSync(chain, { store: kv, onStatus: (st) => { ctx.netStatus = st; updateHeader(); dispatchEvent(new CustomEvent('lumen:net', { detail: st })); } });
-  if (kv.get('lumen.net.on') === '1') ctx.net.start();
+  // v0.2.8: internet LIGADA por padrão na rede de teste (sem ela o pagamento offline nunca chega
+  // a quem minera). Liga uma vez inclusive em quem tinha desligado; depois vale a escolha da pessoa.
+  if (kv.get('lumen.net.v') !== '2') { kv.set('lumen.net.on', '1'); kv.set('lumen.net.v', '2'); }
+  if (kv.get('lumen.net.on') !== '0') ctx.net.start();
   let timer = 0;
   // Avisos da carteira: pagamento que chega (pendente ou já dentro de um bloco) e confirmação.
   const seenRecv = new Set();

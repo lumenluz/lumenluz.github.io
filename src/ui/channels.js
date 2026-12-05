@@ -43,7 +43,11 @@ export function makeTransmitter(packet, { filename = 'lumen' } = {}) {
 
   const renderSom = () => {
     const info = h('div', { class: 'meta' });
-    const upd = () => { info.textContent = `${packet.length} B · ${bitrate(profile)} bit/s · ${fmtDuration(estimateSeconds(packet.length, profile))}`; };
+    const upd = () => {
+      const sec = estimateSeconds(packet.length, profile);
+      info.textContent = `${packet.length} B · ${bitrate(profile)} bit/s · ${fmtDuration(sec)}${sec > 45 ? ' · longo para som: prefira Luz' : ''}`;
+      info.classList.toggle('warn', sec > 45);
+    };
     upd();
     const ring = h('button', { class: 'emit', title: 'Tocar' }, h('i', { class: 'emit-ring' }), h('i', { class: 'emit-core' }, svgIcon('play', 26)));
     ring.onclick = async () => {

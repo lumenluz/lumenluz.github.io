@@ -75,10 +75,14 @@ export class MicReceiver {
   constructor(handlers) { this.h = handlers; this.running = false; }
 
   async start(profileId = 'auto') {
+    // iPhone/Safari: o áudio só liga dentro do toque da pessoa. Acordar o contexto ANTES de
+    // pedir o microfone (o pedido de permissão quebra o "dentro do toque").
+    const ctx = audioContext();
+    const woke = ctx.state === 'suspended' ? ctx.resume() : null;
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
     });
-    const ctx = audioContext();
+    await woke;
     if (ctx.state === 'suspended') await ctx.resume();
     this.stream = stream;
     this.source = ctx.createMediaStreamSource(stream);
@@ -94,6 +98,9 @@ export class MicReceiver {
       this.node = new AudioWorkletNode(ctx, 'lumen-tap');
       this.node.port.onmessage = (e) => feed(e.data);
       this.source.connect(this.node);
+      // Safari só processa nós ligados à saída: liga num ganho zero (não toca nada).
+      this.mute = ctx.createGain(); this.mute.gain.value = 0;
+      this.node.connect(this.mute); this.mute.connect(ctx.destination);
     } catch {
       // Fallback para navegadores antigos.
       this.node = ctx.createScriptProcessor(2048, 1, 1);
@@ -109,7 +116,7 @@ export class MicReceiver {
 
   stop() {
     this.running = false;
-    try { this.source?.disconnect(); this.node?.disconnect(); } catch { /* ok */ }
+    try { this.source?.disconnect(); this.node?.disconnect(); this.mute?.disconnect(); } catch { /* ok */ }
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
   }

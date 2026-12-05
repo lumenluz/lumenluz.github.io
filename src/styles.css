@@ -51,7 +51,7 @@ code, .mono { font-family: var(--mono); }
 .dock-btn:hover { color: var(--ink); }
 .dock-btn.on { color: var(--amber2); background: radial-gradient(circle at 50% 30%, rgba(255, 181, 71, 0.22), transparent 70%); }
 .dock-btn.on .ico { filter: drop-shadow(0 0 8px var(--amber)); }
-@media (max-width: 520px) { .dock { left: 10px; right: 10px; transform: none; justify-content: space-between; } .dock-btn { width: auto; flex: 1; } .net { display: none; } }
+@media (max-width: 520px) { .dock { left: 10px; right: 10px; transform: none; justify-content: space-between; } .dock-btn { width: auto; flex: 1; } .net { letter-spacing: 0.08em; font-size: 9.5px; } .net-id { display: none; } }
 
 /* ---------------- telas ---------------- */
 .enter { animation: enter 0.35s var(--ease); }
@@ -328,3 +328,7 @@ textarea.code { font: 12px/1.6 var(--mono); word-break: break-all; resize: verti
 .pay-state i.wait { border-color: var(--amber2); animation: blink 1.6s ease-in-out infinite; }
 .pay-state i.off { background: transparent; }
 @keyframes blink { 50% { opacity: 0.3; } }
+
+/* v0.2.8 */
+.confirm-hint { display: block; margin: 10px auto 0; padding: 6px 14px; border-radius: 999px; border: 1px solid rgba(255, 181, 71, 0.35); background: transparent; color: var(--amber2); font: 11px var(--mono); letter-spacing: 0.04em; cursor: pointer; }
+.meta.warn { color: var(--amber2); }
