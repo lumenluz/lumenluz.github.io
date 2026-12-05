@@ -38,6 +38,7 @@ export class Chain {
     this.pendingTx = new Map(); // txid hex → bytes (esperando a cadeia chegar)
     this.listeners = new Set();
     this.seq = 0;
+    this._lock = Promise.resolve();
   }
 
   onChange(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
@@ -126,7 +127,16 @@ export class Chain {
    * Recebe um bloco de qualquer origem (mineração, som, luz, arquivo, rede).
    * Retorna { status: 'aceito'|'duplicado'|'órfão'|'inválido', reason?, hex, tipChanged }
    */
-  async addBlock(bytes, { trusted = false, save = true, quiet = false } = {}) {
+  async addBlock(bytes, opts = {}) { return this._serial(() => this._addBlock(bytes, opts)); }
+
+  /** Uma alteração por vez: mineração, som, arquivo e internet podem chegar ao mesmo tempo. */
+  _serial(fn) {
+    const run = this._lock.then(fn, fn);
+    this._lock = run.catch(() => {});
+    return run;
+  }
+
+  async _addBlock(bytes, { trusted = false, save = true, quiet = false } = {}) {
     if (bytes.length > this.net.maxBlockBytes) return { status: 'inválido', reason: 'bloco grande demais' };
     let blk;
     try { blk = decodeBlock(bytes); } catch (e) { return { status: 'inválido', reason: e.message }; }
@@ -176,7 +186,7 @@ export class Chain {
     const waiting = this.orphans.get(hex);
     if (waiting) {
       this.orphans.delete(hex);
-      for (const b of waiting) await this.addBlock(b, { trusted, save, quiet: true });
+      for (const b of waiting) await this._addBlock(b, { trusted, save, quiet: true });
     }
     if (!quiet) this._emit({ type: 'block', hex, tipChanged });
     return result;
@@ -301,7 +311,7 @@ export class Chain {
     this._disconnected = [];
     this.mempool.clear();
     this.pendingTx.clear();
-    for (const b of again) await this.addTx(b, { quiet: true, noRetry: true });
+    for (const b of again) await this._addTx(b, { quiet: true, noRetry: true });
     await this._retryPending();
   }
 
@@ -312,7 +322,7 @@ export class Chain {
       progress = false;
       for (const [h, b] of [...this.pendingTx]) {
         this.pendingTx.delete(h);
-        const r = await this.addTx(b, { quiet: true, noRetry: true });
+        const r = await this._addTx(b, { quiet: true, noRetry: true });
         if (r.status === 'aceita') progress = true;
       }
     }
@@ -338,7 +348,9 @@ export class Chain {
    * Recebe uma transação avulsa (pagamento por som/luz/texto).
    * status: 'aceita' | 'duplicada' | 'confirmada' | 'pendente' | 'conflito' | 'inválida'
    */
-  async addTx(bytes, { quiet = false, noRetry = false } = {}) {
+  async addTx(bytes, opts = {}) { return this._serial(() => this._addTx(bytes, opts)); }
+
+  async _addTx(bytes, { quiet = false, noRetry = false } = {}) {
     let tx;
     try { ({ tx } = decodeTx(bytes)); } catch (e) { return { status: 'inválida', reason: e.message }; }
     if (tx.coinbase) return { status: 'inválida', reason: 'coinbase só existe dentro de bloco' };

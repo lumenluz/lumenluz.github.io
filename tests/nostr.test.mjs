@@ -1,0 +1,167 @@
+// Testes da sincronização opcional por relays Nostr, com um relay simulado em memória
+// (o comportamento segue o NIP-01: EVENT, REQ com filtros kinds/#t/#x/limit, EOSE, assinaturas).
+// Rode com: node tests/nostr.test.mjs
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { Chain, memoryChainStore } from '../src/core/chain.js';
+import { KeyWallet, memoryKeyStore } from '../src/core/keys.js';
+import { NETWORKS, COIN } from '../src/core/params.js';
+import { encodeBlock, hashMeetsTarget } from '../src/core/block.js';
+import { NostrSync, makeEvent, KIND_BLOCK } from '../src/transport/nostr.js';
+import { sha256 } from '../src/core/hash.js';
+import { toHex, fromHex, textEncoder } from '../src/core/bytes.js';
+
+globalThis.nobleSchnorr = new Function(`${readFileSync(new URL('../src/vendor/noble-schnorr.js', import.meta.url), 'utf8')}; return nobleSchnorr;`)();
+const NET = { ...NETWORKS.teste, powLimitBits: 8, coinbaseMaturity: 3 };
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+
+/** Relay em memória, como um relay Nostr real: guarda eventos e repassa para assinaturas abertas. */
+class FakeRelay {
+  constructor() { this.events = []; this.clients = new Set(); this.online = true; }
+  match(f, ev) {
+    if (f.kinds && !f.kinds.includes(ev.kind)) return false;
+    for (const [k, vals] of Object.entries(f)) {
+      if (!k.startsWith('#')) continue;
+      const first = ev.tags.find((t) => t[0] === k.slice(1));
+      if (!first || !vals.includes(first[1])) return false;
+    }
+    return true;
+  }
+  async handle(ws, msg) {
+    if (msg[0] === 'EVENT') {
+      const ev = msg[1];
+      const id = toHex(await sha256(textEncoder.encode(JSON.stringify([0, ev.pubkey, ev.created_at, ev.kind, ev.tags, ev.content]))));
+      const ok = id === ev.id && globalThis.nobleSchnorr.schnorr.verify(fromHex(ev.sig), fromHex(ev.id), fromHex(ev.pubkey));
+      ws._recv(['OK', ev.id, ok, ok ? '' : 'invalid: assinatura']);
+      if (!ok) return;
+      this.events.push(ev);
+      for (const c of this.clients) for (const [sid, f] of c.subs) if (this.match(f, ev)) c._recv(['EVENT', sid, ev]);
+    }
+    if (msg[0] === 'REQ') {
+      const [, sid, f] = msg;
+      ws.subs.set(sid, f);
+      const found = this.events.filter((e) => this.match(f, e)).reverse().slice(0, f.limit ?? 1e9);
+      for (const e of found) ws._recv(['EVENT', sid, e]);
+      ws._recv(['EOSE', sid]);
+    }
+  }
+}
+
+function fakeWebSocket(relay) {
+  return class {
+    constructor(url) {
+      this.url = url; this.subs = new Map();
+      setTimeout(() => { if (!relay.online) { this.onerror?.(); this.onclose?.(); return; } relay.clients.add(this); this.onopen?.(); }, 1);
+    }
+    send(s) { setTimeout(() => relay.handle(this, JSON.parse(s)), 1); }
+    _recv(m) { setTimeout(() => this.onmessage?.({ data: JSON.stringify(m) }), 1); }
+    close() { relay.clients.delete(this); this.onclose?.(); }
+  };
+}
+
+function kv() { const m = new Map(); return { get: (k) => m.get(k) ?? null, set: (k, v) => m.set(k, v) }; }
+
+async function device(name, relay, offset = 0) {
+  const d = { name, now: NET.genesisTime + 60 + offset };
+  d.chain = await new Chain(memoryChainStore(), { net: NET, clock: () => d.now }).init();
+  d.wallet = new KeyWallet(memoryKeyStore());
+  await d.wallet.createNew();
+  d.sync = new NostrSync(d.chain, { relays: ['wss://falso'], WebSocketImpl: fakeWebSocket(relay), store: kv(), gapMs: 2 });
+  return d;
+}
+
+async function mine(d, n = 1) {
+  for (let k = 0; k < n; k++) {
+    d.now += 60;
+    const tpl = await d.chain.template(await d.wallet.minerAddress());
+    const hb = tpl.headerBytes.slice();
+    for (let nonce = 0; ; nonce++) {
+      hb[79] = (nonce >>> 8) & 255; hb[80] = nonce & 255;
+      if (hashMeetsTarget(new Uint8Array(await crypto.subtle.digest('SHA-256', hb)), tpl.target)) {
+        const r = await d.chain.addBlock(encodeBlock({ ...tpl.header, nonce: hb.slice(73, 81) }, tpl.txs));
+        assert.equal(r.status, 'aceito');
+        break;
+      }
+    }
+  }
+}
+
+async function settle(devs, ms = 2500) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    await tick(50);
+    if (devs.every((d) => d.chain.tipHex === devs[0].chain.tipHex) && devs.every((d) => !d.sync.queue.length)) { await tick(100); return; }
+  }
+}
+
+let passed = 0;
+async function test(name, fn) { const t0 = performance.now(); await fn(); passed++; console.log(`  ✓ ${name} (${(performance.now() - t0).toFixed(0)} ms)`); }
+
+console.log('LUMEN — testes da sincronização por relays Nostr (relay simulado)');
+
+await test('evento assinado conforme NIP-01 / BIP-340 e aceito pelo relay', async () => {
+  const sk = new Uint8Array(32); sk[31] = 3;
+  const ev = await makeEvent(sk, KIND_BLOCK, [['t', 'x']], 'abc', 1700000000);
+  assert.equal(ev.pubkey, 'f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9');
+  assert.ok(globalThis.nobleSchnorr.schnorr.verify(fromHex(ev.sig), fromHex(ev.id), fromHex(ev.pubkey)));
+});
+
+const relay = new FakeRelay();
+const A = await device('A', relay), B = await device('B', relay, 5), C = await device('C', relay, 9);
+
+await test('blocos minerados se espalham pela internet automaticamente', async () => {
+  for (const d of [A, B, C]) d.sync.start();
+  await tick(20);
+  await mine(A, 5);
+  await settle([A, B, C]);
+  assert.equal(B.chain.height, 5); assert.equal(C.chain.tipHex, A.chain.tipHex);
+});
+
+await test('pagamento publicado chega à mempool dos outros', async () => {
+  const [to] = await B.wallet.receiveAddresses(B.chain, 1);
+  const { bytes, txidHex } = await A.wallet.pay(A.chain, to, 10 * COIN, 1000);
+  await A.chain.addTx(bytes);
+  await settle([A, B, C], 600);
+  assert.ok(B.chain.mempool.has(txidHex) && C.chain.mempool.has(txidHex));
+  await mine(C, 1);
+  await settle([A, B, C]);
+  assert.ok(B.chain.txLoc.has(txidHex), 'confirmado no bloco minerado por C');
+});
+
+await test('aparelho que ficou offline minera sozinho e reconcilia ao voltar', async () => {
+  C.sync.stop();
+  await mine(C, 4); await mine(A, 2);
+  await settle([A, B], 1500);
+  assert.notEqual(C.chain.tipHex, A.chain.tipHex);
+  C.sync.start();
+  await settle([A, B, C], 4000);
+  assert.equal(A.chain.tipHex, C.chain.tipHex);
+  assert.equal(B.chain.tipHex, C.chain.tipHex);
+  console.log(`      convergiram na altura ${A.chain.height} (galho de C, mais pesado)`);
+});
+
+await test('aparelho novo com relay que só devolve os últimos blocos pede os pais pelo hash', async () => {
+  const D = await device('D', relay, 3);
+  // relay limita a resposta inicial: o resto vem pelos pedidos de pai (#x)
+  const orig = relay.handle.bind(relay);
+  relay.handle = (ws, msg) => { if (msg[0] === 'REQ' && msg[1] === 'lumen') msg[2].limit = 2; return orig(ws, msg); };
+  D.sync.start();
+  await settle([A, D], 6000);
+  relay.handle = orig;
+  assert.equal(D.chain.tipHex, A.chain.tipHex);
+});
+
+await test('relay mentiroso não engana: bloco adulterado é recusado', async () => {
+  const E = await device('E', relay, 1);
+  const tip = A.chain.tip;
+  const bad = tip.bytes.slice(); bad[bad.length - 1] ^= 1; // muda o último byte (saída da coinbase)
+  const ev = await makeEvent(new Uint8Array(32).fill(7), KIND_BLOCK, [['t', E.sync.tag], ['x', 'f'.repeat(64)]], Buffer.from(bad).toString('base64'));
+  relay.events.push(ev);
+  E.sync.start();
+  await settle([A, E], 4000);
+  assert.equal(E.chain.tipHex, A.chain.tipHex, 'ignorou o falso e ficou com a cadeia verdadeira');
+});
+
+for (const d of [A, B, C]) d.sync.destroy();
+console.log(`\n${passed} testes passaram.`);
+process.exit(0);

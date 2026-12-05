@@ -21,7 +21,7 @@ Uma blockchain pós-quântica que roda inteira no navegador — mineração, car
 | Fase | O que entrega | Situação |
 |---|---|---|
 | v0.1 | Notas offline por som e luz (protótipo) | ✅ concluída — commit `207d956` |
-| **1 · Cadeia de Luz em teste** | Blocos, troco, emissão com halving, dificuldade LWMA, sincronização por som/luz/texto/arquivo | 🟡 **núcleo pronto e portão aprovado nos testes**; falta a sincronização opcional por relays Nostr |
+| **1 · Cadeia de Luz em teste** | Blocos, troco, emissão com halving, dificuldade LWMA, sincronização por som/luz/texto/arquivo e internet opcional (Nostr) | 🟡 **tudo entregue e portão aprovado nos testes automáticos**; falta confirmar com 3 aparelhos reais |
 | 2 · Notas de Luz com caução | Pagamento offline com garantia que indeniza a vítima de gasto duplo | ⏳ |
 | 3 · Mineração justa e app | Argon2id (celular compete com GPU), senha na semente | ⏳ |
 | 4 · Auditoria e rede de teste pública | Auditoria externa, recompensa por falhas | ⏳ |
@@ -79,8 +79,14 @@ npm run dev     # http://localhost:5173
 - Pacotes viajam por **som** (modem 17-FSK diferencial, até 160 bit/s, tolera fita K7 ±3%), **luz** (QR animado), **texto** ou **arquivo `.lumen`**.
 - Transações também viajam sozinhas: quem recebe confere a assinatura na hora e guarda até entrar num bloco.
 
+### Internet opcional (relays Nostr)
+- Desligada por padrão. Ligada na tela **Cadeia**, blocos e transações viajam por 3 relays públicos do protocolo [Nostr](https://github.com/nostr-protocol/nips/blob/master/01.md) (`relay.damus.io`, `nos.lol`, `relay.primal.net`).
+- **O LUMEN não confia nos relays:** tudo que chega por eles passa pela mesma validação completa. Relay que mente ou some só atrasa a sincronização.
+- Blocos sem pai são completados de trás para frente, pedindo o pai pelo hash.
+- A assinatura Schnorr (secp256k1) exigida pelo Nostr usa uma chave aleatória só de transporte, sem ligação com a carteira. As moedas continuam protegidas só pelo W-OTS+ pós-quântico.
+
 ### Armazenamento e auditoria
-- Blocos no **IndexedDB**, chaves no `localStorage`. Nada sai do aparelho: o HTML declara `connect-src 'none'`.
+- Blocos no **IndexedDB**, chaves no `localStorage`. O HTML só permite conexão com os 3 relays acima (`connect-src`), e só quando você liga a internet. A frase-semente e as chaves nunca saem do aparelho.
 - `npm run build` imprime o SHA-256 do `lumen.html` — builds do mesmo commit geram o mesmo hash.
 
 ## Limites honestos
@@ -91,16 +97,17 @@ npm run dev     # http://localhost:5173
 4. **Minerar isolado** por muito tempo forma um galho que perde quando você sincroniza.
 5. **Mineração ainda é SHA-256:** GPU e máquinas dedicadas têm vantagem enorme. Argon2id é a Fase 3.
 6. **A semente fica sem senha** no navegador (Fase 3). Guarde a frase no papel.
-7. **Não auditado.**
+7. **Com a internet ligada, os relays veem seu IP** e os blocos e transações que você publica (que já são públicos por natureza).
+8. **Não auditado.**
 
 ## Estrutura
 
 ```
 src/core/      params · bytes · hash · seed · wots · address · tx · block · chain · keys · store · packets · miner
-src/transport/ modem (17-FSK) · audio (Web Audio) · optical (QR animado + texto)
+src/transport/ modem (17-FSK) · audio (Web Audio) · optical (QR animado + texto) · nostr (internet opcional)
 src/ui/        dom · visual (cosmos, constelação, orbe) · channels · tabs
 scripts/       build-standalone (HTML único + PWA) · serve
-tests/         chain.test.mjs (inclui o portão da Fase 1) · modem.test.mjs
+tests/         chain.test.mjs (inclui o portão da Fase 1) · nostr.test.mjs · modem.test.mjs
 docs/          PROTOCOL.md
 ```
 

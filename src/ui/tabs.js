@@ -385,6 +385,27 @@ export function chainTab(ctx, refresh, cleanup) {
     detail.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  // ---- internet opcional (relays Nostr)
+  const netBox = h('div', { class: 'panel net-panel' });
+  const renderNet = () => {
+    const st = ctx.netStatus || { running: false, relays: [], received: 0, published: 0, connected: 0 };
+    const sw = h('button', { class: `switch ${st.running ? 'on' : ''}`, title: 'Liga ou desliga a sincronização pela internet', onclick: () => {
+      if (ctx.net.running) { ctx.net.stop(); localStorage.setItem('lumen.net.on', '0'); }
+      else { ctx.net.start(); localStorage.setItem('lumen.net.on', '1'); }
+      renderNet();
+    } }, h('i'));
+    netBox.replaceChildren(
+      h('div', { class: 'row between' }, h('p', { class: 'cue' }, 'internet · opcional'), sw),
+      st.running
+        ? h('div', { class: 'relays' }, ...st.relays.map((r) => h('div', { class: `relay ${r.state}` }, h('i'), h('code', {}, r.url.replace('wss://', '')), h('span', {}, r.state))),
+          h('div', { class: 'meta' }, `${st.received} recebidos · ${st.published} publicados · tudo validado aqui`))
+        : h('p', { class: 'whisper' }, 'desligada · o LUMEN funciona sem internet'));
+  };
+  const onNet = () => renderNet();
+  addEventListener('lumen:net', onNet);
+  cleanup.add(() => removeEventListener('lumen:net', onNet));
+  renderNet();
+
   // ---- sincronização: "meu ponto" ↔ blocos que faltam
   let syncTx = null;
   const renderSync = () => {
@@ -439,6 +460,7 @@ export function chainTab(ctx, refresh, cleanup) {
   return h('div', { class: 'screen chain' },
     h('h2', { class: 'title' }, 'cadeia de luz'),
     stats,
+    netBox,
     syncBox,
     h('div', { class: 'panel' }, h('p', { class: 'cue' }, 'últimos blocos'), list),
     detail);

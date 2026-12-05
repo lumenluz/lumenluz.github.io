@@ -6,6 +6,7 @@ import { Chain, memoryChainStore } from './core/chain.js';
 import { indexedDbChainStore } from './core/store.js';
 import { KeyWallet, localKeyStore } from './core/keys.js';
 import { NET, fmtLMN } from './core/params.js';
+import { NostrSync } from './transport/nostr.js';
 
 const TABS = [
   { id: 'luz', label: 'Luz', icon: 'wallet', view: walletTab },
@@ -37,9 +38,11 @@ function updateHeader() {
   if (!ctx) return;
   const { chain, wallet } = ctx;
   balanceEl.textContent = wallet.ready ? `${fmtLMN(wallet.balance(chain).spendable, 2)} LMN` : '';
-  heightEl.replaceChildren(h('i'), `${NET.id} · #${chain.height.toLocaleString('pt-BR')}`);
-  heightEl.className = `net ${navigator.onLine ? '' : 'off'}`;
-  heightEl.title = navigator.onLine ? 'Com rede — o LUMEN não a usa (CSP connect-src none)' : 'Sem rede — o LUMEN não precisa dela';
+  const ns = ctx.netStatus;
+  const on = ns?.running;
+  heightEl.replaceChildren(h('i'), `${NET.id} · #${chain.height.toLocaleString('pt-BR')}${on ? ` · internet ${ns.connected}/${ns.relays.length}` : ' · offline'}`);
+  heightEl.className = `net ${on && ns.connected ? 'live' : on ? '' : 'off'}`;
+  heightEl.title = on ? 'Sincronizando pela internet (relays Nostr). Tudo o que chega é validado neste aparelho.' : 'Internet desligada no LUMEN — sincronize por som, luz, texto ou arquivo';
 }
 
 function render() {
@@ -69,7 +72,10 @@ addEventListener('lumen:go', (e) => show(e.detail));
   try { store = indexedDbChainStore(`lumen-${NET.id}`); await store.loadBlocks(); } catch { store = memoryChainStore(); }
   const chain = await new Chain(store).init();
   const wallet = new KeyWallet(localKeyStore());
-  ctx = { chain, wallet };
+  const kv = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* ok */ } } };
+  ctx = { chain, wallet, netStatus: null };
+  ctx.net = new NostrSync(chain, { store: kv, onStatus: (st) => { ctx.netStatus = st; updateHeader(); dispatchEvent(new CustomEvent('lumen:net', { detail: st })); } });
+  if (kv.get('lumen.net.on') === '1') ctx.net.start();
   let timer = 0;
   chain.onChange(() => {
     updateHeader();

@@ -82,3 +82,13 @@ perfis   rápido 25 ms/símbolo · normal 40 ms · robusto 80 ms  (o receptor de
 QR       "LQ:" ‖ base64(índice u8 ‖ total u8 ‖ CRC-32(pacote) ‖ fatia ≤ 120 B)
 texto    "lumen:" ‖ base64(pacote ‖ CRC-32)
 ```
+
+## 8. Internet opcional (Nostr, NIP-01)
+
+```
+kind 4747 BLOCO      tags ["t","lumen-teste-1"], ["x", hash do bloco], ["h", altura]   content = base64(BLOCO)
+kind 4748 TRANSAÇÃO  tags ["t","lumen-teste-1"], ["x", txid]                           content = base64(TX)
+assinar   id = H(JSON [0, pubkey, created_at, kind, tags, content]); sig = Schnorr BIP-340 (chave só de transporte)
+receber   REQ {kinds:[4747,4748], "#t":["lumen-teste-1"], limit:500}; bloco sem pai → REQ {kinds:[4747], "#t":[…], "#x":[hash do pai]}
+```
+Ao terminar a resposta inicial (EOSE), o aparelho publica os últimos 30 blocos da sua cadeia principal que ainda não publicou.
