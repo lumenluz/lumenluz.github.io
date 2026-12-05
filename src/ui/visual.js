@@ -96,30 +96,31 @@ export class Cosmos {
 }
 
 // =====================================================================
-// CONSTELAÇÃO — cada nota sua é uma estrela. Brilho = valor. Posição = ID.
+// CONSTELAÇÃO — cada moeda sua é uma estrela: um ponto de luz, como no céu. Posição = ID.
 // =====================================================================
 export class Constellation {
   constructor(canvas, notes, onPick) {
     this.c = canvas; this.notes = notes; this.onPick = onPick; this.sel = null; this.t = 0;
     this.stars = notes.map((n) => {
       const rnd = seeded(fromHex(n.id.slice(0, 8)));
-      // estrelas pendentes (a confirmar) aparecem apagadas
-      return { n, a: rnd() * Math.PI * 2, d: 0.3 + rnd() * 0.7, size: 3 + Math.log2(n.value + 1) * 2, ph: rnd() * 6.28 };
-    }).sort((x, y) => x.a - y.a);
+      const lmn = n.lmn ?? n.value / 1e8;
+      // Estrela de verdade: um ponto. 1 LMN ≈ 0,6 px · 50 LMN ≈ 1,1 px · 1000 LMN ≈ 1,6 px.
+      return { n, a: rnd() * Math.PI * 2, d: Math.sqrt(0.04 + rnd() * 0.96), r: 0.5 + 0.36 * Math.log10(1 + lmn), ph: rnd() * 6.28, tw: 0.4 + rnd() * 0.8 };
+    });
     canvas.addEventListener('click', (e) => this._click(e));
     this._raf = requestAnimationFrame(() => this._draw());
   }
 
   _pos(s, w, h) {
-    const R = Math.min(w, h) * 0.46;
-    const a = s.a + this.t * 0.0004;
-    return [w / 2 + Math.cos(a) * R * s.d, h / 2 + Math.sin(a) * R * s.d * 0.62];
+    const R = Math.min(w, h) * 0.48;
+    const a = s.a + this.t * 0.00015; // deriva quase imperceptível, como o céu
+    return [w / 2 + Math.cos(a) * R * s.d * (w > h ? w / h : 1) * 0.9, h / 2 + Math.sin(a) * R * s.d * 0.9];
   }
 
   _click(e) {
     const r = this.c.getBoundingClientRect();
     const x = e.clientX - r.left, y = e.clientY - r.top;
-    let best = null, bd = 28;
+    let best = null, bd = 22;
     for (const s of this.stars) { const [sx, sy] = this._pos(s, r.width, r.height); const d = Math.hypot(sx - x, sy - y); if (d < bd) { bd = d; best = s; } }
     this.sel = best; this.onPick?.(best?.n || null);
   }
@@ -132,28 +133,17 @@ export class Constellation {
     g.setTransform(d, 0, 0, d, 0, 0);
     g.clearRect(0, 0, w, h);
     if (!REDUCED()) this.t++;
-    const pts = this.stars.map((s) => this._pos(s, w, h));
-    // elos de luz entre as estrelas
-    if (pts.length > 1) {
-      g.strokeStyle = 'rgba(255,190,110,0.14)'; g.lineWidth = 0.7;
-      g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
-      if (pts.length > 2) g.closePath();
-      g.stroke();
+    for (const s of this.stars) {
+      const [x, y] = this._pos(s, w, h);
+      // cintilar: só o brilho oscila, de leve; o tamanho não muda
+      const tw = 0.72 + 0.28 * Math.sin(this.t * 0.02 * s.tw + s.ph);
+      const alpha = (s.n.dim ? 0.35 : 1) * tw;
+      const gr = g.createRadialGradient(x, y, 0, x, y, s.r * 3.2);
+      gr.addColorStop(0, `rgba(255,236,205,${0.22 * alpha})`); gr.addColorStop(1, 'rgba(255,236,205,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(x, y, s.r * 3.2, 0, 6.283); g.fill();
+      g.fillStyle = `rgba(255,250,240,${alpha})`; g.beginPath(); g.arc(x, y, s.r, 0, 6.283); g.fill();
+      if (this.sel === s) { g.strokeStyle = 'rgba(126,240,255,0.55)'; g.lineWidth = 0.6; g.beginPath(); g.arc(x, y, 7, 0, 6.283); g.stroke(); }
     }
-    this.stars.forEach((s, i) => {
-      const [x, y] = pts[i];
-      const pulse = 1 + 0.18 * Math.sin(this.t * 0.03 + s.ph);
-      const R = s.size * pulse;
-      g.globalAlpha = s.n.dim ? 0.4 : 1;
-      const gr = g.createRadialGradient(x, y, 0, x, y, R * 7);
-      gr.addColorStop(0, 'rgba(255,214,150,0.55)'); gr.addColorStop(1, 'transparent');
-      g.fillStyle = gr; g.beginPath(); g.arc(x, y, R * 7, 0, 6.283); g.fill();
-      g.fillStyle = '#fff6e2'; g.beginPath(); g.arc(x, y, R * 0.7, 0, 6.283); g.fill();
-      g.strokeStyle = 'rgba(255,230,190,0.35)'; g.lineWidth = 0.6;
-      g.beginPath(); g.moveTo(x - R * 3.2, y); g.lineTo(x + R * 3.2, y); g.moveTo(x, y - R * 3.2); g.lineTo(x, y + R * 3.2); g.stroke();
-      if (this.sel === s) { g.strokeStyle = 'rgba(126,240,255,0.9)'; g.lineWidth = 1; g.beginPath(); g.arc(x, y, R * 4 + 4, 0, 6.283); g.stroke(); }
-      g.globalAlpha = 1;
-    });
     this._raf = requestAnimationFrame(() => this._draw());
   }
 
