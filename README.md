@@ -8,7 +8,7 @@ Uma blockchain pós-quântica que roda inteira no navegador — mineração, car
 
 `HTML + CSS + JavaScript puro` · `Web Crypto API` · `Web Audio API` · `zero servidores` · `um único arquivo HTML`
 
-**[Abrir o LUMEN](https://bjotamusic-svg.github.io/lumen/)** · [Plano da v2](https://claude.ai/artifact/DbaFevK9Rr18onNWSCvZpK) · [Protocolo byte a byte](docs/PROTOCOL.md)
+**[Abrir o LUMEN](https://lumenluz.github.io/)** · [Plano da v2](https://claude.ai/artifact/DbaFevK9Rr18onNWSCvZpK) · [Protocolo byte a byte](docs/PROTOCOL.md)
 
 </div>
 
@@ -31,12 +31,12 @@ Uma blockchain pós-quântica que roda inteira no navegador — mineração, car
 
 ## Testar agora
 
-**No navegador:** abra **https://bjotamusic-svg.github.io/lumen/** (no celular, *Adicionar à tela de início* para usar em modo avião), ou dê duplo clique em `dist/lumen.html`.
+**No navegador:** abra **https://lumenluz.github.io/** (no celular, *Adicionar à tela de início* para usar em modo avião), ou dê duplo clique em `dist/lumen.html`.
 
 **Pelo código** (Node.js 20+, sem `npm install` — não há dependências):
 
 ```bash
-git clone https://github.com/bjotamusic-svg/lumen.git && cd lumen
+git clone https://github.com/lumenluz/lumenluz.github.io.git && cd lumenluz.github.io
 npm test        # cadeia (inclui o portão da Fase 1) + modem acústico
 npm run build   # dist/lumen.html (arquivo único) + versão PWA
 npm run dev     # http://localhost:5173
