@@ -158,6 +158,34 @@ export class KeyWallet {
     return { bytes, txidHex };
   }
 
+  /**
+   * Histórico da carteira, lido da cadeia: minerado, recebido e enviado (mais os pendentes).
+   * Cada item: { kind, value, fee?, height|null, time, txid, confirmations }
+   */
+  history(chain, limit = 60) {
+    const out = [];
+    const classify = (t, height, time) => {
+      let inMine = 0, outMine = 0, outOther = 0;
+      if (!t.tx.coinbase) {
+        for (const inp of t.tx.inputs) {
+          const o = chain.allOutputs.get(toHex(inp.prevTxid))?.[inp.prevIndex];
+          if (o && this.isMine(toHex(o.addr))) inMine += o.value;
+        }
+      }
+      for (const o of t.tx.outputs) { if (this.isMine(toHex(o.addr))) outMine += o.value; else outOther += o.value; }
+      const base = { height, time, txid: t.txidHex, confirmations: height == null ? 0 : chain.height - height + 1 };
+      if (t.tx.coinbase) { if (outMine) out.push({ ...base, kind: 'minerado', value: outMine }); return; }
+      if (inMine) out.push({ ...base, kind: 'enviado', value: outOther, fee: inMine - outMine - outOther });
+      else if (outMine) out.push({ ...base, kind: 'recebido', value: outMine });
+    };
+    for (const m of chain.mempool.values()) classify(m, null, Math.floor(m.t / 1000));
+    for (let h = chain.height; h >= 1 && out.length < limit; h--) {
+      const e = chain.entryAt(h);
+      for (const t of [...e.txs].reverse()) classify(t, h, e.header.time);
+    }
+    return out.slice(0, limit);
+  }
+
   /** Chave dedicada para receber a recompensa de mineração. */
   async minerAddress() { return this.newAddress('minerar'); }
 

@@ -1,6 +1,6 @@
 // LUMEN v0.2 — ponto de entrada (Cadeia de Luz, rede de teste).
 import { h, svgIcon } from './ui/dom.js';
-import { logoSVG, Cosmos } from './ui/visual.js';
+import { logoSVG, Cosmos, celebrate } from './ui/visual.js';
 import { walletTab, sendTab, receiveTab, mineTab, chainTab } from './ui/tabs.js';
 import { Chain, memoryChainStore } from './core/chain.js';
 import { indexedDbChainStore } from './core/store.js';
@@ -77,8 +77,21 @@ addEventListener('lumen:go', (e) => show(e.detail));
   ctx.net = new NostrSync(chain, { store: kv, onStatus: (st) => { ctx.netStatus = st; updateHeader(); dispatchEvent(new CustomEvent('lumen:net', { detail: st })); } });
   if (kv.get('lumen.net.on') === '1') ctx.net.start();
   let timer = 0;
+  // Avisa quando um pagamento seu (enviado ou recebido) entra num bloco.
+  const watching = new Map();
+  const watchConfirmations = () => {
+    if (!wallet.ready) return;
+    for (const it of wallet.history(chain, 15)) if (it.height == null && it.kind !== 'minerado') watching.set(it.txid, it);
+    for (const [txid, it] of watching) {
+      const height = chain.txLoc.get(txid);
+      if (height === undefined) continue;
+      watching.delete(txid);
+      celebrate({ kind: 'confirmado', amount: fmtLMN(it.value, 4), title: `${it.kind} · confirmado`, sub: `gravado na cadeia de luz · bloco #${height.toLocaleString('pt-BR')}`, duration: 3000 });
+    }
+  };
   chain.onChange(() => {
     updateHeader();
+    watchConfirmations();
     if (current === 'luz' && wallet.ready) { clearTimeout(timer); timer = setTimeout(render, 400); }
   });
   render();

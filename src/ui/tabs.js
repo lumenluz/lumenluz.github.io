@@ -1,7 +1,7 @@
 // LUMEN v0.2 — as cinco telas sobre a Cadeia de Luz. Pouca palavra, dado preciso.
 import { h, svgIcon, toast, copyText, downloadBlob, pickFile, fmtTime, fmtDuration } from './dom.js';
 import { makeTransmitter, makeReceiver } from './channels.js';
-import { drawNoteSeal, Constellation, MinerOrb, logoSVG } from './visual.js';
+import { drawNoteSeal, Constellation, MinerOrb, logoSVG, celebrate, floatReward, chime } from './visual.js';
 import { addressToText, shortHex } from '../core/address.js';
 import { decodePacket, encodeReceiveCode, encodeTxPacket, encodeLocator, encodeBlocks, PKT } from '../core/packets.js';
 import { toHex, fromBase64, textDecoder } from '../core/bytes.js';
@@ -87,6 +87,7 @@ export function walletTab(ctx, refresh, cleanup) {
     h('div', { class: 'sky' }, canvas,
       coins.length ? null : h('button', { class: 'first-light', onclick: () => go('minerar') }, svgIcon('mine', 22), 'acender a primeira luz'),
       detail),
+    historyView(ctx),
     h('div', { class: 'net-badge' }, h('i'), `rede de teste ${chain.net.id} · bloco ${n(chain.height)} · moedas de teste, sem valor`),
     h('details', { class: 'vault' },
       h('summary', {}, svgIcon('vault', 16), 'cofre'),
@@ -105,6 +106,26 @@ export function walletTab(ctx, refresh, cleanup) {
           } }, svgIcon('trash', 18))),
         h('p', { class: 'whisper' }, 'as moedas vivem na cadeia · a frase recupera todas'))),
   );
+}
+
+/** Histórico: cada movimento como uma linha de luz (minerado, recebido, enviado). */
+function historyView(ctx) {
+  const { chain, wallet } = ctx;
+  const items = wallet.history(chain, 40);
+  const icon = { minerado: 'mine', recebido: 'receive', enviado: 'send' };
+  const sign = { minerado: '+', recebido: '+', enviado: '−' };
+  return h('section', { class: 'history' },
+    h('p', { class: 'cue' }, 'histórico'),
+    items.length
+      ? h('div', { class: 'h-list' }, ...items.map((it) => h('div', { class: `h-row h-${it.kind} ${it.height == null ? 'pending' : ''}`, title: `txid ${it.txid}` },
+        h('span', { class: 'h-ico' }, svgIcon(icon[it.kind], 18)),
+        h('div', { class: 'h-main' },
+          h('b', {}, it.kind),
+          h('small', {}, it.height == null ? 'a confirmar · entra no próximo bloco' : `bloco #${n(it.height)} · ${it.confirmations} ${it.confirmations === 1 ? 'confirmação' : 'confirmações'}`)),
+        h('div', { class: 'h-val' },
+          h('b', {}, `${sign[it.kind]}${fmtLMN(it.value, 4)}`),
+          h('small', {}, new Date(it.time * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }))))))
+      : h('div', { class: 'void' }, 'nenhum movimento ainda'));
 }
 
 function onboarding(ctx, refresh) {
@@ -180,6 +201,7 @@ export function sendTab(ctx, refresh, cleanup) {
       try {
         const { bytes } = await wallet.pay(chain, dest, v, FEE);
         await chain.addTx(bytes);
+        celebrate({ kind: 'enviado', amount: fmtLMN(v), title: 'assinado', sub: 'assinatura pós-quântica pronta · agora emita', duration: 2600 });
         transmit(bytes, v);
       } catch (e) { toast(e.message, 'err'); sign.disabled = false; sign.replaceChildren(svgIcon('shield', 18), 'assinar'); }
     };
@@ -250,7 +272,7 @@ export function receiveTab(ctx, refresh, cleanup) {
         const m = chain.mempool.get(r.txidHex);
         if (m) for (const o of m.tx.outputs) if (wallet.isMine(toHex(o.addr))) mine += o.value;
       }
-      if (mine) { burst(); toast(`+${fmtLMN(mine)} LMN · assinatura verificada · a confirmar`, 'ok', 6000); renderCode(); }
+      if (mine) { burst('126,240,255'); celebrate({ kind: 'recebido', amount: fmtLMN(mine), sub: 'assinatura verificada neste aparelho · confirma no próximo bloco' }); renderCode(); }
       const why = {
         aceita: mine ? 'assinatura ✓ · entra no próximo bloco' : 'válida, mas não é para você',
         pendente: 'falta sincronizar com quem pagou',
@@ -281,7 +303,10 @@ export function mineTab(ctx, refresh, cleanup) {
   cleanup.add(() => orb.destroy());
   const rate = h('b', {}, '0');
   const sample = h('div', { class: 'stream' });
-  const found = h('div', { class: 'found' });
+  const found = h('div', { class: 'gallery' });
+  const session = h('div', { class: 'session' });
+  let sessBlocks = 0, sessValue = 0;
+  const renderSession = () => { session.textContent = sessBlocks ? `nesta sessão · ${sessBlocks} ${sessBlocks === 1 ? 'bloco' : 'blocos'} · +${fmtLMN(sessValue, 4)} LMN` : ''; };
   const label = h('span', { class: 'tap' }, 'toque na luz');
   const info = h('div', { class: 'diff-val' });
   let lastRate = 0;
@@ -315,9 +340,16 @@ export function mineTab(ctx, refresh, cleanup) {
     },
     onFound: (r, tpl) => {
       if (r.status !== 'aceito') { toast(`bloco recusado: ${r.reason}`, 'err'); return; }
-      orb.found(); burst();
-      found.prepend(h('span', { class: 'mini-star', title: r.hex }, `#${n(tpl.height)} · +${fmtLMN(tpl.reward + tpl.fees)}`));
-      toast(`bloco #${n(tpl.height)} · +${fmtLMN(tpl.reward + tpl.fees)} LMN`, 'ok');
+      const value = tpl.reward + tpl.fees;
+      orb.found(r.hex); burst();
+      floatReward(stage, `+${fmtLMN(value, 4)}`);
+      chime('minerado');
+      sessBlocks++; sessValue += value; renderSession();
+      found.prepend(h('div', { class: 'block-card', title: r.hex },
+        seal(r.hex, 58),
+        h('div', {}, h('b', {}, `#${n(tpl.height)}`), h('span', {}, `+${fmtLMN(value, 4)} LMN`), h('small', {}, new Date().toLocaleTimeString('pt-BR'))),
+        h('code', {}, hashView(r.hex.slice(0, 14)))));
+      while (found.childNodes.length > 12) found.lastChild.remove();
       renderInfo();
     },
     onStop: sync,
@@ -341,6 +373,7 @@ export function mineTab(ctx, refresh, cleanup) {
     h('div', { class: 'stream-wrap' }, sample),
     h('div', { class: 'difficulty' }, info),
     h('p', { class: 'whisper' }, 'a dificuldade é da rede, não sua · mais mineradores, mais difícil'),
+    session,
     found);
 }
 

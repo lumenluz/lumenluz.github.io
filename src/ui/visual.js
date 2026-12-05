@@ -170,11 +170,20 @@ export class MinerOrb {
   constructor(canvas) {
     this.c = canvas; this.energy = 0; this.target = 0; this.t = 0; this.flash = 0;
     this.parts = Array.from({ length: 90 }, () => ({ a: Math.random() * 6.283, r: 0.55 + Math.random() * 0.5, s: 0.4 + Math.random(), z: Math.random() }));
+    this.sats = [];   // cada bloco achado nesta sessão vira uma estrela orbitando o núcleo
+    this.sparks = []; // fagulhas da explosão de um bloco novo
     this._raf = requestAnimationFrame(() => this._draw());
   }
 
   set running(v) { this.target = v ? 1 : 0; }
-  found() { this.flash = 1; }
+  /** Bloco achado: explosão de fagulhas e uma estrela nova que passa a orbitar o núcleo. */
+  found(seedHex = '') {
+    this.flash = 1;
+    const b = seedHex ? fromHex(seedHex.slice(0, 8).padEnd(8, '0')) : Uint8Array.of(Math.random() * 255, 9, 9, 9);
+    const n = this.sats.length;
+    this.sats.push({ a: (b[0] / 255) * 6.283, r: 1.12 + (n % 4) * 0.13 + (b[1] / 255) * 0.06, tilt: 0.38 + (b[2] / 255) * 0.3, s: 0.5 + (b[3] / 255) * 0.7, born: this.t });
+    this.sparks = Array.from({ length: 70 }, () => ({ a: Math.random() * 6.283, v: 1.5 + Math.random() * 4.5, life: 1, hue: 35 + Math.random() * 25 }));
+  }
 
   _draw() {
     const c = this.c, d = DPR();
@@ -211,6 +220,27 @@ export class MinerOrb {
       g.fillStyle = `rgba(255,${200 + p.z * 55},${150 + p.z * 100},${0.15 + e * 0.7 * p.z})`;
       g.fillRect(x, y, 1.4, 1.4);
     }
+    // estrelas conquistadas, orbitando o núcleo
+    for (const st of this.sats) {
+      const age = Math.min(1, (this.t - st.born) / 60);
+      const a = st.a + this.t * 0.0016 * st.s;
+      const x = cx + Math.cos(a) * R * st.r, y = cy + Math.sin(a) * R * st.r * st.tilt;
+      const rr = 3.2 * age;
+      const gl = g.createRadialGradient(x, y, 0, x, y, 18 * age + 1);
+      gl.addColorStop(0, 'rgba(255,225,170,0.9)'); gl.addColorStop(1, 'transparent');
+      g.fillStyle = gl; g.beginPath(); g.arc(x, y, 18 * age + 1, 0, 6.283); g.fill();
+      g.fillStyle = '#fffaf0'; g.beginPath(); g.arc(x, y, rr, 0, 6.283); g.fill();
+      g.strokeStyle = 'rgba(255,235,200,0.35)'; g.lineWidth = 0.6;
+      g.beginPath(); g.moveTo(x - 9 * age, y); g.lineTo(x + 9 * age, y); g.moveTo(x, y - 9 * age); g.lineTo(x, y + 9 * age); g.stroke();
+    }
+    // fagulhas de um bloco novo
+    this.sparks = this.sparks.filter((p) => {
+      p.life -= 0.018;
+      const d = R * 0.4 + (1 - p.life) * R * p.v * 0.45;
+      g.fillStyle = `hsla(${p.hue},100%,75%,${Math.max(0, p.life)})`;
+      g.fillRect(cx + Math.cos(p.a) * d, cy + Math.sin(p.a) * d * 0.8, 2, 2);
+      return p.life > 0;
+    });
     // núcleo
     const core = g.createRadialGradient(cx, cy, 0, cx, cy, R * 0.42);
     core.addColorStop(0, '#fffaf0');
@@ -325,4 +355,111 @@ export function logoSVG(size = 28) {
     <circle cx="20" cy="20" r="11" fill="url(#lg)"/><circle cx="20" cy="20" r="3.2" fill="#fff8e6"/>
     <path d="M8.5 13a14 14 0 000 14M31.5 13a14 14 0 010 14" stroke="#ffb547" stroke-width="1.4" stroke-linecap="round"/>
     <path d="M20 3v4M20 33v4" stroke="#7ef0ff" stroke-width="1.4" stroke-linecap="round"/></svg>`;
+}
+
+
+// =====================================================================
+// CELEBRAÇÃO — o momento em que o valor chega, sai ou confirma.
+// Luz que converge para o centro, explode em anéis e revela o número.
+// =====================================================================
+const KIND = {
+  recebido: { rgb: '126,240,255', label: 'recebido', sign: '+' },
+  enviado: { rgb: '255,181,71', label: 'enviado', sign: '−' },
+  minerado: { rgb: '255,210,120', label: 'minerado', sign: '+' },
+  confirmado: { rgb: '110,242,176', label: 'confirmado', sign: '' },
+};
+
+export function celebrate({ kind = 'recebido', amount = '', title, sub = '', duration = 3600, sound = true } = {}) {
+  const k = KIND[kind] || KIND.recebido;
+  const el = document.createElement('div');
+  el.className = `celebrate c-${kind}`;
+  el.innerHTML = `<canvas></canvas><div class="c-in"><small>${title || k.label}</small><b>${amount ? `${k.sign}${amount}` : '✓'}</b>${amount ? '<span>LMN</span>' : ''}<p>${sub}</p></div>`;
+  document.body.append(el);
+  const c = el.querySelector('canvas');
+  const d = DPR();
+  const w = innerWidth, h = innerHeight;
+  c.width = w * d; c.height = h * d;
+  const g = c.getContext('2d');
+  g.setTransform(d, 0, 0, d, 0, 0);
+  const cx = w / 2, cy = h / 2;
+  const parts = Array.from({ length: 160 }, () => {
+    const a = Math.random() * 6.283, r = Math.max(w, h) * (0.45 + Math.random() * 0.4);
+    return { x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r, a, sp: 0.02 + Math.random() * 0.035, z: Math.random() };
+  });
+  let t = 0, raf = 0, closed = false;
+  const draw = () => {
+    t++;
+    g.clearRect(0, 0, w, h);
+    const p1 = Math.min(1, t / 45);              // convergência
+    const p2 = Math.max(0, Math.min(1, (t - 40) / 70)); // explosão
+    for (const p of parts) {
+      if (t < 45) { p.x += (cx - p.x) * p.sp * 1.4; p.y += (cy - p.y) * p.sp * 1.4; }
+      else { const v = 3 + p.z * 9; p.x += Math.cos(p.a) * v * (1 - p2 * 0.6); p.y += Math.sin(p.a) * v * (1 - p2 * 0.6); }
+      const alpha = t < 45 ? 0.25 + p1 * 0.75 : 1 - p2;
+      g.fillStyle = `rgba(${k.rgb},${alpha * (0.4 + p.z * 0.6)})`;
+      g.fillRect(p.x, p.y, 1.6 + p.z * 1.6, 1.6 + p.z * 1.6);
+    }
+    if (t > 38) {
+      for (const m of [1, 0.66, 0.4]) {
+        g.strokeStyle = `rgba(${k.rgb},${(1 - p2) * 0.7 * m})`;
+        g.lineWidth = 1.4 * m;
+        g.beginPath(); g.arc(cx, cy, p2 * Math.max(w, h) * 0.55 * m + 10, 0, 6.283); g.stroke();
+      }
+      const gl = g.createRadialGradient(cx, cy, 0, cx, cy, 260);
+      gl.addColorStop(0, `rgba(${k.rgb},${0.28 * (1 - p2 * 0.7)})`); gl.addColorStop(1, 'transparent');
+      g.fillStyle = gl; g.fillRect(0, 0, w, h);
+    }
+    if (!closed) raf = requestAnimationFrame(draw);
+  };
+  if (!REDUCED()) raf = requestAnimationFrame(draw);
+  requestAnimationFrame(() => el.classList.add('show'));
+  if (sound) chime(kind);
+  const close = () => {
+    if (closed) return;
+    closed = true; el.classList.remove('show'); el.classList.add('out');
+    setTimeout(() => { cancelAnimationFrame(raf); el.remove(); }, 600);
+  };
+  el.addEventListener('click', close);
+  setTimeout(close, duration);
+  return close;
+}
+
+/** "+50" que sobe em luz sobre um elemento (recompensa de mineração sem interromper nada). */
+export function floatReward(host, text) {
+  const el = document.createElement('div');
+  el.className = 'float-reward';
+  el.textContent = text;
+  host.append(el);
+  setTimeout(() => el.remove(), 2600);
+}
+
+// Acorde curto sintetizado na hora (Web Audio). Volume baixo; sem arquivos de áudio.
+let chimeCtx = null;
+export function chime(kind = 'recebido') {
+  try {
+    chimeCtx = chimeCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const ctx = chimeCtx;
+    if (ctx.state === 'suspended') ctx.resume();
+    const notes = {
+      recebido: [523.25, 659.25, 783.99, 1046.5],   // dó maior subindo
+      enviado: [783.99, 587.33, 392.0],             // descendo, leve
+      minerado: [659.25, 987.77, 1318.5],           // brilho
+      confirmado: [523.25, 783.99, 1046.5, 1567.98],
+    }[kind] || [659.25];
+    const t0 = ctx.currentTime + 0.02;
+    const master = ctx.createGain();
+    master.gain.value = kind === 'minerado' ? 0.05 : 0.08;
+    master.connect(ctx.destination);
+    notes.forEach((f, i) => {
+      const o = ctx.createOscillator(), gn = ctx.createGain();
+      o.type = i % 2 ? 'triangle' : 'sine';
+      o.frequency.value = f;
+      const st = t0 + i * 0.09;
+      gn.gain.setValueAtTime(0, st);
+      gn.gain.linearRampToValueAtTime(1, st + 0.015);
+      gn.gain.exponentialRampToValueAtTime(0.001, st + 1.4);
+      o.connect(gn); gn.connect(master);
+      o.start(st); o.stop(st + 1.5);
+    });
+  } catch { /* sem áudio: tudo bem */ }
 }
