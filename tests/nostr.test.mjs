@@ -86,7 +86,14 @@ async function mine(d, n = 1) {
   }
 }
 
-async function settle(devs, ms = 2500) {
+/** Espera uma condição (máquinas lentas levam mais tempo; nunca um tempo fixo). */
+async function waitFor(cond, ms = 30000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) { if (cond()) return true; await tick(50); }
+  return cond();
+}
+
+async function settle(devs, ms = 30000) {
   const t0 = Date.now();
   while (Date.now() - t0 < ms) {
     await tick(50);
@@ -113,7 +120,7 @@ await test('blocos minerados se espalham pela internet automaticamente', async (
   for (const d of [A, B, C]) d.sync.start();
   await tick(20);
   await mine(A, 5);
-  await settle([A, B, C]);
+  await waitFor(() => B.chain.tipHex === A.chain.tipHex && C.chain.tipHex === A.chain.tipHex);
   assert.equal(B.chain.height, 5); assert.equal(C.chain.tipHex, A.chain.tipHex);
 });
 
@@ -121,20 +128,18 @@ await test('pagamento publicado chega à mempool dos outros', async () => {
   const [to] = await B.wallet.receiveAddresses(B.chain, 1);
   const { bytes, txidHex } = await A.wallet.pay(A.chain, to, 10 * COIN, 1000);
   await A.chain.addTx(bytes);
-  await settle([A, B, C], 600);
-  assert.ok(B.chain.mempool.has(txidHex) && C.chain.mempool.has(txidHex));
+  assert.ok(await waitFor(() => B.chain.mempool.has(txidHex) && C.chain.mempool.has(txidHex)));
   await mine(C, 1);
-  await settle([A, B, C]);
-  assert.ok(B.chain.txLoc.has(txidHex), 'confirmado no bloco minerado por C');
+  assert.ok(await waitFor(() => B.chain.txLoc.has(txidHex)), 'confirmado no bloco minerado por C');
 });
 
 await test('aparelho que ficou offline minera sozinho e reconcilia ao voltar', async () => {
   C.sync.stop();
   await mine(C, 4); await mine(A, 2);
-  await settle([A, B], 1500);
+  await waitFor(() => B.chain.tipHex === A.chain.tipHex && !A.sync.queue.length);
   assert.notEqual(C.chain.tipHex, A.chain.tipHex);
   C.sync.start();
-  await settle([A, B, C], 4000);
+  await waitFor(() => A.chain.tipHex === C.chain.tipHex && B.chain.tipHex === C.chain.tipHex);
   assert.equal(A.chain.tipHex, C.chain.tipHex);
   assert.equal(B.chain.tipHex, C.chain.tipHex);
   console.log(`      convergiram na altura ${A.chain.height} (galho de C, mais pesado)`);
@@ -146,7 +151,7 @@ await test('aparelho novo com relay que só devolve os últimos blocos pede os p
   const orig = relay.handle.bind(relay);
   relay.handle = (ws, msg) => { if (msg[0] === 'REQ' && msg[1] === 'lumen') msg[2].limit = 2; return orig(ws, msg); };
   D.sync.start();
-  await settle([A, D], 6000);
+  await waitFor(() => D.chain.tipHex === A.chain.tipHex);
   relay.handle = orig;
   assert.equal(D.chain.tipHex, A.chain.tipHex);
 });
@@ -158,7 +163,7 @@ await test('relay mentiroso não engana: bloco adulterado é recusado', async ()
   const ev = await makeEvent(new Uint8Array(32).fill(7), KIND_BLOCK, [['t', E.sync.tag], ['x', 'f'.repeat(64)]], Buffer.from(bad).toString('base64'));
   relay.events.push(ev);
   E.sync.start();
-  await settle([A, E], 4000);
+  await waitFor(() => E.chain.tipHex === A.chain.tipHex);
   assert.equal(E.chain.tipHex, A.chain.tipHex, 'ignorou o falso e ficou com a cadeia verdadeira');
 });
 
