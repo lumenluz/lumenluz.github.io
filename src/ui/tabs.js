@@ -201,7 +201,8 @@ export function sendTab(ctx, refresh, cleanup) {
       try {
         const { bytes } = await wallet.pay(chain, dest, v, FEE);
         await chain.addTx(bytes);
-        celebrate({ kind: 'enviado', amount: fmtLMN(v), title: 'assinado', sub: 'assinatura pós-quântica pronta · agora emita', duration: 2600 });
+        const sent = wallet.state.sent[0];
+        celebrate({ kind: 'enviado', amount: fmtLMN(v), title: 'assinado', sub: 'assinatura pós-quântica W-OTS+ pronta · emita para o destino', proof: `tx ${sent.txidHex.slice(0, 16)}…` });
         transmit(bytes, v);
       } catch (e) { toast(e.message, 'err'); sign.disabled = false; sign.replaceChildren(svgIcon('shield', 18), 'assinar'); }
     };
@@ -272,7 +273,7 @@ export function receiveTab(ctx, refresh, cleanup) {
         const m = chain.mempool.get(r.txidHex);
         if (m) for (const o of m.tx.outputs) if (wallet.isMine(toHex(o.addr))) mine += o.value;
       }
-      if (mine) { burst('126,240,255'); celebrate({ kind: 'recebido', amount: fmtLMN(mine), sub: 'assinatura verificada neste aparelho · confirma no próximo bloco' }); renderCode(); }
+      if (mine) { celebrate({ kind: 'recebido', amount: fmtLMN(mine), sub: 'assinatura verificada neste aparelho · aguardando bloco', proof: `tx ${r.txidHex.slice(0, 16)}…` }); renderCode(); }
       const why = {
         aceita: mine ? 'assinatura ✓ · entra no próximo bloco' : 'válida, mas não é para você',
         pendente: 'falta sincronizar com quem pagou',
@@ -303,7 +304,7 @@ export function mineTab(ctx, refresh, cleanup) {
   cleanup.add(() => orb.destroy());
   const rate = h('b', {}, '0');
   const sample = h('div', { class: 'stream' });
-  const found = h('div', { class: 'gallery' });
+  const found = h('div', { class: 'mined-log' });
   const session = h('div', { class: 'session' });
   let sessBlocks = 0, sessValue = 0;
   const renderSession = () => { session.textContent = sessBlocks ? `nesta sessão · ${sessBlocks} ${sessBlocks === 1 ? 'bloco' : 'blocos'} · +${fmtLMN(sessValue, 4)} LMN` : ''; };
@@ -341,15 +342,16 @@ export function mineTab(ctx, refresh, cleanup) {
     onFound: (r, tpl) => {
       if (r.status !== 'aceito') { toast(`bloco recusado: ${r.reason}`, 'err'); return; }
       const value = tpl.reward + tpl.fees;
-      orb.found(r.hex); burst();
-      floatReward(stage, `+${fmtLMN(value, 4)}`);
-      chime('minerado');
+      orb.found(r.hex);
+      floatReward(stage, `+${fmtLMN(value, 4)} LMN`);
       sessBlocks++; sessValue += value; renderSession();
-      found.prepend(h('div', { class: 'block-card', title: r.hex },
-        seal(r.hex, 58),
-        h('div', {}, h('b', {}, `#${n(tpl.height)}`), h('span', {}, `+${fmtLMN(value, 4)} LMN`), h('small', {}, new Date().toLocaleTimeString('pt-BR'))),
-        h('code', {}, hashView(r.hex.slice(0, 14)))));
-      while (found.childNodes.length > 12) found.lastChild.remove();
+      found.prepend(h('div', { class: 'mined-row', title: r.hex },
+        h('i'),
+        h('b', {}, `#${n(tpl.height)}`),
+        h('code', {}, hashView(r.hex.slice(0, 16))),
+        h('span', {}, `+${fmtLMN(value, 4)}`),
+        h('small', {}, new Date().toLocaleTimeString('pt-BR'))));
+      while (found.childNodes.length > 8) found.lastChild.remove();
       renderInfo();
     },
     onStop: sync,

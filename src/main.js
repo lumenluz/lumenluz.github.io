@@ -86,7 +86,7 @@ addEventListener('lumen:go', (e) => show(e.detail));
       const height = chain.txLoc.get(txid);
       if (height === undefined) continue;
       watching.delete(txid);
-      celebrate({ kind: 'confirmado', amount: fmtLMN(it.value, 4), title: `${it.kind} · confirmado`, sub: `gravado na cadeia de luz · bloco #${height.toLocaleString('pt-BR')}`, duration: 3000 });
+      celebrate({ kind: 'confirmado', amount: fmtLMN(it.value, 4), title: `${it.kind} · confirmado`, sub: `gravado na cadeia de luz · bloco #${height.toLocaleString('pt-BR')}`, proof: `tx ${txid.slice(0, 16)}…` });
     }
   };
   chain.onChange(() => {

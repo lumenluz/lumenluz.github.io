@@ -87,12 +87,9 @@ export class Cosmos {
     this.bursts = this.bursts.filter((b) => {
       b.t += 1;
       const p = b.t / 90;
-      g.strokeStyle = `rgba(${b.color},${(1 - p) * 0.8})`;
-      g.lineWidth = 2 * (1 - p) + 0.3;
-      for (const k of [1, 0.6]) { g.beginPath(); g.arc(b.x, b.y, p * Math.max(w, h) * 0.6 * k, 0, 6.283); g.stroke(); }
-      const gr = g.createRadialGradient(b.x, b.y, 0, b.x, b.y, 220 * (1 - p) + 1);
-      gr.addColorStop(0, `rgba(${b.color},${0.5 * (1 - p)})`); gr.addColorStop(1, 'transparent');
-      g.fillStyle = gr; g.fillRect(0, 0, w, h);
+      g.strokeStyle = `rgba(${b.color},${(1 - p) * 0.28})`;
+      g.lineWidth = 0.8;
+      g.beginPath(); g.arc(b.x, b.y, p * Math.max(w, h) * 0.45, 0, 6.283); g.stroke();
       return p < 1;
     });
   }
@@ -182,7 +179,7 @@ export class MinerOrb {
     const b = seedHex ? fromHex(seedHex.slice(0, 8).padEnd(8, '0')) : Uint8Array.of(Math.random() * 255, 9, 9, 9);
     const n = this.sats.length;
     this.sats.push({ a: (b[0] / 255) * 6.283, r: 1.12 + (n % 4) * 0.13 + (b[1] / 255) * 0.06, tilt: 0.38 + (b[2] / 255) * 0.3, s: 0.5 + (b[3] / 255) * 0.7, born: this.t });
-    this.sparks = Array.from({ length: 70 }, () => ({ a: Math.random() * 6.283, v: 1.5 + Math.random() * 4.5, life: 1, hue: 35 + Math.random() * 25 }));
+    this.sparks = Array.from({ length: 28 }, () => ({ a: Math.random() * 6.283, v: 1.5 + Math.random() * 4.5, life: 1, hue: 35 + Math.random() * 25 }));
   }
 
   _draw() {
@@ -359,107 +356,71 @@ export function logoSVG(size = 28) {
 
 
 // =====================================================================
-// CELEBRAÇÃO — o momento em que o valor chega, sai ou confirma.
-// Luz que converge para o centro, explode em anéis e revela o número.
+// COMPROVANTE — confirmação sóbria, como um instrumento de precisão:
+// um cartão discreto no topo, check desenhado em traço fino, o valor e uma linha de prova.
 // =====================================================================
 const KIND = {
-  recebido: { rgb: '126,240,255', label: 'recebido', sign: '+' },
-  enviado: { rgb: '255,181,71', label: 'enviado', sign: '−' },
-  minerado: { rgb: '255,210,120', label: 'minerado', sign: '+' },
-  confirmado: { rgb: '110,242,176', label: 'confirmado', sign: '' },
+  recebido: { label: 'recebido', sign: '+' },
+  enviado: { label: 'assinado', sign: '−' },
+  minerado: { label: 'minerado', sign: '+' },
+  confirmado: { label: 'confirmado', sign: '' },
 };
 
-export function celebrate({ kind = 'recebido', amount = '', title, sub = '', duration = 3600, sound = true } = {}) {
+let receiptHost = null;
+export function celebrate({ kind = 'recebido', amount = '', title, sub = '', proof = '', duration = 4200, sound = true } = {}) {
   const k = KIND[kind] || KIND.recebido;
+  if (!receiptHost) { receiptHost = document.createElement('div'); receiptHost.className = 'receipts'; document.body.append(receiptHost); }
   const el = document.createElement('div');
-  el.className = `celebrate c-${kind}`;
-  el.innerHTML = `<canvas></canvas><div class="c-in"><small>${title || k.label}</small><b>${amount ? `${k.sign}${amount}` : '✓'}</b>${amount ? '<span>LMN</span>' : ''}<p>${sub}</p></div>`;
-  document.body.append(el);
-  const c = el.querySelector('canvas');
-  const d = DPR();
-  const w = innerWidth, h = innerHeight;
-  c.width = w * d; c.height = h * d;
-  const g = c.getContext('2d');
-  g.setTransform(d, 0, 0, d, 0, 0);
-  const cx = w / 2, cy = h / 2;
-  const parts = Array.from({ length: 160 }, () => {
-    const a = Math.random() * 6.283, r = Math.max(w, h) * (0.45 + Math.random() * 0.4);
-    return { x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r, a, sp: 0.02 + Math.random() * 0.035, z: Math.random() };
-  });
-  let t = 0, raf = 0, closed = false;
-  const draw = () => {
-    t++;
-    g.clearRect(0, 0, w, h);
-    const p1 = Math.min(1, t / 45);              // convergência
-    const p2 = Math.max(0, Math.min(1, (t - 40) / 70)); // explosão
-    for (const p of parts) {
-      if (t < 45) { p.x += (cx - p.x) * p.sp * 1.4; p.y += (cy - p.y) * p.sp * 1.4; }
-      else { const v = 3 + p.z * 9; p.x += Math.cos(p.a) * v * (1 - p2 * 0.6); p.y += Math.sin(p.a) * v * (1 - p2 * 0.6); }
-      const alpha = t < 45 ? 0.25 + p1 * 0.75 : 1 - p2;
-      g.fillStyle = `rgba(${k.rgb},${alpha * (0.4 + p.z * 0.6)})`;
-      g.fillRect(p.x, p.y, 1.6 + p.z * 1.6, 1.6 + p.z * 1.6);
-    }
-    if (t > 38) {
-      for (const m of [1, 0.66, 0.4]) {
-        g.strokeStyle = `rgba(${k.rgb},${(1 - p2) * 0.7 * m})`;
-        g.lineWidth = 1.4 * m;
-        g.beginPath(); g.arc(cx, cy, p2 * Math.max(w, h) * 0.55 * m + 10, 0, 6.283); g.stroke();
-      }
-      const gl = g.createRadialGradient(cx, cy, 0, cx, cy, 260);
-      gl.addColorStop(0, `rgba(${k.rgb},${0.28 * (1 - p2 * 0.7)})`); gl.addColorStop(1, 'transparent');
-      g.fillStyle = gl; g.fillRect(0, 0, w, h);
-    }
-    if (!closed) raf = requestAnimationFrame(draw);
-  };
-  if (!REDUCED()) raf = requestAnimationFrame(draw);
+  el.className = `receipt r-${kind}`;
+  el.innerHTML = `
+    <svg class="r-check" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18"/><path d="M12 20.5l5.5 5.5L28.5 15"/></svg>
+    <div class="r-body">
+      <div class="r-top"><small></small><b></b></div>
+      <p></p>
+      <code></code>
+    </div>
+    <i class="r-bar" style="animation-duration:${duration}ms"></i>`;
+  el.querySelector('small').textContent = title || k.label;
+  el.querySelector('b').textContent = amount ? `${k.sign}${amount} LMN` : '';
+  el.querySelector('p').textContent = sub;
+  el.querySelector('code').textContent = proof;
+  if (!proof) el.querySelector('code').remove();
+  receiptHost.prepend(el);
+  while (receiptHost.children.length > 3) receiptHost.lastChild.remove();
   requestAnimationFrame(() => el.classList.add('show'));
-  if (sound) chime(kind);
-  const close = () => {
-    if (closed) return;
-    closed = true; el.classList.remove('show'); el.classList.add('out');
-    setTimeout(() => { cancelAnimationFrame(raf); el.remove(); }, 600);
-  };
+  if (sound && kind !== 'minerado') chime(kind);
+  const close = () => { el.classList.remove('show'); el.classList.add('out'); setTimeout(() => el.remove(), 500); };
   el.addEventListener('click', close);
   setTimeout(close, duration);
   return close;
 }
 
-/** "+50" que sobe em luz sobre um elemento (recompensa de mineração sem interromper nada). */
+/** Recompensa de mineração: um número pequeno que sobe e desaparece, sem cobrir nada. */
 export function floatReward(host, text) {
   const el = document.createElement('div');
   el.className = 'float-reward';
   el.textContent = text;
   host.append(el);
-  setTimeout(() => el.remove(), 2600);
+  setTimeout(() => el.remove(), 2200);
 }
 
-// Acorde curto sintetizado na hora (Web Audio). Volume baixo; sem arquivos de áudio.
+// Um único toque suave (Web Audio), volume baixo. Sem arquivos de áudio.
 let chimeCtx = null;
 export function chime(kind = 'recebido') {
   try {
     chimeCtx = chimeCtx || new (window.AudioContext || window.webkitAudioContext)();
     const ctx = chimeCtx;
     if (ctx.state === 'suspended') ctx.resume();
-    const notes = {
-      recebido: [523.25, 659.25, 783.99, 1046.5],   // dó maior subindo
-      enviado: [783.99, 587.33, 392.0],             // descendo, leve
-      minerado: [659.25, 987.77, 1318.5],           // brilho
-      confirmado: [523.25, 783.99, 1046.5, 1567.98],
-    }[kind] || [659.25];
-    const t0 = ctx.currentTime + 0.02;
-    const master = ctx.createGain();
-    master.gain.value = kind === 'minerado' ? 0.05 : 0.08;
-    master.connect(ctx.destination);
-    notes.forEach((f, i) => {
-      const o = ctx.createOscillator(), gn = ctx.createGain();
-      o.type = i % 2 ? 'triangle' : 'sine';
-      o.frequency.value = f;
-      const st = t0 + i * 0.09;
-      gn.gain.setValueAtTime(0, st);
-      gn.gain.linearRampToValueAtTime(1, st + 0.015);
-      gn.gain.exponentialRampToValueAtTime(0.001, st + 1.4);
-      o.connect(gn); gn.connect(master);
-      o.start(st); o.stop(st + 1.5);
-    });
+    const f = { recebido: 880, confirmado: 1174.66, enviado: 659.25 }[kind] || 880;
+    const t0 = ctx.currentTime + 0.01;
+    const o = ctx.createOscillator(), o2 = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine'; o.frequency.value = f;
+    o2.type = 'sine'; o2.frequency.value = f * 2.01; // harmônico leve, timbre de cristal
+    const g2 = ctx.createGain(); g2.gain.value = 0.18;
+    g.gain.setValueAtTime(0, t0);
+    g.gain.linearRampToValueAtTime(0.045, t0 + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0005, t0 + 0.9);
+    o.connect(g); o2.connect(g2); g2.connect(g); g.connect(ctx.destination);
+    o.start(t0); o2.start(t0); o.stop(t0 + 1); o2.stop(t0 + 1);
   } catch { /* sem áudio: tudo bem */ }
 }
