@@ -45,26 +45,25 @@ function updateHeader() {
   heightEl.title = on ? 'Sincronizando pela internet (relays Nostr). Tudo o que chega é validado neste aparelho.' : 'Internet desligada no LUMEN — sincronize por som, luz, texto ou arquivo';
 }
 
-function render() {
+function render(animate = false) {
   for (const fn of cleanup) { try { fn(); } catch { /* ok */ } }
   cleanup.clear();
   dock.replaceChildren(...TABS.map((t) => h('button', { class: `dock-btn ${t.id === current ? 'on' : ''}`, title: t.label, onclick: () => show(t.id) }, svgIcon(t.icon, 22), h('span', {}, t.label))));
   dock.classList.toggle('hidden', !ctx.wallet.ready);
   const tab = TABS.find((t) => t.id === current);
-  main.replaceChildren(h('div', { class: 'enter' }, tab.view(ctx, render, cleanup)));
+  main.replaceChildren(h('div', { class: animate ? 'enter' : '' }, tab.view(ctx, render, cleanup)));
   updateHeader();
 }
 
 function show(id) {
   current = id;
   history.replaceState(null, '', `#${id}`);
-  render();
+  render(true);
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 addEventListener('online', updateHeader);
 addEventListener('offline', updateHeader);
-addEventListener('lumen:burst', (e) => cosmos.burst(undefined, undefined, e.detail || undefined));
 addEventListener('lumen:go', (e) => show(e.detail));
 
 (async () => {
@@ -86,7 +85,7 @@ addEventListener('lumen:go', (e) => show(e.detail));
       const height = chain.txLoc.get(txid);
       if (height === undefined) continue;
       watching.delete(txid);
-      celebrate({ kind: 'confirmado', amount: fmtLMN(it.value, 4), title: `${it.kind} · confirmado`, sub: `gravado na cadeia de luz · bloco #${height.toLocaleString('pt-BR')}`, proof: `tx ${txid.slice(0, 16)}…` });
+      celebrate({ kind: 'confirmado', amount: fmtLMN(it.value, 4), title: `${it.kind} · confirmado`, sub: `gravado na cadeia de luz · tx ${txid.slice(0, 16)}`, proof: `bloco #${height.toLocaleString('pt-BR')}` });
     }
   };
   chain.onChange(() => {

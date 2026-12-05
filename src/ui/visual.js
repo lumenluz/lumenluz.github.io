@@ -173,13 +173,12 @@ export class MinerOrb {
   }
 
   set running(v) { this.target = v ? 1 : 0; }
-  /** Bloco achado: explosão de fagulhas e uma estrela nova que passa a orbitar o núcleo. */
+  /** Bloco achado: um pulso leve do núcleo e uma estrela nova que passa a orbitar. */
   found(seedHex = '') {
-    this.flash = 1;
+    this.flash = 0.35;
     const b = seedHex ? fromHex(seedHex.slice(0, 8).padEnd(8, '0')) : Uint8Array.of(Math.random() * 255, 9, 9, 9);
     const n = this.sats.length;
     this.sats.push({ a: (b[0] / 255) * 6.283, r: 1.12 + (n % 4) * 0.13 + (b[1] / 255) * 0.06, tilt: 0.38 + (b[2] / 255) * 0.3, s: 0.5 + (b[3] / 255) * 0.7, born: this.t });
-    this.sparks = Array.from({ length: 28 }, () => ({ a: Math.random() * 6.283, v: 1.5 + Math.random() * 4.5, life: 1, hue: 35 + Math.random() * 25 }));
   }
 
   _draw() {
@@ -366,42 +365,29 @@ const KIND = {
   confirmado: { label: 'confirmado', sign: '' },
 };
 
-let receiptHost = null;
-export function celebrate({ kind = 'recebido', amount = '', title, sub = '', proof = '', duration = 4200, sound = true } = {}) {
+let noticeHost = null;
+/**
+ * Aviso de sucesso: uma linha só, discreta, acima do menu. Sem desfoque, sem cobrir a tela,
+ * sem animação de desenho. Aparece, fica 3,5 s e some. Clique fecha.
+ */
+export function celebrate({ kind = 'recebido', amount = '', title, sub = '', proof = '', duration = 3500, sound = true } = {}) {
   const k = KIND[kind] || KIND.recebido;
-  if (!receiptHost) { receiptHost = document.createElement('div'); receiptHost.className = 'receipts'; document.body.append(receiptHost); }
+  if (!noticeHost) { noticeHost = document.createElement('div'); noticeHost.className = 'notices'; document.body.append(noticeHost); }
   const el = document.createElement('div');
-  el.className = `receipt r-${kind}`;
-  el.innerHTML = `
-    <svg class="r-check" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18"/><path d="M12 20.5l5.5 5.5L28.5 15"/></svg>
-    <div class="r-body">
-      <div class="r-top"><small></small><b></b></div>
-      <p></p>
-      <code></code>
-    </div>
-    <i class="r-bar" style="animation-duration:${duration}ms"></i>`;
-  el.querySelector('small').textContent = title || k.label;
-  el.querySelector('b').textContent = amount ? `${k.sign}${amount} LMN` : '';
-  el.querySelector('p').textContent = sub;
-  el.querySelector('code').textContent = proof;
-  if (!proof) el.querySelector('code').remove();
-  receiptHost.prepend(el);
-  while (receiptHost.children.length > 3) receiptHost.lastChild.remove();
+  el.className = `notice n-${kind}`;
+  const dot = document.createElement('i');
+  const label = document.createElement('small'); label.textContent = title || k.label;
+  const val = document.createElement('b'); val.textContent = amount ? `${k.sign}${amount} LMN` : '';
+  const det = document.createElement('span'); det.textContent = proof || sub;
+  if (sub) el.title = sub;
+  el.append(dot, label, val, det);
+  noticeHost.replaceChildren(el); // nunca empilha: um aviso por vez
   requestAnimationFrame(() => el.classList.add('show'));
   if (sound && kind !== 'minerado') chime(kind);
-  const close = () => { el.classList.remove('show'); el.classList.add('out'); setTimeout(() => el.remove(), 500); };
+  const close = () => { el.classList.remove('show'); setTimeout(() => el.remove(), 250); };
   el.addEventListener('click', close);
   setTimeout(close, duration);
   return close;
-}
-
-/** Recompensa de mineração: um número pequeno que sobe e desaparece, sem cobrir nada. */
-export function floatReward(host, text) {
-  const el = document.createElement('div');
-  el.className = 'float-reward';
-  el.textContent = text;
-  host.append(el);
-  setTimeout(() => el.remove(), 2200);
 }
 
 // Um único toque suave (Web Audio), volume baixo. Sem arquivos de áudio.

@@ -4,16 +4,21 @@
 //   tipo 0x10 TRANSAÇÃO:         bytes da transação
 //   tipo 0x11 MEU PONTO:         n u8 | hashes truncados (8 B cada) — pedido de sincronização
 //   tipo 0x12 BLOCOS:            n u16 | (tamanho u32 | bloco) × n
+//   tipo 0x13 PAGAMENTO:         n u8 | (tamanho u16 | transação) × n — dependências primeiro, o pagamento por último
 
 import { concatBytes, u16be, readU16be, u32be, readU32be } from './bytes.js';
 
 export const PACKET_VERSION = 2;
-export const PKT = { RECEIVE: 2, TX: 0x10, LOCATOR: 0x11, BLOCKS: 0x12 };
+export const PKT = { RECEIVE: 2, TX: 0x10, LOCATOR: 0x11, BLOCKS: 0x12, PAYMENT: 0x13 };
 
 const head = (type) => Uint8Array.of(0x4c, 0x4d, PACKET_VERSION, type);
 
 export function encodeReceiveCode(addrs) { return concatBytes(head(PKT.RECEIVE), Uint8Array.of(addrs.length), ...addrs); }
 export function encodeTxPacket(txBytes) { return concatBytes(head(PKT.TX), txBytes); }
+export function encodePayment(txs) {
+  if (!txs.length || txs.length > 255) throw new Error('Pacote de pagamento inválido');
+  return concatBytes(head(PKT.PAYMENT), Uint8Array.of(txs.length), ...txs.flatMap((t) => [u16be(t.length), t]));
+}
 export function encodeLocator(hashes) { return concatBytes(head(PKT.LOCATOR), Uint8Array.of(hashes.length), ...hashes); }
 export function encodeBlocks(blocks) {
   return concatBytes(head(PKT.BLOCKS), u16be(blocks.length), ...blocks.flatMap((b) => [u32be(b.length), b]));
@@ -33,6 +38,19 @@ export function decodePacket(u8) {
     return { type, addrs };
   }
   if (type === PKT.TX) return { type, tx: body.slice() };
+  if (type === PKT.PAYMENT) {
+    const n = body[0];
+    let off = 1;
+    const txs = [];
+    for (let i = 0; i < n; i++) {
+      if (off + 2 > body.length) throw new Error('Pagamento truncado');
+      const len = readU16be(body, off); off += 2;
+      if (off + len > body.length) throw new Error('Pagamento truncado');
+      txs.push(body.slice(off, off + len)); off += len;
+    }
+    if (!txs.length) throw new Error('Pagamento vazio');
+    return { type, txs, tx: txs[txs.length - 1] };
+  }
   if (type === PKT.LOCATOR) {
     const n = body[0];
     return { type, hashes: Array.from({ length: n }, (_, i) => body.slice(1 + i * 8, 9 + i * 8)) };

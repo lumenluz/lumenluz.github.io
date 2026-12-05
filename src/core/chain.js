@@ -328,6 +328,25 @@ export class Chain {
     }
   }
 
+  /**
+   * Pacote de envio: a transação e, antes dela, as transações ainda não confirmadas de que
+   * ela depende (ex.: troco de um pagamento anterior). Assim quem recebe por som/luz/texto
+   * consegue validar tudo sem internet, mesmo se o pagamento anterior nunca chegou a ele.
+   */
+  packageFor(txidHex) {
+    const out = [], seen = new Set();
+    const visit = (h) => {
+      if (seen.has(h)) return;
+      seen.add(h);
+      const m = this.mempool.get(h);
+      if (!m) return;
+      for (const inp of m.tx.inputs) visit(toHex(inp.prevTxid));
+      out.push(m.bytes);
+    };
+    visit(txidHex);
+    return out;
+  }
+
   _mempoolSpent() {
     const spent = new Map();
     for (const m of this.mempool.values()) for (const inp of m.tx.inputs) spent.set(outKey(toHex(inp.prevTxid), inp.prevIndex), m.txidHex);

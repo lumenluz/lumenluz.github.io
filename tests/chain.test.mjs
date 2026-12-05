@@ -8,7 +8,7 @@ import { NETWORKS, COIN, blockReward } from '../src/core/params.js';
 import { encodeBlock, encodeHeader, hashMeetsTarget, merkleRoot } from '../src/core/block.js';
 import { encodeTx, txidOf, sighash, decodeTx } from '../src/core/tx.js';
 import { wotsSign } from '../src/core/wots.js';
-import { encodeLocator, encodeBlocks, encodeTxPacket, decodePacket } from '../src/core/packets.js';
+import { encodeLocator, encodeBlocks, encodeTxPacket, encodePayment, decodePacket } from '../src/core/packets.js';
 import { toHex, fromHex } from '../src/core/bytes.js';
 
 const NET = { ...NETWORKS.teste, powLimitBits: 8, coinbaseMaturity: 3 }; // rápido para teste
@@ -203,6 +203,38 @@ await test('carga da cadeia salva (reabrir o app)', async () => {
   const c2 = await new Chain(store, { net: NET, clock: () => E.now }).init();
   assert.equal(c2.tipHex, A.chain.tipHex);
   assert.equal(utxoFingerprint(c2), utxoFingerprint(A.chain));
+});
+
+await test('pagamento por luz leva junto o troco ainda não confirmado (bug "não chegou")', async () => {
+  // A paga B duas vezes seguidas sem minerar: o 2º pagamento gasta o troco do 1º.
+  // B só capta o 2º (o 1º nunca chegou a ele). Antes: "pendente" para sempre. Agora: aceito.
+  const P = await device('P', 0);
+  const Q = await device('Q', 0);
+  await mine(P, NET.coinbaseMaturity + 2);
+  await sync(P, Q);
+  for (const m of [...Q.chain.mempool.keys()]) Q.chain.mempool.delete(m);
+  const qAddr = (await Q.wallet.receiveAddresses(Q.chain, 1))[0];
+  const all = P.wallet.balance(P.chain).spendable;
+  const first = await P.wallet.pay(P.chain, qAddr, all - COIN - 10_000, 10_000); // sobra 1 LMN de troco, não confirmado
+  assert.equal((await P.chain.addTx(first.bytes)).status, 'aceita');
+  const before = P.wallet.balance(P.chain).spendable;
+  const second = await P.wallet.pay(P.chain, qAddr, COIN / 2, 10_000);
+  assert.equal((await P.chain.addTx(second.bytes)).status, 'aceita');
+  // sem o pacote: o 2º sozinho fica pendente no recebedor
+  const lone = Q.chain;
+  const old = decodePacket(encodeTxPacket(second.bytes));
+  const rOld = await lone.addTx(old.tx);
+  assert.equal(rOld.status, 'pendente', 'sem dependências deveria ficar pendente');
+  lone.pendingTx.clear();
+  // com o pacote: dependência + pagamento, nessa ordem
+  const pkg = P.chain.packageFor(second.txidHex);
+  assert.ok(pkg.length >= 2, `pacote deveria trazer o troco anterior (veio ${pkg.length})`);
+  const p = decodePacket(encodePayment(pkg));
+  for (const dep of p.txs.slice(0, -1)) await Q.chain.addTx(dep);
+  const r = await Q.chain.addTx(p.tx);
+  assert.equal(r.status, 'aceita', r.reason);
+  assert.equal(r.txidHex, second.txidHex);
+  void before;
 });
 
 console.log(`\n${passed} testes passaram.`);

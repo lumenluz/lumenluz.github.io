@@ -54,8 +54,8 @@ code, .mono { font-family: var(--mono); }
 @media (max-width: 520px) { .dock { left: 10px; right: 10px; transform: none; justify-content: space-between; } .dock-btn { width: auto; flex: 1; } .net { display: none; } }
 
 /* ---------------- telas ---------------- */
-.enter { animation: enter 0.7s var(--ease); }
-@keyframes enter { from { opacity: 0; transform: translateY(10px) scale(0.99); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
+.enter { animation: enter 0.35s var(--ease); }
+@keyframes enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .screen { display: grid; gap: 22px; }
 .panel { position: relative; display: grid; gap: 18px; padding: 22px; border-radius: 26px; background: var(--glass); border: 1px solid var(--line);
   backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04); }
@@ -296,28 +296,9 @@ textarea.code { font: 12px/1.6 var(--mono); word-break: break-all; resize: verti
 .h-row.pending { border-style: dashed; } .h-row.pending .h-ico { animation: breathe 1.4s ease-in-out infinite; }
 
 /* ---------------- comprovante (sóbrio) ---------------- */
-.receipts { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 80; display: grid; gap: 8px; width: min(92vw, 400px); pointer-events: none; }
-.receipt { position: relative; overflow: hidden; display: grid; grid-template-columns: 40px 1fr; gap: 14px; align-items: center; padding: 14px 18px 16px; border-radius: 18px; background: rgba(9, 11, 17, 0.86); border: 1px solid var(--line2); backdrop-filter: blur(24px) saturate(1.3); box-shadow: 0 24px 60px -24px #000; pointer-events: auto; cursor: pointer; opacity: 0; transform: translateY(-14px) scale(0.98); transition: 0.5s var(--ease); }
-.receipt.show { opacity: 1; transform: none; } .receipt.out { opacity: 0; transform: translateY(-10px); }
-.r-check { width: 40px; height: 40px; fill: none; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
-.r-check circle { stroke: var(--line2); }
-.r-check path { stroke-dasharray: 30; stroke-dashoffset: 30; }
-.receipt.show .r-check path { animation: draw 0.7s var(--ease) 0.25s forwards; }
-@keyframes draw { to { stroke-dashoffset: 0; } }
-.r-recebido .r-check path { stroke: var(--cyan); } .r-enviado .r-check path { stroke: var(--amber2); } .r-confirmado .r-check path, .r-minerado .r-check path { stroke: var(--ok); }
-.r-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-.r-top small { font: 10px var(--mono); letter-spacing: 0.26em; text-transform: uppercase; color: var(--dim); }
-.r-top b { font: 300 22px var(--sans); color: #fff8ec; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.r-recebido .r-top b { color: var(--cyan); } .r-confirmado .r-top b { color: var(--ok); }
-.receipt p { margin: 4px 0 0; font-size: 12px; color: var(--dim); }
-.receipt code { display: block; margin-top: 6px; font-size: 10.5px; color: var(--faint); letter-spacing: 0.04em; }
-.r-bar { position: absolute; left: 0; bottom: 0; height: 1px; width: 100%; transform-origin: left; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35)); animation: drain linear forwards; }
-@keyframes drain { from { transform: scaleX(1); } to { transform: scaleX(0); } }
 
 /* ---------------- mineração: recompensa sóbria ---------------- */
 .orb-stage { overflow: visible; }
-.float-reward { position: absolute; left: 50%; top: 30%; transform: translate(-50%, 0); font: 12px var(--mono); letter-spacing: 0.2em; color: var(--amber2); pointer-events: none; animation: rise 2.2s var(--ease) forwards; white-space: nowrap; }
-@keyframes rise { 0% { opacity: 0; transform: translate(-50%, 10px); } 20% { opacity: 1; transform: translate(-50%, 0); } 75% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -40px); } }
 .session { font: 10.5px var(--mono); letter-spacing: 0.2em; text-transform: uppercase; color: var(--amber2); min-height: 14px; }
 .mined-log { display: grid; gap: 2px; width: min(560px, 100%); }
 .mined-row { display: grid; grid-template-columns: 8px 64px 1fr auto 70px; gap: 14px; align-items: center; padding: 9px 12px; border-radius: 10px; font: 11.5px var(--mono); color: var(--dim); animation: born 0.6s var(--ease); }
@@ -329,3 +310,21 @@ textarea.code { font: 12px/1.6 var(--mono); word-break: break-all; resize: verti
 .mined-row small { color: var(--faint); text-align: right; }
 @keyframes born { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 @media (max-width: 520px) { .mined-row { grid-template-columns: 8px 52px 1fr auto; } .mined-row small { display: none; } }
+
+/* v0.2.5 — aviso de uma linha (substitui o comprovante flutuante) */
+.notices { position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 80; width: max-content; max-width: 92vw; pointer-events: none; }
+.notice { display: flex; align-items: center; gap: 10px; padding: 9px 16px; border-radius: 999px; background: #0b0d13; border: 1px solid var(--line2); font: 11.5px var(--mono); letter-spacing: 0.04em; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: auto; cursor: pointer; opacity: 0; transform: translateY(4px); transition: opacity 0.25s, transform 0.25s; }
+.notice.show { opacity: 1; transform: none; }
+.notice i { width: 6px; height: 6px; border-radius: 50%; background: var(--amber2); flex: none; }
+.notice.n-recebido i, .notice.n-confirmado i { background: var(--ok); }
+.notice small { text-transform: uppercase; letter-spacing: 0.16em; font-size: 10px; color: var(--faint); }
+.notice b { color: var(--ink); font-weight: 500; }
+.notice span { color: var(--faint); overflow: hidden; text-overflow: ellipsis; }
+/* estado honesto do pagamento enviado */
+.pay-state { display: grid; gap: 8px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); font: 12px var(--mono); color: var(--dim); }
+.pay-state div { display: flex; align-items: center; gap: 10px; }
+.pay-state i { width: 7px; height: 7px; border-radius: 50%; flex: none; border: 1px solid var(--faint); }
+.pay-state i.ok { background: var(--ok); border-color: var(--ok); }
+.pay-state i.wait { border-color: var(--amber2); animation: blink 1.6s ease-in-out infinite; }
+.pay-state i.off { background: transparent; }
+@keyframes blink { 50% { opacity: 0.3; } }

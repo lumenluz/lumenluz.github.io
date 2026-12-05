@@ -1,9 +1,10 @@
 // LUMEN v0.2 — as cinco telas sobre a Cadeia de Luz. Pouca palavra, dado preciso.
 import { h, svgIcon, toast, copyText, downloadBlob, pickFile, fmtTime, fmtDuration } from './dom.js';
 import { makeTransmitter, makeReceiver } from './channels.js';
-import { drawNoteSeal, Constellation, MinerOrb, logoSVG, celebrate, floatReward, chime } from './visual.js';
+import { drawNoteSeal, Constellation, MinerOrb, logoSVG, celebrate } from './visual.js';
 import { addressToText, shortHex } from '../core/address.js';
-import { decodePacket, encodeReceiveCode, encodeTxPacket, encodeLocator, encodeBlocks, PKT } from '../core/packets.js';
+import { decodePacket, encodeReceiveCode, encodePayment, encodeLocator, encodeBlocks, PKT } from '../core/packets.js';
+import { decodeTx } from '../core/tx.js';
 import { toHex, fromBase64, textDecoder } from '../core/bytes.js';
 import { COIN, fmtLMN, parseLMN, blockReward } from '../core/params.js';
 import { targetZeroBits, compactToTarget } from '../core/block.js';
@@ -37,9 +38,13 @@ function needWallet() {
 export async function handlePacket(ctx, bytes, origin) {
   const { chain } = ctx;
   const p = decodePacket(bytes);
-  if (p.type === PKT.TX) {
+  if (p.type === PKT.TX || p.type === PKT.PAYMENT) {
+    // dependências não confirmadas primeiro (troco de pagamentos anteriores), o pagamento por último
+    for (const dep of (p.txs || []).slice(0, -1)) await chain.addTx(dep);
     const r = await chain.addTx(p.tx);
-    return { kind: 'tx', ...r };
+    let outputs = [];
+    try { outputs = decodeTx(p.tx).tx.outputs; } catch { /* inválida: o status já diz */ }
+    return { kind: 'tx', outputs, ...r };
   }
   if (p.type === PKT.BLOCKS) {
     const c = await chain.importBlocks(p.blocks);
@@ -139,7 +144,6 @@ function onboarding(ctx, refresh) {
   ignite.onclick = async () => {
     ignite.classList.add('busy');
     const phrase = await wallet.createNew();
-    burst();
     root.replaceChildren(
       h('div', { class: 'brand-big', html: logoSVG(54) }),
       h('div', { class: 'phrase' }, ...phrase.split(' ').map((w, i) => h('span', {}, h('i', {}, i + 1), w))),
@@ -199,11 +203,9 @@ export function sendTab(ctx, refresh, cleanup) {
       if (!confirm(`Assinar ${fmtLMN(v)} LMN para ${shortHex(destText, 8)}?`)) return;
       sign.disabled = true; sign.replaceChildren(h('i', { class: 'spinner' }), 'assinando');
       try {
-        const { bytes } = await wallet.pay(chain, dest, v, FEE);
+        const { bytes, txidHex } = await wallet.pay(chain, dest, v, FEE);
         await chain.addTx(bytes);
-        const sent = wallet.state.sent[0];
-        celebrate({ kind: 'enviado', amount: fmtLMN(v), title: 'assinado', sub: 'assinatura pós-quântica W-OTS+ pronta · emita para o destino', proof: `tx ${sent.txidHex.slice(0, 16)}…` });
-        transmit(bytes, v);
+        transmit(bytes, v, txidHex);
       } catch (e) { toast(e.message, 'err'); sign.disabled = false; sign.replaceChildren(svgIcon('shield', 18), 'assinar'); }
     };
     upd();
@@ -218,12 +220,27 @@ export function sendTab(ctx, refresh, cleanup) {
     input.focus();
   };
 
-  const transmit = (bytes, value) => {
-    const tx = makeTransmitter(encodeTxPacket(bytes), { filename: 'lumen-pagamento' });
+  const transmit = (bytes, value, txidHex) => {
+    const pkg = txidHex ? chain.packageFor(txidHex) : [];
+    const tx = makeTransmitter(encodePayment(pkg.length ? pkg : [bytes]), { filename: 'lumen-pagamento' });
     cleanup.add(tx.destroy);
+    // Estado honesto: assinar não é entregar. Só diz "na internet" depois que um relay confirmou.
+    const state = h('div', { class: 'pay-state' });
+    const paint = () => {
+      const height = txidHex ? chain.txLoc.get(txidHex) : undefined;
+      const st = ctx.netStatus;
+      const pub = txidHex && ctx.net?.published?.has?.(txidHex);
+      state.replaceChildren(
+        h('div', {}, h('i', { class: 'ok' }), 'assinado neste aparelho'),
+        h('div', {}, h('i', { class: pub ? 'ok' : st?.running ? 'wait' : 'off' }),
+          pub ? 'publicado na internet' : st?.running ? 'publicando na internet…' : 'internet desligada · entregue por som, luz ou texto'),
+        h('div', {}, h('i', { class: height !== undefined ? 'ok' : 'wait' }), height !== undefined ? `confirmado no bloco #${n(height)}` : 'aguardando um bloco'));
+    };
+    paint();
+    const iv = setInterval(paint, 1500);
+    cleanup.add(() => clearInterval(iv));
     root.replaceChildren(steps(2, labels),
-      h('div', { class: 'panel' }, h('p', { class: 'cue' }, `emita ${fmtLMN(value)} LMN`), tx.el),
-      h('p', { class: 'whisper' }, 'vale de verdade quando entrar num bloco · quem recebe pode minerar ou sincronizar'),
+      h('div', { class: 'panel' }, h('p', { class: 'cue' }, `entregue ${fmtLMN(value)} LMN`), tx.el, state),
       h('div', { class: 'row center' }, h('button', { class: 'link', onclick: () => { tx.destroy(); refresh(); } }, 'concluir')));
   };
 
@@ -235,7 +252,7 @@ export function sendTab(ctx, refresh, cleanup) {
       const st = height !== undefined ? `bloco ${n(height)}` : chain.mempool.has(s.txidHex) ? 'a confirmar' : 'fora da cadeia';
       return h('div', { class: 'lm-row' },
         h('b', {}, `−${fmtLMN(s.amount)}`), h('span', {}, `${fmtTime(s.t)} · ${st}`),
-        h('button', { class: 'link', onclick: () => transmit(fromBase64(s.bytes), s.amount) }, 'reemitir'));
+        h('button', { class: 'link', onclick: () => transmit(fromBase64(s.bytes), s.amount, s.txidHex) }, 'reemitir'));
     }));
   };
 
@@ -250,6 +267,7 @@ export function receiveTab(ctx, refresh, cleanup) {
   if (!wallet.ready) return needWallet();
   const codeBox = h('div', { class: 'panel' });
   const results = h('div', { class: 'ledger-mini' });
+  const seen = new Set();
   let codeTx = null;
 
   const renderCode = async () => {
@@ -269,20 +287,20 @@ export function receiveTab(ctx, refresh, cleanup) {
       if (r.kind === 'blocks') { toast(`blocos: ${Object.entries(r.counts).map(([k, v]) => `${v} ${k}`).join(' · ')}`, 'ok'); return; }
       if (r.kind !== 'tx') return;
       let mine = 0;
-      if (r.status === 'aceita' || r.status === 'duplicada') {
-        const m = chain.mempool.get(r.txidHex);
-        if (m) for (const o of m.tx.outputs) if (wallet.isMine(toHex(o.addr))) mine += o.value;
-      }
-      if (mine) { celebrate({ kind: 'recebido', amount: fmtLMN(mine), sub: 'assinatura verificada neste aparelho · aguardando bloco', proof: `tx ${r.txidHex.slice(0, 16)}…` }); renderCode(); }
+      for (const o of r.outputs || []) if (wallet.isMine(toHex(o.addr))) mine += o.value;
+      const key = `${r.txidHex}:${r.status}`;
+      if (seen.has(key)) return; // a câmera lê o mesmo pagamento várias vezes
+      seen.add(key);
+      if (mine && r.status === 'aceita') { celebrate({ kind: 'recebido', amount: fmtLMN(mine), sub: 'assinatura verificada · aguardando bloco', proof: `tx ${r.txidHex.slice(0, 16)}` }); renderCode(); }
       const why = {
-        aceita: mine ? 'assinatura ✓ · entra no próximo bloco' : 'válida, mas não é para você',
-        pendente: 'falta sincronizar com quem pagou',
+        aceita: mine ? 'assinatura verificada · entra no próximo bloco' : 'válida, mas não é para você',
+        pendente: 'este aparelho está atrás na cadeia · ligue a internet ou sincronize em Cadeia',
         conflito: 'tentativa de gasto duplo',
         confirmada: `já confirmada no bloco ${r.height}`,
         duplicada: 'já recebida',
       }[r.status] || r.reason;
       results.prepend(h('div', { class: `lm-row ${r.status === 'aceita' ? 'aceita' : r.status === 'pendente' || r.status === 'duplicada' || r.status === 'confirmada' ? '' : 'fraude'}` },
-        h('b', {}, mine ? `+${fmtLMN(mine)}` : r.status), h('span', {}, `#${(r.txidHex || '').slice(0, 10)}`), h('span', { class: 'why' }, why)));
+        h('b', {}, mine ? `+${fmtLMN(mine)}${r.status === 'aceita' ? '' : ` · ${r.status}`}` : r.status), h('span', {}, `#${(r.txidHex || '').slice(0, 10)}`), h('span', { class: 'why' }, why)));
     },
   });
   cleanup.add(rx.destroy);
@@ -343,7 +361,6 @@ export function mineTab(ctx, refresh, cleanup) {
       if (r.status !== 'aceito') { toast(`bloco recusado: ${r.reason}`, 'err'); return; }
       const value = tpl.reward + tpl.fees;
       orb.found(r.hex);
-      floatReward(stage, `+${fmtLMN(value, 4)} LMN`);
       sessBlocks++; sessValue += value; renderSession();
       found.prepend(h('div', { class: 'mined-row', title: r.hex },
         h('i'),
