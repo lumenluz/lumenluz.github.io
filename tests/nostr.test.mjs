@@ -167,6 +167,26 @@ await test('relay mentiroso não engana: bloco adulterado é recusado', async ()
   assert.equal(E.chain.tipHex, A.chain.tipHex, 'ignorou o falso e ficou com a cadeia verdadeira');
 });
 
+await test('relay com limite de taxa recusa blocos: o app reenvia e ninguém fica travado', async () => {
+  const r2 = new FakeRelay();
+  let n = 0;
+  const orig = r2.handle.bind(r2);
+  r2.handle = (ws, msg) => {
+    if (msg[0] === 'EVENT' && ++n % 3 === 0) { ws._recv(['OK', msg[1].id, false, 'rate-limited: devagar']); return; }
+    return orig(ws, msg);
+  };
+  const M = await device('M', r2);
+  M.sync = new NostrSync(M.chain, { relays: ['wss://falso'], WebSocketImpl: fakeWebSocket(r2), store: kv(), gapMs: 2, repairMs: 200, okTimeoutMs: 300 });
+  M.sync.start(); await tick(20);
+  await mine(M, 9); // 3 dos 9 blocos são recusados na primeira tentativa
+  const N = await device('N', r2, 2);
+  N.sync = new NostrSync(N.chain, { relays: ['wss://falso'], WebSocketImpl: fakeWebSocket(r2), store: kv(), gapMs: 2, repairMs: 200, okTimeoutMs: 300 });
+  N.sync.start();
+  assert.ok(await waitFor(() => N.chain.tipHex === M.chain.tipHex, 60000), `N parou na altura ${N.chain.height} de ${M.chain.height}`);
+  assert.equal(M.sync.stats.published, 9, 'só conta como publicado o que o relay confirmou');
+  M.sync.destroy(); N.sync.destroy();
+});
+
 for (const d of [A, B, C]) d.sync.destroy();
 console.log(`\n${passed} testes passaram.`);
 process.exit(0);

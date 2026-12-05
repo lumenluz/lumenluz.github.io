@@ -322,8 +322,15 @@ export function mineTab(ctx, refresh, cleanup) {
     },
     onStop: sync,
   };
-  const stage = h('button', { class: 'orb-stage', onclick: () => {
-    if (miner.running) miner.stop(); else miner.start({ threads });
+  const stage = h('button', { class: 'orb-stage', onclick: async () => {
+    if (miner.running) { miner.stop(); sync(); return; }
+    // Internet ligada: primeiro baixa a cadeia, para não minerar em cima de uma cadeia velha (galho perdido).
+    if (ctx.net?.running && !ctx.net.synced) {
+      label.textContent = 'baixando a cadeia da internet…';
+      for (let i = 0; i < 40 && !ctx.net.synced; i++) await new Promise((r) => setTimeout(r, 500));
+      await new Promise((r) => setTimeout(r, 1500)); // deixa os blocos recebidos serem conferidos
+    }
+    miner.start({ threads });
     sync();
   } }, canvas, label);
   renderInfo(); sync();

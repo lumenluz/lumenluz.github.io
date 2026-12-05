@@ -37,7 +37,7 @@ export async function makeEvent(sk, kind, tags, content, createdAt = Math.floor(
 }
 
 export class NostrSync {
-  constructor(chain, { relays = RELAYS, WebSocketImpl = globalThis.WebSocket, store = null, onStatus = null, backlog = 30, gapMs = 300 } = {}) {
+  constructor(chain, { relays = RELAYS, WebSocketImpl = globalThis.WebSocket, store = null, onStatus = null, backlog = 200, gapMs = 600, repairMs = 60_000, okTimeoutMs = 20_000 } = {}) {
     this.chain = chain;
     this.relays = relays;
     this.WS = WebSocketImpl;
@@ -45,6 +45,9 @@ export class NostrSync {
     this.onStatus = onStatus;
     this.backlogSize = backlog;
     this.gapMs = gapMs;
+    this.repairMs = repairMs;
+    this.okTimeoutMs = okTimeoutMs;
+    this.inflight = new Map();   // id do evento → item enviado, esperando o "OK" do relay
     this.tag = `lumen-${chain.net.id}`;
     this.conns = new Map();
     this.known = new Set();      // blocos/transações que já vieram ou já foram publicados
@@ -55,7 +58,8 @@ export class NostrSync {
     const saved = store?.get('lumen.nostr.sk');
     this.sk = saved ? fromHex(saved) : randomBytes(32);
     if (!saved) store?.set('lumen.nostr.sk', toHex(this.sk));
-    const pub = store?.get(`lumen.nostr.published.${chain.net.id}`);
+    // Só conta como publicado o que algum relay confirmou com OK (v0.2.2).
+    const pub = store?.get(`lumen.nostr.ok.${chain.net.id}`);
     this.published = new Set(pub ? JSON.parse(pub) : []);
     this._off = chain.onChange((ev) => this._onChain(ev));
   }
@@ -66,11 +70,31 @@ export class NostrSync {
     if (this.running) return;
     this.running = true;
     for (const url of this.relays) this._connect(url, 0);
+    this.timer = setInterval(() => this._repair(), this.repairMs);
     this._status();
+  }
+
+  /**
+   * Conserto periódico: reenvia o que nenhum relay confirmou, republica blocos recentes que
+   * faltarem e volta a pedir pais de blocos órfãos (outro aparelho pode tê-los publicado depois).
+   */
+  _repair() {
+    if (!this.running) return;
+    const now = Date.now();
+    for (const [evId, p] of this.inflight) {
+      if (now - p.at > this.okTimeoutMs) { this.inflight.delete(evId); this._enqueue(p.q.id, p.q.kind, p.q.tags, p.q.bytes); }
+    }
+    this.publishBacklog();
+    for (const prevHex of this.chain.orphans.keys()) {
+      this.requested.delete(prevHex);
+      this._requestParentHex(prevHex);
+    }
   }
 
   stop() {
     this.running = false;
+    this.synced = false;
+    clearInterval(this.timer);
     for (const c of this.conns.values()) { clearTimeout(c.retry); try { c.ws.close(); } catch { /* ok */ } }
     this.conns.clear();
     this._status();
@@ -125,7 +149,8 @@ export class NostrSync {
     let msg;
     try { msg = JSON.parse(data); } catch { return; }
     if (!Array.isArray(msg)) return;
-    if (msg[0] === 'EOSE' && msg[1] === 'lumen') { this.publishBacklog(); return; }
+    if (msg[0] === 'EOSE' && msg[1] === 'lumen') { this.synced = true; this.publishBacklog(); this._status(); return; }
+    if (msg[0] === 'OK') { this._onOk(msg[1], msg[2], String(msg[3] || '')); return; }
     if (msg[0] !== 'EVENT' || !msg[2]) return;
     const ev = msg[2];
     if (ev.kind !== KIND_BLOCK && ev.kind !== KIND_TX) return;
@@ -147,9 +172,24 @@ export class NostrSync {
     this._status();
   }
 
+  /** Resposta do relay a uma publicação. Recusado (ex.: limite de taxa) → tenta de novo mais tarde. */
+  _onOk(evId, accepted, message) {
+    const p = this.inflight.get(evId);
+    if (!p) return;
+    this.inflight.delete(evId);
+    if (accepted || message.startsWith('duplicate')) {
+      if (!this.published.has(p.q.id)) { this.published.add(p.q.id); this.stats.published++; this._savePublished(); }
+      this._status();
+      return;
+    }
+    const wait = message.startsWith('rate-limited') ? 10_000 : 30_000;
+    setTimeout(() => { if (this.running && !this.published.has(p.q.id)) this._enqueue(p.q.id, p.q.kind, p.q.tags, p.q.bytes); }, wait);
+  }
+
   /** Bloco sem pai: pede o pai pelo hash (tag "x"). A cadeia se completa de trás para frente. */
-  _requestParent(blockBytes) {
-    const prevHex = toHex(blockBytes.subarray(1, 33));
+  _requestParent(blockBytes) { this._requestParentHex(toHex(blockBytes.subarray(1, 33))); }
+
+  _requestParentHex(prevHex) {
     if (this.requested.has(prevHex) || this.chain.entries.has(prevHex)) return;
     this.requested.add(prevHex);
     this._broadcast(['REQ', `p${this.requested.size}`, { kinds: [KIND_BLOCK], '#t': [this.tag], '#x': [prevHex] }]);
@@ -165,7 +205,7 @@ export class NostrSync {
   }
 
   publishBlock(hex) {
-    if (this.known.has(hex) || this.published.has(hex)) return;
+    if (this.known.has(hex) || this.published.has(hex)) return; // veio de um relay = já está lá
     const e = this.chain.entries.get(hex);
     if (!e || e.status !== 'valid') return;
     this._enqueue(hex, KIND_BLOCK, [['t', this.tag], ['x', hex], ['h', String(e.height)]], e.bytes);
@@ -187,7 +227,7 @@ export class NostrSync {
   }
 
   _enqueue(id, kind, tags, bytes) {
-    if (this.queue.some((q) => q.id === id)) return;
+    if (this.queue.some((q) => q.id === id) || [...this.inflight.values()].some((p) => p.q.id === id)) return;
     this.queue.push({ id, kind, tags, bytes });
     if (!this._draining) this._drain();
   }
@@ -198,12 +238,8 @@ export class NostrSync {
       if (!this.connected) { await new Promise((r) => setTimeout(r, 1000)); continue; }
       const q = this.queue.shift();
       const ev = await makeEvent(this.sk, q.kind, q.tags, toBase64(q.bytes));
-      if (this._broadcast(['EVENT', ev])) {
-        this.published.add(q.id);
-        this.stats.published++;
-        this._savePublished();
-        this._status();
-      }
+      if (this._broadcast(['EVENT', ev])) this.inflight.set(ev.id, { q, at: Date.now() });
+      else this.queue.push(q); // ninguém conectado: guarda para depois
       await new Promise((r) => setTimeout(r, this.gapMs)); // respeita o limite de taxa dos relays
     }
     this._draining = false;
@@ -211,6 +247,6 @@ export class NostrSync {
 
   _savePublished() {
     const list = [...this.published].slice(-3000);
-    this.store?.set(`lumen.nostr.published.${this.chain.net.id}`, JSON.stringify(list));
+    this.store?.set(`lumen.nostr.ok.${this.chain.net.id}`, JSON.stringify(list));
   }
 }
