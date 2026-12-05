@@ -82,7 +82,7 @@ Cinco telas, quase nenhuma palavra:
 ```
 ┌──────────────── NAVEGADOR (offline, client-side) ────────────────┐
 │                                                                  │
-│  Interface (5 abas)   Carteira · Enviar · Receber · Minerar · Auditoria
+│  Interface "Infinito"   Luz · Enviar · Receber · Minerar · Cadeia
 │        │                                                         │
 │  ┌─────▼──────┐   ┌──────────────┐   ┌────────────────────────┐  │
 │  │  Carteira  │──▶│  W-OTS+ (n=16)│   │ Ledger local           │  │
@@ -109,7 +109,7 @@ Cinco telas, quase nenhuma palavra:
 - Cada nota recebida ou minerada usa uma **chave nova** derivada da mestra (`SHA-256(tag ‖ mestra ‖ índice)`).
 
 ### 2. Assinatura pós-quântica baseada em hash (W-OTS+)
-Pediu-se "Lamport simplificada". Lamport puro gera assinaturas de **~8 KB** — mais de 6 minutos de áudio. O LUMEN usa **Winternitz (W-OTS+)**, a generalização direta de Lamport, com a mesma suposição única de segurança (SHA-256 é de mão única):
+Por que não Lamport? Lamport puro gera assinaturas de **~8 KB** — mais de 6 minutos de áudio. O LUMEN usa **Winternitz (W-OTS+)**, a generalização direta de Lamport, com a mesma suposição única de segurança (SHA-256 é de mão única):
 
 | Parâmetro | Valor |
 |---|---|
@@ -198,7 +198,7 @@ lumen/
 ├── index.html                  # entrada (modo desenvolvimento)
 ├── src/
 │   ├── main.js                 # inicialização e navegação
-│   ├── styles.css              # tema "observatório" (alto contraste)
+│   ├── styles.css              # tema "Infinito" (espaço profundo, alto contraste)
 │   ├── core/                   # protocolo (sem UI, testável no Node)
 │   │   ├── bytes.js            # hex, base32, base64, CRC-32, PoW
 │   │   ├── hash.js             # SHA-256 via Web Crypto
@@ -227,7 +227,7 @@ lumen/
 Tudo é verificável:
 - `npm run build` imprime o **SHA-256** do `lumen.html`. Builds do mesmo commit geram o mesmo hash.
 - O HTML declara `Content-Security-Policy: connect-src 'none'` — o navegador **proíbe** o app de fazer qualquer requisição de rede.
-- A aba **Auditoria** refaz, na sua frente, a verificação de cada nota: hash da gênese, zeros da PoW e cada assinatura da cadeia.
+- A tela **Cadeia** refaz, na sua frente, a verificação de cada nota: hash da gênese, zeros da PoW e cada assinatura da cadeia.
 - O formato está especificado em [`docs/PROTOCOL.md`](docs/PROTOCOL.md) para implementações independentes.
 
 ## Licença
