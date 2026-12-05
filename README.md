@@ -20,7 +20,7 @@ Uma blockchain pós-quântica que roda inteira no navegador — mineração, car
 
 | Fase | O que entrega | Situação |
 |---|---|---|
-| v0.1 | Notas offline por som e luz (protótipo) | ✅ concluída — tag `v0.1` |
+| v0.1 | Notas offline por som e luz (protótipo) | ✅ concluída — commit `207d956` |
 | **1 · Cadeia de Luz em teste** | Blocos, troco, emissão com halving, dificuldade LWMA, sincronização por som/luz/texto/arquivo | 🟡 **núcleo pronto e portão aprovado nos testes**; falta a sincronização opcional por relays Nostr |
 | 2 · Notas de Luz com caução | Pagamento offline com garantia que indeniza a vítima de gasto duplo | ⏳ |
 | 3 · Mineração justa e app | Argon2id (celular compete com GPU), senha na semente | ⏳ |
