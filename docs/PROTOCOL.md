@@ -1,88 +1,84 @@
-# LUMEN — Especificação do protocolo v1
+# LUMEN — Protocolo v2 (Cadeia de Luz, rede `teste-1`)
 
-Todos os inteiros são **big-endian**. `H(x)` = SHA-256. `T(tag, ...)` = `H(utf8(tag) ‖ ...)`. `trunc_k(x)` = primeiros k bytes.
+Inteiros em **big-endian**. `H(x)` = SHA-256. `T(tag, …)` = `H(utf8(tag) ‖ …)`. `trunc_k` = primeiros k bytes.
+Parâmetros em `src/core/params.js`; mudar qualquer um cria outra rede.
 
 ## 1. Semente e chaves
 
 ```
-semente      = 16 bytes aleatórios
-frase        = 9 proquints: 8 × 16 bits da semente + trunc_2(H(semente))
-mestra       = PBKDF2-HMAC-SHA256(semente, sal = "lumen/seed/v1", 210000 iterações, 32 bytes)
-pubSeed_i    = trunc_16(T("lumen/pubseed", mestra ‖ u32(i)))
-sk_i,j       = trunc_16(T("lumen/sk", mestra ‖ u32(i) ‖ u8(j)))         j = 0..17
+semente   = 16 bytes aleatórios → frase de 9 proquints (8 + checksum trunc_2(H(semente)))
+mestra    = PBKDF2-HMAC-SHA256(semente, "lumen/seed/v1", 210000, 32 bytes)
+pubSeed_i = trunc_16(T("lumen/pubseed", mestra ‖ u32(i)))
+sk_i,j    = trunc_16(T("lumen/sk", mestra ‖ u32(i) ‖ u8(j)))      j = 0..17
 ```
 
-Proquint de 16 bits `b`: `C[b>>12] V[(b>>10)&3] C[(b>>6)&15] V[(b>>4)&3] C[b&15]`, com
-`C = "bdfghjklmnprstvz"` e `V = "aiou"`.
-
-## 2. W-OTS+ (n = 16, w = 256, len = 18)
+## 2. W-OTS+ (n = 16, w = 256, 18 cadeias)
 
 ```
-F(seed, j, s, x) = trunc_16(H(0x01 ‖ seed(16) ‖ u8(j) ‖ u8(s) ‖ x(16)))
-cadeia(x, a, k, seed, j) = aplica F nos passos s = a, a+1, …, a+k-1
-
-dígitos(d)   = d[0..15] ‖ (c >> 8) ‖ (c & 255),   c = Σ (255 − d[i])
-pk_j         = cadeia(sk_j, 0, 255)
-endereço     = trunc_20(T("lumen/addr", pubSeed ‖ pk_0 ‖ … ‖ pk_17))
-assinatura   = pubSeed ‖ σ_0 ‖ … ‖ σ_17,   σ_j = cadeia(sk_j, 0, dígitos[j])          (304 bytes)
-verificação  : pk'_j = cadeia(σ_j, dígitos[j], 255 − dígitos[j]);  aceita se endereço(pk') = dono
+F(seed, j, s, x) = trunc_16(H(0x01 ‖ seed ‖ u8(j) ‖ u8(s) ‖ x))
+dígitos(d)       = d[0..15] ‖ c>>8 ‖ c&255,   c = Σ(255 − d[i])
+pk_j             = F aplicada 255 vezes sobre sk_j
+endereço         = trunc_20(T("lumen/addr", pubSeed ‖ pk_0 ‖ … ‖ pk_17))
+assinatura       = pubSeed ‖ σ_0 … σ_17   (304 B),  σ_j = F^dígitos[j](sk_j)
+texto            = "lm1" ‖ base32(endereço ‖ trunc_4(T("lumen/addrcheck", endereço)))
 ```
 
-Endereço textual: `"lm1" ‖ base32_rfc4648_minúsculo(endereço ‖ trunc_4(T("lumen/addrcheck", endereço)))`.
+Cada chave assina **uma** mensagem.
 
-## 3. Notas
-
-```
-GÊNESE (33 B)  = minerador(20) ‖ tempo u32 (s Unix) ‖ bits u8 ‖ nonce(8)
-id             = H(GÊNESE)                         -- deve ter ≥ bits zeros à esquerda, 16 ≤ bits ≤ 40
-valor          = 2^(bits − 16) LMN
-SALTO (324 B)  = destino(20) ‖ assinatura(304)
-mensagem_k     = trunc_16(T("lumen/tx/v1", id ‖ u8(k) ‖ destino_k))
-NOTA           = GÊNESE ‖ nSaltos u8 ‖ SALTO_0 ‖ … ‖ SALTO_{n−1}
-```
-
-Verificação: PoW de `id`; `dono_0 = minerador`; para cada k, a assinatura do salto k sobre
-`mensagem_k` deve reconstruir `dono_k`; então `dono_{k+1} = destino_k`.
-
-## 4. Pacotes
+## 3. Transações (UTXO)
 
 ```
-PACOTE = "LM" ‖ versão u8 (=1) ‖ tipo u8 ‖ n u8 ‖ corpo
-  tipo 1 (NOTAS)              : n notas concatenadas, cada uma para um endereço distinto
-  tipo 2 (CÓDIGO DE RECEBER)  : n endereços de 20 bytes
+TX       = versão u8 (=1) | nEntradas u8 | entradas | nSaídas u8 | saídas
+entrada  = txid anterior(32) | índice u8 | assinatura(304)
+saída    = valor u64 (fótons; 1 LMN = 10^8) | endereço(20)
+coinbase = nEntradas = 0, depois altura u32 | tamanho u8 | texto (≤ 64 B)
+txid     = H(TX sem as assinaturas)
+sighash  = trunc_16(T("lumen/sighash/v1", txid ‖ u8(índice da entrada)))
 ```
 
-## 5. Regras do ledger
-
-Para uma nota recebida já conhecida, compara-se o maior prefixo comum `p` de saltos:
-
-| Situação | Resultado |
-|---|---|
-| idênticas | duplicada (ignorada) |
-| nova é prefixo da conhecida | **antiga** — rejeitada (recibo já consumido) |
-| conhecida é prefixo da nova | aceita (a nota avançou) |
-| divergem no salto `p` | **fraude** — `dono_p` assinou duas mensagens; a primeira versão vista prevalece |
-
-## 6. Transporte acústico
+## 4. Blocos
 
 ```
-tons      f_i = 1000 × 1.065^i Hz,  i = 0..16
-quadro    = u16(len) ‖ dados ‖ u32(CRC-32/IEEE(u16(len) ‖ dados))
-símbolos  = portadora(tom 8, ≥ lead) ‖ 0,16,0,16,5,11 ‖ nibbles(alto primeiro) diferenciais ‖ cauda(2)
-diferencial: tom_k = (tom_{k−1} + 1 + nibble_k) mod 17   (nibble 0..15; diferença 16 = inválido)
+CABEÇALHO (81 B) = versão u8 (=1) | anterior(32) | merkle(32) | tempo u32 | alvo compacto u32 | nonce(8)
+hash             = H(cabeçalho); válido se hash (número big-endian) ≤ alvo
+merkle           = árvore de H(a ‖ b) sobre os txids; ímpar repete o último
+BLOCO            = cabeçalho | nTx u16 | (tamanho u16 | TX) × nTx      (≤ 64 KB)
+alvo compacto    = formato nBits do Bitcoin: mantissa(3 B) × 256^(expoente − 3)
 ```
 
-| Perfil | Símbolo | Janela RX | Portadora |
-|---|---|---|---|
-| rápido | 25 ms | 15 ms | 0,2 s |
-| normal | 40 ms | 25 ms | 0,3 s |
-| robusto | 80 ms | 50 ms | 0,7 s |
+**Gênese `teste-1`:** anterior = zeros, tempo 1796428800 (05/12/2026 00:00 UTC), alvo = limite, nonce = zeros,
+coinbase de altura 0 com o texto `LUMEN teste-1 · 05/12/2026 · Fase 1 da Cadeia de Luz` e uma saída de 0 para o endereço zero.
 
-O receptor não depende do perfil para decodificar: a segmentação é feita por mudança de tom.
+## 5. Regras de consenso
 
-## 7. Transporte óptico e texto
+1. O bloco anterior é conhecido e válido.
+2. `alvo` = LWMA do pai: para os últimos n = min(60, altura) blocos, `st_i = clamp(t_i − t_{i−1}, 1, 6T)`,
+   `próximo = média(alvos) × Σ(i·st_i) / (n(n+1)/2 · T)`, limitado ao alvo máximo (16 bits zero na rede de teste). `T` = 60 s.
+3. `hash ≤ alvo`; `tempo > mediana dos últimos 11`; `tempo ≤ agora + 2 h`.
+4. 1ª transação = coinbase com altura = altura do pai + 1; nenhuma outra coinbase.
+5. Toda entrada gasta saída existente e não gasta, com assinatura válida; recompensa só após 10 blocos.
+6. Σ saídas ≤ Σ entradas; coinbase ≤ recompensa(altura) + taxas.
+7. `recompensa(h) = ⌊50 LMN / 2^⌊(h−1)/210000⌋⌋`.
+8. **Vale a cadeia válida com maior trabalho acumulado** (`trabalho = 2^256 / (alvo + 1)`); empate: a primeira recebida.
+
+## 6. Pacotes (som, luz, texto, arquivo)
 
 ```
-quadro QR = "LQ:" ‖ base64( u8(índice) ‖ u8(total) ‖ u32(CRC-32(pacote)) ‖ fatia(≤120 B) )
-texto     = "lumen:" ‖ base64( pacote ‖ u32(CRC-32(pacote)) )
+"LM" | versão u8 (=2) | tipo u8 | corpo
+  0x02 CÓDIGO DE RECEBER: n u8 | endereços(20)
+  0x10 TRANSAÇÃO:         TX
+  0x11 MEU PONTO:         n u8 | trunc_8(hash) dos blocos nas alturas h, h−1, … (10 seguidos, depois saltos dobrando) … 0
+  0x12 BLOCOS:            n u16 | (tamanho u32 | BLOCO) × n
+```
+
+Quem recebe "meu ponto" encontra o primeiro hash que está na sua cadeia principal e responde com os blocos seguintes.
+
+## 7. Transporte acústico e óptico
+
+```
+tons     f_i = 1000 × 1.065^i Hz, i = 0..16;  diferencial: tom_k = (tom_{k−1} + 1 + nibble) mod 17
+quadro   = u16(len) ‖ dados ‖ CRC-32;  portadora (tom 8) ‖ sync 0,16,0,16,5,11 ‖ nibbles ‖ cauda
+perfis   rápido 25 ms/símbolo · normal 40 ms · robusto 80 ms  (o receptor decodifica todos ao mesmo tempo)
+QR       "LQ:" ‖ base64(índice u8 ‖ total u8 ‖ CRC-32(pacote) ‖ fatia ≤ 120 B)
+texto    "lumen:" ‖ base64(pacote ‖ CRC-32)
 ```

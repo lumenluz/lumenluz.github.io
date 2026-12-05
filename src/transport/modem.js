@@ -23,7 +23,7 @@ export const TONE_RATIO = 1.065;
 export const TONES = Array.from({ length: NUM_TONES }, (_, i) => TONE_BASE * TONE_RATIO ** i);
 export const CARRIER_TONE = 8;
 export const SYNC = [0, 16, 0, 16, 5, 11];
-export const MAX_FRAME_BYTES = 4096;
+export const MAX_FRAME_BYTES = 16384;
 
 export const PROFILES = {
   rapido: { id: 'rapido', label: 'Rápido', hint: 'alto-falante → microfone, a curta distância', sym: 0.025, win: 0.015, hop: 0.005, lead: 0.2 },

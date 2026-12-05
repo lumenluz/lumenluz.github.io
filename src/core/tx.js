@@ -1,0 +1,101 @@
+// LUMEN — transações da Cadeia de Luz (modelo UTXO, com troco).
+//
+// TX (big-endian):
+//   versão u8 (=1) | nEntradas u8 | entradas | nSaídas u8 | saídas
+//   entrada  = txid anterior(32) | índice u8 | assinatura W-OTS+(304)
+//   saída    = valor u64 (fótons) | endereço(20)
+//   coinbase = nEntradas 0, seguido de altura u32 | tamanho u8 | texto livre (≤ 64 bytes)
+//
+// txid = SHA-256 da transação SEM as assinaturas: assinar não muda o id (sem maleabilidade).
+// Cada entrada assina H("lumen/sighash/v1" ‖ txid ‖ índice da entrada), truncado em 16 bytes.
+
+import { concatBytes, u32be, readU32be, u64be, readU64be, toHex, bytesEqual } from './bytes.js';
+import { sha256, taggedHash } from './hash.js';
+import { ADDR_BYTES, SIG_BYTES, wotsAddressFromSig } from './wots.js';
+
+export const TX_VERSION = 1;
+const IN_BYTES = 32 + 1 + SIG_BYTES;
+const OUT_BYTES = 8 + ADDR_BYTES;
+
+function encodeOutputs(outputs) {
+  if (!outputs.length || outputs.length > 255) throw new Error('Transação precisa de 1 a 255 saídas');
+  return concatBytes(Uint8Array.of(outputs.length), ...outputs.map((o) => concatBytes(u64be(o.value), o.addr)));
+}
+
+/** Codifica. withSigs=false gera a forma usada no txid. */
+export function encodeTx(tx, withSigs = true) {
+  const parts = [Uint8Array.of(TX_VERSION)];
+  if (tx.coinbase) {
+    const extra = tx.coinbase.extra || new Uint8Array(0);
+    if (extra.length > 64) throw new Error('Texto da coinbase longo demais');
+    parts.push(Uint8Array.of(0), u32be(tx.coinbase.height), Uint8Array.of(extra.length), extra);
+  } else {
+    if (!tx.inputs.length || tx.inputs.length > 255) throw new Error('Transação precisa de 1 a 255 entradas');
+    parts.push(Uint8Array.of(tx.inputs.length));
+    for (const i of tx.inputs) parts.push(i.prevTxid, Uint8Array.of(i.prevIndex), withSigs ? i.sig : new Uint8Array(0));
+  }
+  parts.push(encodeOutputs(tx.outputs));
+  return concatBytes(...parts);
+}
+
+export function decodeTx(u8, off = 0) {
+  const start = off;
+  const need = (n) => { if (off + n > u8.length) throw new Error('Transação truncada'); };
+  need(2);
+  if (u8[off++] !== TX_VERSION) throw new Error('Versão de transação desconhecida');
+  const nIn = u8[off++];
+  const tx = { coinbase: null, inputs: [], outputs: [] };
+  if (nIn === 0) {
+    need(5);
+    const height = readU32be(u8, off); off += 4;
+    const len = u8[off++];
+    need(len);
+    tx.coinbase = { height, extra: u8.slice(off, off + len) }; off += len;
+  } else {
+    for (let i = 0; i < nIn; i++) {
+      need(IN_BYTES);
+      tx.inputs.push({ prevTxid: u8.slice(off, off + 32), prevIndex: u8[off + 32], sig: u8.slice(off + 33, off + IN_BYTES) });
+      off += IN_BYTES;
+    }
+  }
+  need(1);
+  const nOut = u8[off++];
+  if (!nOut) throw new Error('Transação sem saídas');
+  for (let i = 0; i < nOut; i++) {
+    need(OUT_BYTES);
+    tx.outputs.push({ value: readU64be(u8, off), addr: u8.slice(off + 8, off + OUT_BYTES) });
+    off += OUT_BYTES;
+  }
+  return { tx, off, bytes: u8.slice(start, off) };
+}
+
+export async function txidOf(tx) {
+  return sha256(encodeTx(tx, false));
+}
+
+export async function sighash(txid, inputIndex) {
+  return (await taggedHash('lumen/sighash/v1', txid, Uint8Array.of(inputIndex))).slice(0, 16);
+}
+
+export function outKey(txidHex, index) { return `${txidHex}:${index}`; }
+
+/**
+ * Confere as assinaturas de uma transação dado o endereço de cada saída gasta.
+ * prevAddrs[i] = endereço (20 bytes) dono da saída que a entrada i gasta.
+ */
+export async function verifyTxSigs(tx, txid, prevAddrs) {
+  for (let i = 0; i < tx.inputs.length; i++) {
+    const addr = await wotsAddressFromSig(tx.inputs[i].sig, await sighash(txid, i));
+    if (!bytesEqual(addr, prevAddrs[i])) return `assinatura inválida na entrada ${i + 1}`;
+  }
+  return null;
+}
+
+export function txSummary(tx) {
+  return {
+    coinbase: !!tx.coinbase,
+    inputs: tx.inputs.map((i) => ({ prev: toHex(i.prevTxid), index: i.prevIndex })),
+    outputs: tx.outputs.map((o) => ({ value: o.value, addr: toHex(o.addr) })),
+    total: tx.outputs.reduce((s, o) => s + o.value, 0),
+  };
+}

@@ -1,0 +1,178 @@
+// LUMEN — carteira de chaves da Cadeia de Luz.
+//
+// Guarda a semente e as chaves de uso único (W-OTS+). Cada saída recebida mora num endereço
+// novo; cada troco vai para outro endereço novo. Uma chave NUNCA assina duas mensagens
+// diferentes: a carteira marca a chave como usada antes de assinar e só reassina a mesma
+// transação (reenvio), nunca outra.
+// O saldo NÃO fica guardado aqui: ele é lido da cadeia (UTXO) a cada momento.
+
+import { toHex, fromHex, toBase64, fromBase64 } from './bytes.js';
+import { generateSeed, seedToPhrase, phraseToSeed, deriveMaster } from './seed.js';
+import { wotsKeygen, wotsSign } from './wots.js';
+import { encodeTx, txidOf, sighash, outKey } from './tx.js';
+
+const EMPTY = () => ({ v: 2, phrase: null, masterHex: null, nextKey: 0, keys: {}, receive: [], sent: [], createdAt: Date.now() });
+
+export function localKeyStore(key = 'lumen.keys.teste-1') {
+  return {
+    load() { try { const r = localStorage.getItem(key); return r ? JSON.parse(r) : null; } catch { return null; } },
+    save(o) { localStorage.setItem(key, JSON.stringify(o)); },
+    clear() { localStorage.removeItem(key); },
+  };
+}
+
+export function memoryKeyStore() {
+  let d = null;
+  return { load: () => (d ? JSON.parse(d) : null), save: (o) => { d = JSON.stringify(o); }, clear: () => { d = null; } };
+}
+
+export class KeyWallet {
+  constructor(store) {
+    this.store = store;
+    this.state = store.load() || EMPTY();
+    this.master = this.state.masterHex ? fromHex(this.state.masterHex) : null;
+  }
+
+  get ready() { return !!this.master; }
+  save() { this.store.save(this.state); }
+
+  async createNew() {
+    const seed = generateSeed();
+    const phrase = await seedToPhrase(seed);
+    await this._init(seed, phrase);
+    return phrase;
+  }
+
+  async restore(phrase, chain) {
+    const seed = await phraseToSeed(phrase);
+    await this._init(seed, await seedToPhrase(seed));
+    if (chain) await this.rescan(chain);
+  }
+
+  async _init(seed, phrase) {
+    this.master = await deriveMaster(seed);
+    this.state = EMPTY();
+    this.state.phrase = phrase;
+    this.state.masterHex = toHex(this.master);
+    this.save();
+  }
+
+  /** Reencontra moedas de uma semente restaurada: para depois de `gap` chaves seguidas sem moeda. */
+  async rescan(chain, limit = 2000, gap = 30) {
+    const owners = new Set([...chain.utxo.values()].map((u) => u.addrHex));
+    let last = -1;
+    for (let i = 0; i < limit && i - last <= gap; i++) {
+      const k = await wotsKeygen(this.master, i);
+      const hex = toHex(k.address);
+      if (owners.has(hex)) { this.state.keys[hex] = { index: i, used: null, label: 'recuperada' }; last = i; }
+    }
+    this.state.nextKey = Math.max(this.state.nextKey, last + 1);
+    this.save();
+    return last + 1;
+  }
+
+  wipe() { this.store.clear(); this.state = EMPTY(); this.master = null; }
+
+  async newAddress(label = 'receber') {
+    const index = this.state.nextKey++;
+    const k = await wotsKeygen(this.master, index);
+    this.state.keys[toHex(k.address)] = { index, used: null, label };
+    this.save();
+    return k.address;
+  }
+
+  isMine(addrHex) { return !!this.state.keys[addrHex]; }
+
+  /** Endereços para receber. Troca automaticamente os que já receberam algo. */
+  async receiveAddresses(chain, n = 2) {
+    const seen = new Set([...chain.utxo.values()].map((u) => u.addrHex));
+    for (const m of chain.mempool.values()) for (const o of m.tx.outputs) seen.add(toHex(o.addr));
+    const fresh = this.state.receive.filter((h) => !seen.has(h) && !this.state.keys[h]?.used);
+    while (fresh.length < n) fresh.push(toHex(await this.newAddress('receber')));
+    if (fresh.join() !== this.state.receive.join()) { this.state.receive = fresh; this.save(); }
+    return fresh.map(fromHex);
+  }
+
+  // ------------------------------------------------------------ saldo (lido da cadeia)
+
+  coins(chain) {
+    const spentInMempool = chain._mempoolSpent();
+    const out = { spendable: [], immature: [], incoming: [], outgoing: 0 };
+    for (const [k, u] of chain.utxo) {
+      if (!this.isMine(u.addrHex)) continue;
+      const item = { key: k, ...u, confirmations: chain.height - u.height + 1 };
+      if (spentInMempool.has(k)) continue;
+      if (u.coinbase && chain.height + 1 - u.height < chain.net.coinbaseMaturity) out.immature.push(item);
+      else out.spendable.push(item);
+    }
+    for (const m of chain.mempool.values()) {
+      m.tx.outputs.forEach((o, i) => { if (this.isMine(toHex(o.addr))) out.incoming.push({ key: outKey(m.txidHex, i), value: o.value, addrHex: toHex(o.addr), unconfirmed: true }); });
+    }
+    return out;
+  }
+
+  balance(chain) {
+    const c = this.coins(chain);
+    const sum = (a) => a.reduce((s, x) => s + x.value, 0);
+    return { spendable: sum(c.spendable), immature: sum(c.immature), incoming: sum(c.incoming), coins: c };
+  }
+
+  // ------------------------------------------------------------ pagar
+
+  /**
+   * Monta e assina uma transação: `amount` fótons para `toAddr`, troco para um endereço novo.
+   * Usa também saídas recebidas ainda pendentes (mempool), para poder passar adiante offline.
+   */
+  async pay(chain, toAddr, amount, fee = 0) {
+    if (!(amount > 0)) throw new Error('Valor precisa ser maior que zero');
+    if (this.isMine(toHex(toAddr))) throw new Error('Esse endereço é da sua própria carteira');
+    const c = this.coins(chain);
+    const pool = [...c.spendable, ...c.incoming].sort((a, b) => b.value - a.value);
+    const picked = [];
+    let total = 0;
+    for (const u of pool) {
+      if (total >= amount + fee) break;
+      const key = this.state.keys[u.addrHex];
+      if (key.used) continue; // chave já assinou: não reutiliza
+      picked.push(u); total += u.value;
+      if (picked.length >= 50) break;
+    }
+    if (total < amount + fee) throw new Error(`Saldo disponível insuficiente (${total} < ${amount + fee} fótons)`);
+    const outputs = [{ value: amount, addr: toAddr }];
+    const change = total - amount - fee;
+    if (change > 0) outputs.push({ value: change, addr: await this.newAddress('troco') });
+    const tx = { coinbase: null, inputs: picked.map((u) => { const [h, i] = u.key.split(':'); return { prevTxid: fromHex(h), prevIndex: +i, sig: new Uint8Array(304) }; }), outputs };
+    const txid = await txidOf(tx);
+    const txidHex = toHex(txid);
+    // 1) marca todas as chaves como usadas por ESTA transação antes de assinar
+    for (const u of picked) this.state.keys[u.addrHex].used = txidHex;
+    this.save();
+    // 2) assina
+    for (let i = 0; i < picked.length; i++) {
+      tx.inputs[i].sig = await wotsSign(this.master, this.state.keys[picked[i].addrHex].index, await sighash(txid, i));
+    }
+    const bytes = encodeTx(tx);
+    this.state.sent.unshift({ t: Date.now(), txidHex, bytes: toBase64(bytes), amount, to: toHex(toAddr), fee });
+    this.state.sent = this.state.sent.slice(0, 100);
+    this.save();
+    return { bytes, txidHex };
+  }
+
+  /** Chave dedicada para receber a recompensa de mineração. */
+  async minerAddress() { return this.newAddress('minerar'); }
+
+  exportBackup() {
+    return JSON.stringify({ lumenKeys: 2, network: 'teste-1', exportedAt: new Date().toISOString(), state: this.state }, null, 2);
+  }
+
+  importBackup(json) {
+    const o = JSON.parse(json);
+    if (o.lumenKeys !== 2 || !o.state) throw new Error('Arquivo não é um backup de chaves LUMEN v2');
+    this.state = o.state;
+    this.master = fromHex(this.state.masterHex);
+    this.save();
+  }
+
+  sentTx(txidHex) { const s = this.state.sent.find((x) => x.txidHex === txidHex); return s ? fromBase64(s.bytes) : null; }
+}
+

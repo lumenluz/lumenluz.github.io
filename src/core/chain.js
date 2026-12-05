@@ -1,0 +1,448 @@
+// LUMEN — Cadeia de Luz: validação, escolha da cadeia mais pesada, UTXO e mempool.
+//
+// Regras de consenso (todas conferidas por cada aparelho, sozinho):
+//  1. Cabeçalho aponta para um bloco conhecido; tempo > mediana dos últimos 11 e ≤ agora + 2 h.
+//  2. Alvo = exatamente o que o ajuste LWMA (últimos 60 blocos) manda; hash ≤ alvo.
+//  3. Primeira transação = coinbase com a altura certa; valor ≤ recompensa + taxas.
+//  4. Toda entrada gasta uma saída existente e ainda não gasta, com assinatura W-OTS+ válida.
+//     Recompensas só podem ser gastas após `coinbaseMaturity` blocos.
+//  5. Vale a cadeia válida com MAIS TRABALHO acumulado. Empate: a que chegou primeiro.
+
+import { toHex, fromHex, textEncoder, bytesEqual } from './bytes.js';
+import { NET, blockReward, powLimit } from './params.js';
+import { decodeTx, encodeTx, txidOf, verifyTxSigs, outKey } from './tx.js';
+import {
+  HEADER_BYTES, encodeHeader, decodeBlock, headerHash, merkleRoot, compactToTarget, targetToCompact,
+  workOf, hashMeetsTarget, encodeBlock,
+} from './block.js';
+
+export function memoryChainStore() {
+  const m = new Map();
+  return {
+    async loadBlocks() { return [...m.values()].sort((a, b) => a.height - b.height).map((x) => x.bytes); },
+    async saveBlock(hex, bytes, height) { m.set(hex, { bytes, height }); },
+    async clear() { m.clear(); },
+  };
+}
+
+export class Chain {
+  constructor(store = memoryChainStore(), { net = NET, clock = () => Math.floor(Date.now() / 1000) } = {}) {
+    this.store = store;
+    this.net = net;
+    this.clock = clock;
+    this.limit = powLimit(net);
+    this.entries = new Map();   // hex → entrada
+    this.orphans = new Map();   // hex do pai → [bytes]
+    this.allOutputs = new Map(); // txid hex → saídas (de qualquer bloco válido ou da mempool)
+    this.mempool = new Map();   // txid hex → { tx, bytes, txid, fee, t }
+    this.pendingTx = new Map(); // txid hex → bytes (esperando a cadeia chegar)
+    this.listeners = new Set();
+    this.seq = 0;
+  }
+
+  onChange(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
+  _emit(ev) { for (const fn of this.listeners) { try { fn(ev); } catch (e) { console.error(e); } } }
+
+  // ------------------------------------------------------------ gênese e carga
+
+  async genesisBlock() {
+    const cb = { coinbase: { height: 0, extra: textEncoder.encode(this.net.genesisText).slice(0, 64) }, inputs: [], outputs: [{ value: 0, addr: new Uint8Array(20) }] };
+    const cbBytes = encodeTx(cb);
+    const header = { prev: new Uint8Array(32), merkle: await merkleRoot([await txidOf(cb)]), time: this.net.genesisTime, bits: targetToCompact(this.limit), nonce: new Uint8Array(8) };
+    return encodeBlock(header, [cbBytes]);
+  }
+
+  async init() {
+    const gBytes = await this.genesisBlock();
+    const g = decodeBlock(gBytes);
+    const hash = await headerHash(gBytes.subarray(0, HEADER_BYTES));
+    const txs = await this._decorate(g.txs);
+    const target = compactToTarget(g.header.bits);
+    const e = { hash, hex: toHex(hash), header: g.header, bytes: gBytes, height: 0, target, work: workOf(target), prevHex: null, status: 'valid', txs, seq: this.seq++ };
+    this.entries.set(e.hex, e);
+    this.genesisHex = e.hex;
+    for (const t of txs) this.allOutputs.set(t.txidHex, t.tx.outputs);
+    this._rebuild();
+    const stored = await this.store.loadBlocks();
+    for (const bytes of stored) await this.addBlock(bytes, { trusted: true, save: false, quiet: true });
+    this._emit({ type: 'init' });
+    return this;
+  }
+
+  async _decorate(txs) {
+    const out = [];
+    for (const t of txs) {
+      const txid = await txidOf(t.tx);
+      out.push({ ...t, txid, txidHex: toHex(txid) });
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------ consultas
+
+  get tip() { return this.entries.get(this.tipHex); }
+  get height() { return this.tip.height; }
+  entryAt(height) { const hex = this.best[height]; return hex ? this.entries.get(hex) : null; }
+
+  ancestors(entry, n) {
+    const out = [];
+    let e = entry;
+    while (e && out.length < n) { out.push(e); e = e.prevHex ? this.entries.get(e.prevHex) : null; }
+    return out.reverse();
+  }
+
+  medianTimePast(entry) {
+    const times = this.ancestors(entry, 11).map((e) => e.header.time).sort((a, b) => a - b);
+    return times[Math.floor(times.length / 2)];
+  }
+
+  /** Ajuste de dificuldade LWMA: média ponderada dos últimos N tempos de bloco. */
+  nextBits(parent) {
+    const N = this.net.lwmaN, T = this.net.blockTime;
+    const n = Math.min(N, parent.height);
+    if (n < 1) return targetToCompact(this.limit);
+    const win = this.ancestors(parent, n + 1);
+    let weighted = 0, sumTarget = 0n;
+    for (let i = 1; i <= n; i++) {
+      const st = Math.max(1, Math.min(6 * T, win[i].header.time - win[i - 1].header.time));
+      weighted += st * i;
+      sumTarget += win[i].target;
+    }
+    let next = (sumTarget / BigInt(n)) * BigInt(weighted) / BigInt((n * (n + 1) / 2) * T);
+    if (next > this.limit) next = this.limit;
+    if (next < 1n) next = 1n;
+    return targetToCompact(next);
+  }
+
+  supplyAt(height) {
+    let s = 0;
+    for (let h = 1; h <= height; h++) s += blockReward(h, this.net);
+    return s;
+  }
+
+  // ------------------------------------------------------------ blocos
+
+  /**
+   * Recebe um bloco de qualquer origem (mineração, som, luz, arquivo, rede).
+   * Retorna { status: 'aceito'|'duplicado'|'órfão'|'inválido', reason?, hex, tipChanged }
+   */
+  async addBlock(bytes, { trusted = false, save = true, quiet = false } = {}) {
+    if (bytes.length > this.net.maxBlockBytes) return { status: 'inválido', reason: 'bloco grande demais' };
+    let blk;
+    try { blk = decodeBlock(bytes); } catch (e) { return { status: 'inválido', reason: e.message }; }
+    const hash = await headerHash(bytes.subarray(0, HEADER_BYTES));
+    const hex = toHex(hash);
+    if (this.entries.has(hex)) return { status: 'duplicado', hex };
+    const prevHex = toHex(blk.header.prev);
+    const parent = this.entries.get(prevHex);
+    if (!parent) {
+      const list = this.orphans.get(prevHex) || [];
+      if (!list.some((b) => bytesEqual(b, bytes))) list.push(bytes);
+      this.orphans.set(prevHex, list);
+      return { status: 'órfão', hex, reason: 'falta o bloco anterior — sincronize mais para trás' };
+    }
+    if (parent.status === 'invalid') return { status: 'inválido', hex, reason: 'descende de bloco inválido' };
+
+    const reason = await this._checkStateless(blk, hash, parent, trusted);
+    if (reason) return { status: 'inválido', hex, reason };
+
+    const txs = await this._decorate(blk.txs);
+    const target = compactToTarget(blk.header.bits);
+    const entry = { hash, hex, header: blk.header, bytes, height: parent.height + 1, target, work: parent.work + workOf(target), prevHex, status: 'valid', txs, seq: this.seq++ };
+    const merkle = await merkleRoot(txs.map((t) => t.txid));
+    if (!bytesEqual(merkle, blk.header.merkle)) return { status: 'inválido', hex, reason: 'raiz das transações não confere' };
+    if (new Set(txs.map((t) => t.txidHex)).size !== txs.length) return { status: 'inválido', hex, reason: 'transação repetida no bloco' };
+    if (!trusted) {
+      const sigErr = await this._checkSigs(txs);
+      if (sigErr) return { status: 'inválido', hex, reason: sigErr };
+    }
+    this.entries.set(hex, entry);
+    for (const t of txs) this.allOutputs.set(t.txidHex, t.tx.outputs);
+    if (save) await this.store.saveBlock(hex, bytes, entry.height);
+
+    let tipChanged = false;
+    if (entry.work > this.tip.work) {
+      if (entry.prevHex === this.tipHex) {
+        const r = this._connect(entry);
+        if (r) { entry.status = 'invalid'; return { status: 'inválido', hex, reason: r }; }
+      } else {
+        this._rebuild();
+      }
+      tipChanged = this.tipHex === hex || this.best.includes(hex);
+      await this._revalidateMempool();
+    }
+    const result = { status: entry.status === 'invalid' ? 'inválido' : 'aceito', hex, tipChanged, reason: entry.invalidReason };
+
+    const waiting = this.orphans.get(hex);
+    if (waiting) {
+      this.orphans.delete(hex);
+      for (const b of waiting) await this.addBlock(b, { trusted, save, quiet: true });
+    }
+    if (!quiet) this._emit({ type: 'block', hex, tipChanged });
+    return result;
+  }
+
+  async _checkStateless(blk, hash, parent, trusted) {
+    const h = blk.header;
+    if (h.version !== 1) return 'versão de bloco desconhecida';
+    if (h.bits !== this.nextBits(parent)) return 'dificuldade diferente da exigida pelo ajuste LWMA';
+    if (!hashMeetsTarget(hash, compactToTarget(h.bits))) return 'prova de trabalho insuficiente';
+    if (h.time <= this.medianTimePast(parent)) return 'horário anterior à mediana dos últimos blocos';
+    if (!trusted && h.time > this.clock() + this.net.maxFutureSeconds) return 'horário no futuro (relógio adiantado?)';
+    if (!blk.txs.length || !blk.txs[0].tx.coinbase) return 'primeira transação não é coinbase';
+    if (blk.txs[0].tx.coinbase.height !== parent.height + 1) return 'altura errada na coinbase';
+    if (blk.txs.slice(1).some((t) => t.tx.coinbase)) return 'mais de uma coinbase';
+    return null;
+  }
+
+  async _checkSigs(txs) {
+    const local = new Map();
+    for (const t of txs) {
+      if (!t.tx.coinbase) {
+        const addrs = [];
+        for (const inp of t.tx.inputs) {
+          const ph = toHex(inp.prevTxid);
+          const outs = local.get(ph) || this.allOutputs.get(ph);
+          if (!outs || !outs[inp.prevIndex]) return `entrada desconhecida (${ph.slice(0, 12)}…)`;
+          addrs.push(outs[inp.prevIndex].addr);
+        }
+        const err = await verifyTxSigs(t.tx, t.txid, addrs);
+        if (err) return err;
+      }
+      local.set(t.txidHex, t.tx.outputs);
+    }
+    return null;
+  }
+
+  /** Aplica um bloco sobre um UTXO (com sobreposição: só altera se tudo for válido). */
+  _apply(entry, utxo) {
+    const added = new Map(), removed = new Set();
+    const get = (k) => (removed.has(k) ? null : added.get(k) || utxo.get(k));
+    let fees = 0;
+    for (const t of entry.txs.slice(1)) {
+      let sumIn = 0;
+      for (const inp of t.tx.inputs) {
+        const k = outKey(toHex(inp.prevTxid), inp.prevIndex);
+        const u = get(k);
+        if (!u) return { err: `gasta saída inexistente ou já gasta (${k.slice(0, 14)}…)` };
+        if (u.coinbase && entry.height - u.height < this.net.coinbaseMaturity) return { err: 'gasta recompensa antes do amadurecimento' };
+        removed.add(k);
+        added.delete(k);
+        sumIn += u.value;
+      }
+      const sumOut = t.tx.outputs.reduce((s, o) => s + o.value, 0);
+      if (sumOut > sumIn) return { err: 'transação cria valor do nada' };
+      fees += sumIn - sumOut;
+      t.tx.outputs.forEach((o, i) => added.set(outKey(t.txidHex, i), { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: entry.height, coinbase: false }));
+    }
+    const cb = entry.txs[0];
+    const cbOut = cb.tx.outputs.reduce((s, o) => s + o.value, 0);
+    if (cbOut > blockReward(entry.height, this.net) + fees) return { err: 'recompensa maior que a permitida' };
+    cb.tx.outputs.forEach((o, i) => added.set(outKey(cb.txidHex, i), { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: entry.height, coinbase: true }));
+    return {
+      fees,
+      commit: () => { for (const k of removed) utxo.delete(k); for (const [k, v] of added) utxo.set(k, v); },
+    };
+  }
+
+  _connect(entry) {
+    const r = this._apply(entry, this.utxo);
+    if (r.err) { entry.invalidReason = r.err; return r.err; }
+    r.commit();
+    this.tipHex = entry.hex;
+    this.best.push(entry.hex);
+    for (const t of entry.txs) this.txLoc.set(t.txidHex, entry.height);
+    return null;
+  }
+
+  /** Escolhe a cadeia válida mais pesada e reconstrói o UTXO do zero (usado em reorganizações). */
+  _rebuild() {
+    const oldBest = this.best ? new Set(this.best) : new Set();
+    for (;;) {
+      let cand = null;
+      for (const e of this.entries.values()) {
+        if (e.status !== 'valid') continue;
+        if (!cand || e.work > cand.work || (e.work === cand.work && e.seq < cand.seq)) cand = e;
+      }
+      const path = this.ancestors(cand, cand.height + 1);
+      const utxo = new Map();
+      let bad = null;
+      for (const e of path) {
+        if (e.height === 0) { e.txs[0].tx.outputs.forEach((o, i) => utxo.set(outKey(e.txs[0].txidHex, i), { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: 0, coinbase: true })); continue; }
+        const r = this._apply(e, utxo);
+        if (r.err) { bad = e; e.invalidReason = r.err; break; }
+        r.commit();
+      }
+      if (bad) { this._invalidate(bad); continue; }
+      this.utxo = utxo;
+      this.best = path.map((e) => e.hex);
+      this.tipHex = cand.hex;
+      this.txLoc = new Map();
+      for (const e of path) for (const t of e.txs) this.txLoc.set(t.txidHex, e.height);
+      // transações de blocos que saíram da cadeia principal voltam para a mempool
+      this._disconnected = [];
+      for (const hex of oldBest) if (!this.best.includes(hex)) {
+        const e = this.entries.get(hex);
+        if (e) for (const t of e.txs.slice(1)) this._disconnected.push(t.bytes);
+      }
+      return;
+    }
+  }
+
+  _invalidate(entry) {
+    entry.status = 'invalid';
+    for (const e of this.entries.values()) if (e.prevHex === entry.hex && e.status !== 'invalid') this._invalidate(e);
+  }
+
+  // ------------------------------------------------------------ mempool
+
+  async _revalidateMempool() {
+    const again = [...this.mempool.values()].map((m) => m.bytes).concat(this._disconnected || [], [...this.pendingTx.values()]);
+    this._disconnected = [];
+    this.mempool.clear();
+    this.pendingTx.clear();
+    for (const b of again) await this.addTx(b, { quiet: true, noRetry: true });
+    await this._retryPending();
+  }
+
+  /** Tenta de novo as transações que esperavam moedas desconhecidas. */
+  async _retryPending() {
+    let progress = true;
+    while (progress && this.pendingTx.size) {
+      progress = false;
+      for (const [h, b] of [...this.pendingTx]) {
+        this.pendingTx.delete(h);
+        const r = await this.addTx(b, { quiet: true, noRetry: true });
+        if (r.status === 'aceita') progress = true;
+      }
+    }
+  }
+
+  _mempoolSpent() {
+    const spent = new Map();
+    for (const m of this.mempool.values()) for (const inp of m.tx.inputs) spent.set(outKey(toHex(inp.prevTxid), inp.prevIndex), m.txidHex);
+    return spent;
+  }
+
+  /** Saída disponível para a próxima transação: confirmada (UTXO) ou criada na mempool. */
+  _findOutput(k) {
+    const u = this.utxo.get(k);
+    if (u) return u;
+    const [txh, idx] = k.split(':');
+    const m = this.mempool.get(txh);
+    if (m && m.tx.outputs[+idx]) { const o = m.tx.outputs[+idx]; return { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: Infinity, coinbase: false, unconfirmed: true }; }
+    return null;
+  }
+
+  /**
+   * Recebe uma transação avulsa (pagamento por som/luz/texto).
+   * status: 'aceita' | 'duplicada' | 'confirmada' | 'pendente' | 'conflito' | 'inválida'
+   */
+  async addTx(bytes, { quiet = false, noRetry = false } = {}) {
+    let tx;
+    try { ({ tx } = decodeTx(bytes)); } catch (e) { return { status: 'inválida', reason: e.message }; }
+    if (tx.coinbase) return { status: 'inválida', reason: 'coinbase só existe dentro de bloco' };
+    const txid = await txidOf(tx);
+    const txidHex = toHex(txid);
+    if (this.txLoc.has(txidHex)) return { status: 'confirmada', txidHex, height: this.txLoc.get(txidHex) };
+    if (this.mempool.has(txidHex)) return { status: 'duplicada', txidHex };
+    const spent = this._mempoolSpent();
+    const addrs = [];
+    let sumIn = 0;
+    for (const inp of tx.inputs) {
+      const k = outKey(toHex(inp.prevTxid), inp.prevIndex);
+      if (spent.has(k)) return { status: 'conflito', txidHex, reason: 'gasta uma saída que outra transação pendente já gastou (tentativa de gasto duplo)' };
+      const u = this._findOutput(k);
+      if (!u) {
+        this.pendingTx.set(txidHex, bytes);
+        if (!quiet) this._emit({ type: 'tx', txidHex });
+        return { status: 'pendente', txidHex, reason: 'este aparelho ainda não conhece as moedas gastas — sincronize a cadeia com quem pagou' };
+      }
+      if (u.coinbase && this.height + 1 - u.height < this.net.coinbaseMaturity) return { status: 'inválida', txidHex, reason: 'recompensa ainda não amadureceu' };
+      addrs.push(u.addr);
+      sumIn += u.value;
+    }
+    const sumOut = tx.outputs.reduce((s, o) => s + o.value, 0);
+    if (sumOut > sumIn) return { status: 'inválida', txidHex, reason: 'gasta mais do que tem' };
+    const err = await verifyTxSigs(tx, txid, addrs);
+    if (err) return { status: 'inválida', txidHex, reason: err };
+    this.mempool.set(txidHex, { tx, bytes, txid, txidHex, fee: sumIn - sumOut, t: Date.now() });
+    this.allOutputs.set(txidHex, tx.outputs);
+    if (!noRetry) await this._retryPending();
+    if (!quiet) this._emit({ type: 'tx', txidHex });
+    return { status: 'aceita', txidHex, fee: sumIn - sumOut };
+  }
+
+  // ------------------------------------------------------------ mineração
+
+  /** Monta o próximo bloco: coinbase para `minerAddr` + transações da mempool. */
+  async template(minerAddr, extraText = 'LUMEN') {
+    const tip = this.tip;
+    const height = tip.height + 1;
+    const picked = [];
+    let size = HEADER_BYTES + 200, fees = 0;
+    for (const m of this.mempool.values()) {
+      if (size + m.bytes.length + 2 > this.net.maxBlockBytes) break;
+      picked.push(m); size += m.bytes.length + 2; fees += m.fee;
+    }
+    const cb = { coinbase: { height, extra: textEncoder.encode(extraText).slice(0, 64) }, inputs: [], outputs: [{ value: blockReward(height, this.net) + fees, addr: minerAddr }] };
+    const cbBytes = encodeTx(cb);
+    const txids = [await txidOf(cb), ...picked.map((m) => m.txid)];
+    const header = {
+      prev: tip.hash,
+      merkle: await merkleRoot(txids),
+      time: Math.max(this.clock(), this.medianTimePast(tip) + 1),
+      bits: this.nextBits(tip),
+      nonce: new Uint8Array(8),
+    };
+    return { height, header, headerBytes: encodeHeader(header), txs: [cbBytes, ...picked.map((m) => m.bytes)], target: compactToTarget(header.bits), reward: blockReward(height, this.net), fees };
+  }
+
+  // ------------------------------------------------------------ sincronização
+
+  /** "Meu ponto": hashes (8 bytes) da cadeia em alturas h, h-1, h-2, h-4, h-8… 0. */
+  locator() {
+    const out = [];
+    let h = this.height, step = 1;
+    while (h > 0) {
+      out.push(fromHex(this.best[h]).slice(0, 8));
+      if (out.length >= 10) step *= 2;
+      h -= step;
+    }
+    out.push(fromHex(this.best[0]).slice(0, 8));
+    return out;
+  }
+
+  /** Dado o ponto de outro aparelho, quais blocos meus ele não tem. */
+  blocksAfterLocator(locator, maxBytes = 30_000) {
+    const prefix = new Map(this.best.map((hex, h) => [hex.slice(0, 16), h]));
+    let fork = 0;
+    for (const p of locator) {
+      const h = prefix.get(toHex(p));
+      if (h !== undefined) { fork = h; break; }
+    }
+    const out = [];
+    let size = 0;
+    for (let h = fork + 1; h <= this.height; h++) {
+      const b = this.entryAt(h).bytes;
+      if (out.length && size + b.length > maxBytes) break;
+      out.push(b); size += b.length;
+    }
+    return { fork, blocks: out, complete: fork + out.length === this.height };
+  }
+
+  /** Toda a cadeia principal (sem a gênese), para arquivo/pen drive. */
+  allBlocks() {
+    return this.best.slice(1).map((hex) => this.entries.get(hex).bytes);
+  }
+
+  async importBlocks(list) {
+    const counts = {};
+    for (const b of list) {
+      const r = await this.addBlock(b, { quiet: true });
+      counts[r.status] = (counts[r.status] || 0) + 1;
+    }
+    this._emit({ type: 'sync' });
+    return counts;
+  }
+}

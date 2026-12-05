@@ -122,3 +122,29 @@ export function leadingZeroBits(u8) {
   }
   return n;
 }
+
+/** Inteiro sem sinal de 64 bits (até 2^53 com segurança) em big-endian. */
+export function u64be(n) {
+  if (!Number.isSafeInteger(n) || n < 0) throw new Error('Valor u64 inválido');
+  const hi = Math.floor(n / 0x100000000), lo = n % 0x100000000;
+  return concatBytes(u32be(hi), u32be(lo));
+}
+
+export function readU64be(u8, off = 0) {
+  const v = readU32be(u8, off) * 0x100000000 + readU32be(u8, off + 4);
+  if (!Number.isSafeInteger(v)) throw new Error('Valor u64 grande demais');
+  return v;
+}
+
+/** Bytes big-endian → BigInt. */
+export function bytesToBig(u8) {
+  let v = 0n;
+  for (const b of u8) v = (v << 8n) | BigInt(b);
+  return v;
+}
+
+export function bigToBytes(v, len) {
+  const out = new Uint8Array(len);
+  for (let i = len - 1; i >= 0; i--) { out[i] = Number(v & 0xffn); v >>= 8n; }
+  return out;
+}

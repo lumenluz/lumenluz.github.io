@@ -1,48 +1,54 @@
-// LUMEN — ponto de entrada.
+// LUMEN v0.2 — ponto de entrada (Cadeia de Luz, rede de teste).
 import { h, svgIcon } from './ui/dom.js';
 import { logoSVG, Cosmos } from './ui/visual.js';
-import { walletTab, sendTab, receiveTab, mineTab, auditTab } from './ui/tabs.js';
-import { Wallet, localStorageAdapter } from './core/wallet.js';
-
-const wallet = new Wallet(localStorageAdapter());
+import { walletTab, sendTab, receiveTab, mineTab, chainTab } from './ui/tabs.js';
+import { Chain, memoryChainStore } from './core/chain.js';
+import { indexedDbChainStore } from './core/store.js';
+import { KeyWallet, localKeyStore } from './core/keys.js';
+import { NET, fmtLMN } from './core/params.js';
 
 const TABS = [
   { id: 'luz', label: 'Luz', icon: 'wallet', view: walletTab },
   { id: 'enviar', label: 'Enviar', icon: 'send', view: sendTab },
   { id: 'receber', label: 'Receber', icon: 'receive', view: receiveTab },
   { id: 'minerar', label: 'Minerar', icon: 'mine', view: mineTab },
-  { id: 'cadeia', label: 'Cadeia', icon: 'audit', view: auditTab },
+  { id: 'cadeia', label: 'Cadeia', icon: 'audit', view: chainTab },
 ];
 
 const fromHash = location.hash.slice(1);
 let current = TABS.some((t) => t.id === fromHash) ? fromHash : 'luz';
 const cleanup = new Set();
-
 const sky = h('canvas', { class: 'cosmos', 'aria-hidden': 'true' });
 const cosmos = new Cosmos(sky);
-const main = h('main', { class: 'view' });
+const main = h('main', { class: 'view' }, h('div', { class: 'loading' }, h('i'), 'acendendo a cadeia…'));
 const balanceEl = h('span', {});
-const netEl = h('span', { class: 'net' });
-const dock = h('nav', { class: 'dock' });
+const heightEl = h('span', { class: 'net' });
+const dock = h('nav', { class: 'dock hidden' });
+let ctx = null;
+
+document.body.prepend(sky);
+document.getElementById('app').append(
+  h('header', { class: 'top' },
+    h('button', { class: 'brand', onclick: () => show('luz'), html: `${logoSVG(26)}<b>LUMEN</b>` }),
+    h('div', { class: 'top-r' }, heightEl, balanceEl)),
+  main, dock);
 
 function updateHeader() {
-  balanceEl.textContent = wallet.ready ? `${wallet.balance().toLocaleString('pt-BR')} LMN` : '';
-  const off = !navigator.onLine;
-  netEl.className = `net ${off ? 'off' : ''}`;
-  netEl.title = off ? 'Sem rede — o LUMEN não precisa dela' : 'Com rede — o LUMEN não usa (CSP connect-src none)';
-  netEl.replaceChildren(h('i'), off ? 'offline' : 'sem uso de rede');
+  if (!ctx) return;
+  const { chain, wallet } = ctx;
+  balanceEl.textContent = wallet.ready ? `${fmtLMN(wallet.balance(chain).spendable, 2)} LMN` : '';
+  heightEl.replaceChildren(h('i'), `${NET.id} · #${chain.height.toLocaleString('pt-BR')}`);
+  heightEl.className = `net ${navigator.onLine ? '' : 'off'}`;
+  heightEl.title = navigator.onLine ? 'Com rede — o LUMEN não a usa (CSP connect-src none)' : 'Sem rede — o LUMEN não precisa dela';
 }
 
 function render() {
   for (const fn of cleanup) { try { fn(); } catch { /* ok */ } }
   cleanup.clear();
-  dock.replaceChildren(...TABS.map((t) => h('button', {
-    class: `dock-btn ${t.id === current ? 'on' : ''}`, title: t.label,
-    onclick: () => show(t.id),
-  }, svgIcon(t.icon, 22), h('span', {}, t.label))));
-  dock.classList.toggle('hidden', !wallet.ready);
+  dock.replaceChildren(...TABS.map((t) => h('button', { class: `dock-btn ${t.id === current ? 'on' : ''}`, title: t.label, onclick: () => show(t.id) }, svgIcon(t.icon, 22), h('span', {}, t.label))));
+  dock.classList.toggle('hidden', !ctx.wallet.ready);
   const tab = TABS.find((t) => t.id === current);
-  main.replaceChildren(h('div', { class: 'enter' }, tab.view(wallet, render, cleanup)));
+  main.replaceChildren(h('div', { class: 'enter' }, tab.view(ctx, render, cleanup)));
   updateHeader();
 }
 
@@ -53,22 +59,24 @@ function show(id) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-wallet.onChange(updateHeader);
 addEventListener('online', updateHeader);
 addEventListener('offline', updateHeader);
 addEventListener('lumen:burst', (e) => cosmos.burst(undefined, undefined, e.detail || undefined));
 addEventListener('lumen:go', (e) => show(e.detail));
 
-document.body.prepend(sky);
-document.getElementById('app').append(
-  h('header', { class: 'top' },
-    h('button', { class: 'brand', onclick: () => show('luz'), html: `${logoSVG(26)}<b>LUMEN</b>` }),
-    h('div', { class: 'top-r' }, netEl, balanceEl)),
-  main,
-  dock,
-);
-
-render();
+(async () => {
+  let store;
+  try { store = indexedDbChainStore(`lumen-${NET.id}`); await store.loadBlocks(); } catch { store = memoryChainStore(); }
+  const chain = await new Chain(store).init();
+  const wallet = new KeyWallet(localKeyStore());
+  ctx = { chain, wallet };
+  let timer = 0;
+  chain.onChange(() => {
+    updateHeader();
+    if (current === 'luz' && wallet.ready) { clearTimeout(timer); timer = setTimeout(render, 400); }
+  });
+  render();
+})();
 
 // PWA: servido por HTTPS (GitHub Pages), guarda o app no aparelho para abrir em modo avião.
 if ('serviceWorker' in navigator && location.protocol === 'https:') {

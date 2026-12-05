@@ -1,0 +1,208 @@
+// Testes da Cadeia de Luz — inclui o PORTÃO DA FASE 1:
+// "3 aparelhos separados voltam a concordar na mesma cadeia".
+// Rode com: node tests/chain.test.mjs
+import assert from 'node:assert/strict';
+import { Chain, memoryChainStore } from '../src/core/chain.js';
+import { KeyWallet, memoryKeyStore } from '../src/core/keys.js';
+import { NETWORKS, COIN, blockReward } from '../src/core/params.js';
+import { encodeBlock, encodeHeader, hashMeetsTarget, merkleRoot } from '../src/core/block.js';
+import { encodeTx, txidOf, sighash, decodeTx } from '../src/core/tx.js';
+import { wotsSign } from '../src/core/wots.js';
+import { encodeLocator, encodeBlocks, encodeTxPacket, decodePacket } from '../src/core/packets.js';
+import { toHex, fromHex } from '../src/core/bytes.js';
+
+const NET = { ...NETWORKS.teste, powLimitBits: 8, coinbaseMaturity: 3 }; // rápido para teste
+
+let passed = 0;
+async function test(name, fn) {
+  const t0 = performance.now();
+  await fn();
+  passed++;
+  console.log(`  ✓ ${name} (${(performance.now() - t0).toFixed(0)} ms)`);
+}
+
+/** Um "aparelho": cadeia + carteira + relógio próprio. */
+async function device(name, offset = 0) {
+  const dev = { name, now: NET.genesisTime + 60 + offset };
+  dev.chain = await new Chain(memoryChainStore(), { net: NET, clock: () => dev.now }).init();
+  dev.wallet = new KeyWallet(memoryKeyStore());
+  await dev.wallet.createNew();
+  return dev;
+}
+
+/** Minera n blocos no aparelho (CPU, sequencial). */
+async function mine(dev, n = 1) {
+  for (let k = 0; k < n; k++) {
+    dev.now += 60;
+    const tpl = await dev.chain.template(await dev.wallet.minerAddress(), `teste ${dev.name}`);
+    const hb = tpl.headerBytes.slice();
+    for (let nonce = 0; ; nonce++) {
+      hb[77] = nonce >>> 24; hb[78] = (nonce >>> 16) & 255; hb[79] = (nonce >>> 8) & 255; hb[80] = nonce & 255;
+      const h = new Uint8Array(await crypto.subtle.digest('SHA-256', hb));
+      if (hashMeetsTarget(h, tpl.target)) {
+        const r = await dev.chain.addBlock(encodeBlock({ ...tpl.header, nonce: hb.slice(73, 81) }, tpl.txs));
+        assert.equal(r.status, 'aceito', `${dev.name}: bloco minerado recusado: ${r.reason}`);
+        break;
+      }
+    }
+  }
+}
+
+/** Sincronização como no app: B manda "meu ponto"; A responde com os blocos que faltam. */
+async function sync(from, to) {
+  const loc = decodePacket(encodeLocator(to.chain.locator()));
+  let rounds = 0;
+  for (;;) {
+    const { blocks, complete } = from.chain.blocksAfterLocator(loc.hashes, 30_000);
+    const pkt = decodePacket(encodeBlocks(blocks));
+    await to.chain.importBlocks(pkt.blocks);
+    for (const m of from.chain.mempool.values()) await to.chain.addTx(m.bytes);
+    if (complete || ++rounds > 50) break;
+    loc.hashes = to.chain.locator();
+  }
+}
+
+const utxoFingerprint = (c) => [...c.utxo.keys()].sort().join('|');
+
+console.log('LUMEN — testes da Cadeia de Luz (rede de teste)');
+
+await test('recompensa e halving: 50 → 25 LMN a cada 210.000 blocos', async () => {
+  assert.equal(blockReward(1), 50 * COIN);
+  assert.equal(blockReward(210_000), 50 * COIN);
+  assert.equal(blockReward(210_001), 25 * COIN);
+  let total = 0;
+  for (let era = 0; era < 64; era++) total += blockReward(1 + era * 210_000) * 210_000;
+  assert.ok(total <= 21_000_000 * COIN, 'oferta máxima respeitada');
+  console.log(`      oferta total final: ${(total / COIN).toLocaleString('pt-BR')} LMN`);
+});
+
+const A = await device('A'), B = await device('B', 7), C = await device('C', 13);
+
+await test('mineração: blocos aceitos, recompensa amadurece', async () => {
+  await mine(A, 6);
+  assert.equal(A.chain.height, 6);
+  const bal = A.wallet.balance(A.chain);
+  assert.equal(bal.spendable + bal.immature, 6 * 50 * COIN);
+  assert.ok(bal.spendable > 0 && bal.immature > 0);
+});
+
+await test('sincronização por "meu ponto" + pacote de blocos', async () => {
+  await sync(A, B); await sync(A, C);
+  assert.equal(B.chain.tipHex, A.chain.tipHex);
+  assert.equal(C.chain.tipHex, A.chain.tipHex);
+});
+
+let payTx;
+await test('pagamento com troco por pacote de som: A → B 7,5 LMN', async () => {
+  const [addrB] = await B.wallet.receiveAddresses(B.chain, 1);
+  const { bytes } = await A.wallet.pay(A.chain, addrB, 7.5 * COIN, 1000);
+  payTx = bytes;
+  const pkt = decodePacket(encodeTxPacket(bytes));
+  const r = await B.chain.addTx(pkt.tx);
+  assert.equal(r.status, 'aceita');
+  assert.equal(B.wallet.balance(B.chain).incoming, 7.5 * COIN);
+  const ra = await A.chain.addTx(bytes);
+  assert.equal(ra.status, 'aceita');
+  const { tx } = decodeTx(bytes);
+  assert.equal(tx.outputs.length, 2, 'tem troco');
+  await mine(B, 1);
+  assert.equal(B.wallet.balance(B.chain).spendable >= 7.5 * COIN, true);
+});
+
+await test('PORTÃO DA FASE 1: 3 aparelhos separados voltam a concordar', async () => {
+  await sync(B, A); await sync(B, C);
+  // partição: cada um minera sozinho, com relógios diferentes
+  await mine(A, 3); await mine(B, 5); await mine(C, 2);
+  assert.notEqual(A.chain.tipHex, B.chain.tipHex);
+  assert.notEqual(B.chain.tipHex, C.chain.tipHex);
+  // reencontro em ordem qualquer (como pen drive passando de mão em mão)
+  await sync(C, A); await sync(A, C); await sync(B, C); await sync(C, A); await sync(A, B);
+  assert.equal(A.chain.tipHex, B.chain.tipHex);
+  assert.equal(B.chain.tipHex, C.chain.tipHex);
+  assert.equal(utxoFingerprint(A.chain), utxoFingerprint(B.chain));
+  assert.equal(utxoFingerprint(B.chain), utxoFingerprint(C.chain));
+  console.log(`      todos na altura ${A.chain.height}, ponta ${A.chain.tipHex.slice(0, 16)}…`);
+  // o pagamento A→B continua valendo na cadeia vencedora
+  const txid = toHex(await txidOf(decodeTx(payTx).tx));
+  assert.ok(A.chain.txLoc.has(txid), 'pagamento confirmado na cadeia final');
+});
+
+await test('gasto duplo: duas versões em galhos diferentes — só uma sobrevive', async () => {
+  const P = await device('P', 3), Q = await device('Q', 5);
+  await sync(A, P); await sync(A, Q);
+  // A trapaceia: assina à mão duas transações diferentes gastando a MESMA moeda (reuso de chave)
+  const coin = A.wallet.coins(A.chain).spendable[0];
+  const key = A.wallet.state.keys[coin.addrHex];
+  const [h, i] = coin.key.split(':');
+  const make = async (dest) => {
+    const tx = { coinbase: null, inputs: [{ prevTxid: fromHex(h), prevIndex: +i, sig: new Uint8Array(304) }], outputs: [{ value: coin.value - 1000, addr: dest }] };
+    const id = await txidOf(tx);
+    tx.inputs[0].sig = await wotsSign(A.wallet.master, key.index, await sighash(id, 0));
+    return encodeTx(tx);
+  };
+  const tx1 = await make(await P.wallet.newAddress()), tx2 = await make(await Q.wallet.newAddress());
+  assert.equal((await P.chain.addTx(tx1)).status, 'aceita');
+  assert.equal((await Q.chain.addTx(tx2)).status, 'aceita');
+  assert.equal((await P.chain.addTx(tx2)).status, 'conflito', 'mesmo aparelho recusa a segunda versão');
+  await mine(P, 1); await mine(Q, 2);
+  await sync(Q, P); await sync(P, Q);
+  assert.equal(P.chain.tipHex, Q.chain.tipHex);
+  const id1 = toHex(await txidOf(decodeTx(tx1).tx)), id2 = toHex(await txidOf(decodeTx(tx2).tx));
+  assert.ok(P.chain.txLoc.has(id2) && !P.chain.txLoc.has(id1), 'vale a versão da cadeia mais pesada');
+  assert.ok(!P.chain.mempool.has(id1), 'a versão perdedora não volta para a mempool');
+  assert.equal(P.wallet.balance(P.chain).spendable + P.wallet.balance(P.chain).incoming, 0, 'quem aceitou a versão perdedora fica sem — por isso se espera confirmações');
+});
+
+await test('blocos inválidos são recusados (recompensa inflada, PoW falsa, horário velho)', async () => {
+  const D = await device('D');
+  await sync(A, D);
+  D.now += 60;
+  const tpl = await D.chain.template(await D.wallet.minerAddress());
+  // recompensa inflada
+  const cb = decodeTx(tpl.txs[0]).tx;
+  cb.outputs[0].value += 1;
+  const cbBytes = encodeTx(cb);
+  const header = { ...tpl.header, merkle: await merkleRoot([await txidOf(cb), ...tpl.txs.slice(1).map((b) => null)].filter(Boolean)) };
+  const solve = async (hdr) => {
+    const hb = encodeHeader(hdr);
+    for (let n = 0; ; n++) {
+      hb[80] = n & 255; hb[79] = (n >>> 8) & 255;
+      if (hashMeetsTarget(new Uint8Array(await crypto.subtle.digest('SHA-256', hb)), tpl.target)) return { ...hdr, nonce: hb.slice(73, 81) };
+    }
+  };
+  const r1 = await D.chain.addBlock(encodeBlock(await solve(header), [cbBytes]));
+  assert.equal(r1.status, 'inválido'); assert.match(r1.reason, /recompensa/);
+  // PoW falsa: nonce que não satisfaz o alvo
+  let bad;
+  for (let n = 0; ; n++) {
+    const hb = tpl.headerBytes.slice(); hb[80] = n;
+    if (!hashMeetsTarget(new Uint8Array(await crypto.subtle.digest('SHA-256', hb)), tpl.target)) { bad = hb; break; }
+  }
+  const r2 = await D.chain.addBlock(encodeBlock({ ...tpl.header, nonce: bad.slice(73, 81) }, tpl.txs));
+  assert.equal(r2.status, 'inválido'); assert.match(r2.reason, /trabalho/);
+  // horário anterior à mediana
+  const old = await solve({ ...tpl.header, time: NET.genesisTime });
+  const r3 = await D.chain.addBlock(encodeBlock(old, tpl.txs));
+  assert.equal(r3.status, 'inválido'); assert.match(r3.reason, /mediana/);
+});
+
+await test('restaurar pela frase reencontra as moedas', async () => {
+  const phrase = B.wallet.state.phrase;
+  const before = B.wallet.balance(B.chain).spendable + B.wallet.balance(B.chain).immature;
+  const R = new KeyWallet(memoryKeyStore());
+  await R.restore(phrase, B.chain);
+  const after = R.balance(B.chain).spendable + R.balance(B.chain).immature;
+  assert.equal(after, before);
+});
+
+await test('carga da cadeia salva (reabrir o app)', async () => {
+  const store = memoryChainStore();
+  const E = { now: A.now };
+  const c1 = await new Chain(store, { net: NET, clock: () => E.now }).init();
+  await c1.importBlocks(A.chain.allBlocks());
+  const c2 = await new Chain(store, { net: NET, clock: () => E.now }).init();
+  assert.equal(c2.tipHex, A.chain.tipHex);
+  assert.equal(utxoFingerprint(c2), utxoFingerprint(A.chain));
+});
+
+console.log(`\n${passed} testes passaram.`);

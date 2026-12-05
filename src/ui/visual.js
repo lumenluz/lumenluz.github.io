@@ -106,6 +106,7 @@ export class Constellation {
     this.c = canvas; this.notes = notes; this.onPick = onPick; this.sel = null; this.t = 0;
     this.stars = notes.map((n) => {
       const rnd = seeded(fromHex(n.id.slice(0, 8)));
+      // estrelas pendentes (a confirmar) aparecem apagadas
       return { n, a: rnd() * Math.PI * 2, d: 0.3 + rnd() * 0.7, size: 3 + Math.log2(n.value + 1) * 2, ph: rnd() * 6.28 };
     }).sort((x, y) => x.a - y.a);
     canvas.addEventListener('click', (e) => this._click(e));
@@ -146,6 +147,7 @@ export class Constellation {
       const [x, y] = pts[i];
       const pulse = 1 + 0.18 * Math.sin(this.t * 0.03 + s.ph);
       const R = s.size * pulse;
+      g.globalAlpha = s.n.dim ? 0.4 : 1;
       const gr = g.createRadialGradient(x, y, 0, x, y, R * 7);
       gr.addColorStop(0, 'rgba(255,214,150,0.55)'); gr.addColorStop(1, 'transparent');
       g.fillStyle = gr; g.beginPath(); g.arc(x, y, R * 7, 0, 6.283); g.fill();
@@ -153,6 +155,7 @@ export class Constellation {
       g.strokeStyle = 'rgba(255,230,190,0.35)'; g.lineWidth = 0.6;
       g.beginPath(); g.moveTo(x - R * 3.2, y); g.lineTo(x + R * 3.2, y); g.moveTo(x, y - R * 3.2); g.lineTo(x, y + R * 3.2); g.stroke();
       if (this.sel === s) { g.strokeStyle = 'rgba(126,240,255,0.9)'; g.lineWidth = 1; g.beginPath(); g.arc(x, y, R * 4 + 4, 0, 6.283); g.stroke(); }
+      g.globalAlpha = 1;
     });
     this._raf = requestAnimationFrame(() => this._draw());
   }

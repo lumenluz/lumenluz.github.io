@@ -4,7 +4,7 @@ import { PROFILES, estimateSeconds, bitrate } from '../transport/modem.js';
 import { playPacket, packetToWav, decodeAudioFile, MicReceiver } from '../transport/audio.js';
 import { animateQR, CameraReceiver, packetToText, textToPacket } from '../transport/optical.js';
 import { Spectrum } from './visual.js';
-import { encodeReceiveCode } from '../core/note.js';
+import { encodeReceiveCode } from '../core/packets.js';
 import { addressFromText } from '../core/address.js';
 
 const prefs = (() => { try { return JSON.parse(localStorage.getItem('lumen.prefs') || '{}'); } catch { return {}; } })();

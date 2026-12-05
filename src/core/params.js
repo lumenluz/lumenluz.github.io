@@ -1,0 +1,53 @@
+// LUMEN — parâmetros de consenso da Cadeia de Luz.
+// Mudar qualquer valor aqui cria OUTRA rede: aparelhos com valores diferentes não se entendem.
+
+export const COIN = 100_000_000; // 1 LMN = 100.000.000 fótons
+
+export const NETWORKS = {
+  // Rede de teste da Fase 1: blocos de 1 minuto para testar rápido. As moedas daqui NÃO valem nada
+  // e morrem no lançamento da rede principal.
+  teste: {
+    id: 'teste-1',
+    blockTime: 60,               // segundos (rede principal: 600)
+    lwmaN: 60,                   // janela do ajuste de dificuldade
+    initialReward: 50 * COIN,
+    halvingInterval: 210_000,
+    maxSupply: 21_000_000 * COIN,
+    powLimitBits: 16,            // dificuldade mínima: 16 bits zero (~65 mil hashes)
+    maxBlockBytes: 65_536,
+    maxFutureSeconds: 2 * 3600,
+    coinbaseMaturity: 10,        // blocos até a recompensa poder ser gasta
+    genesisTime: 1796428800,     // 05/12/2026 00:00 UTC
+    genesisText: 'LUMEN teste-1 · 05/12/2026 · Fase 1 da Cadeia de Luz',
+  },
+};
+
+export const NET = NETWORKS.teste;
+
+/** Recompensa do bloco na altura `height`, em fótons. Cai pela metade a cada `halvingInterval`. */
+export function blockReward(height, net = NET) {
+  if (height === 0) return 0;
+  const halvings = Math.floor((height - 1) / net.halvingInterval);
+  if (halvings >= 52) return 0;
+  return Math.floor(net.initialReward / 2 ** halvings);
+}
+
+export function powLimit(net = NET) {
+  return (1n << BigInt(256 - net.powLimitBits)) - 1n;
+}
+
+export function fmtLMN(fotons, decimals = 8) {
+  const neg = fotons < 0;
+  const v = Math.abs(fotons);
+  const int = Math.floor(v / COIN), frac = v % COIN;
+  let s = int.toLocaleString('pt-BR');
+  if (frac) s += ',' + String(frac).padStart(8, '0').slice(0, decimals).replace(/0+$/, '');
+  return (neg ? '−' : '') + s;
+}
+
+export function parseLMN(text) {
+  const t = String(text).trim().replace(/\./g, '').replace(',', '.');
+  if (!/^\d+(\.\d{1,8})?$/.test(t)) throw new Error('Valor inválido');
+  const [i, f = ''] = t.split('.');
+  return Number(i) * COIN + Number(f.padEnd(8, '0'));
+}
