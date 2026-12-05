@@ -1,0 +1,152 @@
+// LUMEN — canal óptico: QR Code animado (tela → câmera) e canal de texto.
+//
+// O pacote é fatiado em quadros pequenos (QR de baixa densidade = leitura fácil, mesmo
+// com câmera ruim e tela suja). Os quadros passam em carrossel até o receptor juntar todos.
+// Quadro: "LQ:" + base64( índice u8 | total u8 | CRC-32 do pacote (4) | fatia )
+//
+// Geração: qrcode-generator (MIT, vendorizado). Leitura: BarcodeDetector nativo quando
+// existe (Chrome/Android), senão jsQR (Apache-2.0, vendorizado). Nenhuma rede envolvida.
+
+import { crc32, u32be, readU32be, concatBytes, toBase64, fromBase64 } from '../core/bytes.js';
+
+export const CHUNK_BYTES = 120;
+
+export function packetToFrames(packet) {
+  const total = Math.ceil(packet.length / CHUNK_BYTES);
+  if (total > 255) throw new Error('Pacote grande demais para QR animado');
+  const crc = u32be(crc32(packet));
+  const frames = [];
+  for (let i = 0; i < total; i++) {
+    const chunk = packet.subarray(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES);
+    frames.push('LQ:' + toBase64(concatBytes(Uint8Array.of(i, total), crc, chunk)));
+  }
+  return frames;
+}
+
+/** Junta quadros lidos em qualquer ordem, com repetições. */
+export class FrameAssembler {
+  constructor(onPacket, onProgress) { this.onPacket = onPacket; this.onProgress = onProgress; this.reset(); }
+
+  reset() { this.crc = null; this.total = 0; this.parts = new Map(); }
+
+  push(text) {
+    if (typeof text !== 'string' || !text.startsWith('LQ:')) return false;
+    let raw;
+    try { raw = fromBase64(text.slice(3)); } catch { return false; }
+    if (raw.length < 7) return false;
+    const idx = raw[0], total = raw[1], crc = readU32be(raw, 2);
+    if (crc !== this.crc) { this.reset(); this.crc = crc; this.total = total; }
+    if (!this.parts.has(idx)) this.parts.set(idx, raw.slice(6));
+    this.onProgress?.(this.parts.size, this.total);
+    if (this.parts.size === this.total) {
+      const packet = concatBytes(...Array.from({ length: total }, (_, i) => this.parts.get(i)));
+      const ok = crc32(packet) === crc;
+      this.reset();
+      if (ok) this.onPacket(packet);
+      return ok;
+    }
+    return true;
+  }
+}
+
+/** Desenha um QR num canvas com zona de silêncio branca e módulos pretos (alto contraste). */
+export function drawQR(canvas, text, size = 360) {
+  const qr = window.qrcode(0, 'M');
+  qr.addData(text, 'Byte');
+  qr.make();
+  const count = qr.getModuleCount();
+  const quiet = 4;
+  const cell = Math.floor(size / (count + quiet * 2));
+  const px = cell * (count + quiet * 2);
+  canvas.width = px; canvas.height = px;
+  const g = canvas.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, px, px);
+  g.fillStyle = '#000';
+  for (let r = 0; r < count; r++) for (let c = 0; c < count; c++) {
+    if (qr.isDark(r, c)) g.fillRect((c + quiet) * cell, (r + quiet) * cell, cell, cell);
+  }
+}
+
+/** Carrossel de quadros QR num canvas. Retorna stop(). */
+export function animateQR(canvas, packet, { fps = 5, onFrame } = {}) {
+  const frames = packetToFrames(packet);
+  let i = 0;
+  const show = () => { drawQR(canvas, frames[i], Math.min(520, canvas.parentElement?.clientWidth || 360)); onFrame?.(i, frames.length); i = (i + 1) % frames.length; };
+  show();
+  const id = setInterval(show, 1000 / fps);
+  return { frames: frames.length, stop: () => clearInterval(id) };
+}
+
+/** Leitor de QR pela câmera. */
+export class CameraReceiver {
+  constructor({ video, onPacket, onProgress, onText }) {
+    this.video = video;
+    this.assembler = new FrameAssembler(onPacket, onProgress);
+    this.onText = onText;
+    this.running = false;
+    this.canvas = document.createElement('canvas');
+  }
+
+  async start() {
+    this.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } });
+    this.video.srcObject = this.stream;
+    this.video.setAttribute('playsinline', '');
+    await this.video.play();
+    if ('BarcodeDetector' in window) {
+      try {
+        const formats = await window.BarcodeDetector.getSupportedFormats();
+        if (formats.includes('qr_code')) this.detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+      } catch { /* usa jsQR */ }
+    }
+    this.running = true;
+    this._loop();
+  }
+
+  async _scan() {
+    const v = this.video;
+    if (!v.videoWidth) return null;
+    if (this.detector) {
+      const codes = await this.detector.detect(v);
+      return codes[0]?.rawValue || null;
+    }
+    const scale = Math.min(1, 640 / v.videoWidth);
+    const w = Math.round(v.videoWidth * scale), h = Math.round(v.videoHeight * scale);
+    this.canvas.width = w; this.canvas.height = h;
+    const g = this.canvas.getContext('2d', { willReadFrequently: true });
+    g.drawImage(v, 0, 0, w, h);
+    const img = g.getImageData(0, 0, w, h);
+    const res = window.jsQR(img.data, w, h, { inversionAttempts: 'dontInvert' });
+    return res?.data || null;
+  }
+
+  async _loop() {
+    while (this.running) {
+      try {
+        const text = await this._scan();
+        if (text) { this.onText?.(text); this.assembler.push(text); }
+      } catch (e) { console.warn(e); }
+      await new Promise((r) => setTimeout(r, 60));
+    }
+  }
+
+  stop() {
+    this.running = false;
+    this.stream?.getTracks().forEach((t) => t.stop());
+    this.stream = null;
+  }
+}
+
+// ---------- Canal de texto (copiar/colar, SMS, papel, ditado) ----------
+
+export function packetToText(packet) {
+  return 'lumen:' + toBase64(concatBytes(packet, u32be(crc32(packet))));
+}
+
+export function textToPacket(text) {
+  const t = text.trim().replace(/^lumen:/i, '');
+  const raw = fromBase64(t);
+  if (raw.length < 5) throw new Error('Texto curto demais');
+  const packet = raw.subarray(0, raw.length - 4);
+  if (crc32(packet) !== readU32be(raw, raw.length - 4)) throw new Error('Texto corrompido (CRC não confere)');
+  return packet.slice();
+}

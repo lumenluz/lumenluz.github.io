@@ -1,0 +1,17 @@
+{
+  "name": "lumen",
+  "version": "0.1.0",
+  "description": "Protocolo monetário P2P offline-first: carteiras, mineração e transferências por som e luz com assinaturas pós-quânticas baseadas em hash.",
+  "type": "module",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "dev": "node scripts/serve.mjs 5173",
+    "build": "node scripts/build-standalone.mjs",
+    "test": "node tests/core.test.mjs && node tests/modem.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": ["offline-first", "post-quantum", "hash-based-signatures", "winternitz", "fsk", "acoustic-modem", "p2p", "proof-of-work"]
+}
