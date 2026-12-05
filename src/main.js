@@ -76,21 +76,37 @@ addEventListener('lumen:go', (e) => show(e.detail));
   ctx.net = new NostrSync(chain, { store: kv, onStatus: (st) => { ctx.netStatus = st; updateHeader(); dispatchEvent(new CustomEvent('lumen:net', { detail: st })); } });
   if (kv.get('lumen.net.on') === '1') ctx.net.start();
   let timer = 0;
-  // Avisa quando um pagamento seu (enviado ou recebido) entra num bloco.
-  const watching = new Map();
-  const watchConfirmations = () => {
+  // Avisos da carteira: pagamento que chega (pendente ou já dentro de um bloco) e confirmação.
+  const seenRecv = new Set();
+  const pendingSeen = new Map();
+  let primed = false;
+  const watchWallet = () => {
     if (!wallet.ready) return;
-    for (const it of wallet.history(chain, 15)) if (it.height == null && it.kind !== 'minerado') watching.set(it.txid, it);
-    for (const [txid, it] of watching) {
+    const items = wallet.history(chain, 25);
+    for (const it of items) {
+      if (it.kind === 'minerado') continue;
+      if (it.height == null) { pendingSeen.set(it.txid, it); }
+      if (it.kind === 'recebido' && !seenRecv.has(it.txid)) {
+        seenRecv.add(it.txid);
+        if (primed && it.height != null && !pendingSeen.has(it.txid)) {
+          celebrate({ kind: 'recebido', amount: fmtLMN(it.value, 4), title: 'recebido', sub: `tx ${it.txid.slice(0, 16)}`, proof: `bloco #${it.height.toLocaleString('pt-BR')}` });
+        } else if (primed && it.height == null) {
+          celebrate({ kind: 'recebido', amount: fmtLMN(it.value, 4), title: 'chegando', sub: `tx ${it.txid.slice(0, 16)}`, proof: 'aguardando bloco' });
+        }
+      }
+    }
+    for (const [txid, it] of pendingSeen) {
       const height = chain.txLoc.get(txid);
       if (height === undefined) continue;
-      watching.delete(txid);
-      celebrate({ kind: 'confirmado', amount: fmtLMN(it.value, 4), title: `${it.kind} · confirmado`, sub: `gravado na cadeia de luz · tx ${txid.slice(0, 16)}`, proof: `bloco #${height.toLocaleString('pt-BR')}` });
+      pendingSeen.delete(txid);
+      if (primed) celebrate({ kind: 'confirmado', amount: fmtLMN(it.value, 4), title: `${it.kind} · confirmado`, sub: `tx ${txid.slice(0, 16)}`, proof: `bloco #${height.toLocaleString('pt-BR')}` });
     }
+    primed = true;
   };
+  watchWallet();
   chain.onChange(() => {
     updateHeader();
-    watchConfirmations();
+    watchWallet();
     if (current === 'luz' && wallet.ready) { clearTimeout(timer); timer = setTimeout(render, 400); }
   });
   render();

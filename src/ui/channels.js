@@ -69,7 +69,7 @@ export function makeTransmitter(packet, { filename = 'lumen' } = {}) {
     const canvas = h('canvas', { class: 'qr' });
     const counter = h('span', { class: 'meta' });
     const stage = h('div', { class: 'qr-stage' }, canvas);
-    requestAnimationFrame(() => { qr = animateQR(canvas, packet, { fps: 4, onFrame: (i, n) => { counter.textContent = n > 1 ? `${i + 1} / ${n}` : ''; } }); });
+    requestAnimationFrame(() => { qr = animateQR(canvas, packet, { fps: 5, onFrame: (i, n) => { counter.textContent = n > 1 ? `${i + 1} / ${n}` : ''; } }); });
     return h('div', { class: 'tx-light' }, stage,
       h('div', { class: 'row center' }, counter, h('button', { class: 'icon-btn', title: 'Tela cheia', onclick: () => stage.requestFullscreen?.() }, svgIcon('expand', 18))));
   };
@@ -101,7 +101,9 @@ export function makeReceiver({ onPacket }) {
   const setStatus = (msg, kind = '') => { status.className = `status ${kind}`; status.textContent = msg; };
   const setProg = (p) => { bar.firstChild.style.width = `${(p * 100).toFixed(1)}%`; };
   const stopAll = () => { mic?.stop(); mic = null; cam?.stop(); cam = null; spectrum?.destroy(); spectrum = null; };
-  const deliver = (bytes, origin) => { try { onPacket(bytes, origin); } catch (e) { toast(e.message, 'err'); } };
+  const deliver = (bytes, origin) => {
+    Promise.resolve().then(() => onPacket(bytes, origin)).catch((e) => { setStatus(e.message.toLowerCase(), 'err'); toast(e.message, 'err'); });
+  };
 
   const renderMic = () => {
     const canvas = h('canvas', { class: 'spectrum' });
@@ -137,7 +139,7 @@ export function makeReceiver({ onPacket }) {
         cam = new CameraReceiver({
           video,
           onProgress: (n, t) => { setProg(n / t); setStatus(`${n} / ${t}`, 'live'); },
-          onPacket: (bytes) => { setProg(1); setStatus('recebido · CRC ok', 'ok'); deliver(bytes, 'luz'); },
+          onPacket: (bytes) => { setProg(1); setStatus('recebido por luz · completo', 'ok'); deliver(bytes, 'luz'); },
         });
         await cam.start();
         btn.classList.add('live');

@@ -1,6 +1,6 @@
 {
   "name": "lumen",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "LUMEN — Cadeia de Luz (rede de teste): blockchain pós-quântica com pagamentos por som e luz, 100% no navegador.",
   "type": "module",
   "license": "MIT",

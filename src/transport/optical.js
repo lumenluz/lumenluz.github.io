@@ -9,7 +9,7 @@
 
 import { crc32, u32be, readU32be, concatBytes, toBase64, fromBase64 } from '../core/bytes.js';
 
-export const CHUNK_BYTES = 120;
+export const CHUNK_BYTES = 300; // v0.2.5: 120 → 300 B por quadro (pagamento grande = 2,5× menos quadros)
 
 export function packetToFrames(packet) {
   const total = Math.ceil(packet.length / CHUNK_BYTES);
@@ -35,6 +35,7 @@ export class FrameAssembler {
     try { raw = fromBase64(text.slice(3)); } catch { return false; }
     if (raw.length < 7) return false;
     const idx = raw[0], total = raw[1], crc = readU32be(raw, 2);
+    if (crc === this.done) return true; // já recebido: o carrossel continua girando, a tela não volta a contar
     if (crc !== this.crc) { this.reset(); this.crc = crc; this.total = total; }
     if (!this.parts.has(idx)) this.parts.set(idx, raw.slice(6));
     this.onProgress?.(this.parts.size, this.total);
@@ -42,7 +43,7 @@ export class FrameAssembler {
       const packet = concatBytes(...Array.from({ length: total }, (_, i) => this.parts.get(i)));
       const ok = crc32(packet) === crc;
       this.reset();
-      if (ok) this.onPacket(packet);
+      if (ok) { this.done = crc; this.onPacket(packet); }
       return ok;
     }
     return true;
@@ -109,11 +110,14 @@ export class CameraReceiver {
       const codes = await this.detector.detect(v);
       return codes[0]?.rawValue || null;
     }
-    const scale = Math.min(1, 640 / v.videoWidth);
-    const w = Math.round(v.videoWidth * scale), h = Math.round(v.videoHeight * scale);
+    // Recorta o quadrado central (onde a moldura pede o QR) em resolução alta, em vez de
+    // encolher a imagem inteira: mais pixels por módulo, leitura mais rápida e mais firme.
+    const side = Math.min(v.videoWidth, v.videoHeight);
+    const sx = (v.videoWidth - side) / 2, sy = (v.videoHeight - side) / 2;
+    const w = Math.min(side, 800), h = w;
     this.canvas.width = w; this.canvas.height = h;
     const g = this.canvas.getContext('2d', { willReadFrequently: true });
-    g.drawImage(v, 0, 0, w, h);
+    g.drawImage(v, sx, sy, side, side, 0, 0, w, h);
     const img = g.getImageData(0, 0, w, h);
     const res = window.jsQR(img.data, w, h, { inversionAttempts: 'dontInvert' });
     return res?.data || null;
@@ -125,7 +129,7 @@ export class CameraReceiver {
         const text = await this._scan();
         if (text) { this.onText?.(text); this.assembler.push(text); }
       } catch (e) { console.warn(e); }
-      await new Promise((r) => setTimeout(r, 60));
+      await new Promise((r) => setTimeout(r, 15));
     }
   }
 

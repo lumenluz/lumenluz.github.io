@@ -71,7 +71,26 @@ export class NostrSync {
     this.running = true;
     for (const url of this.relays) this._connect(url, 0);
     this.timer = setInterval(() => this._repair(), this.repairMs);
+    // iPhone/celular: com a tela apagada ou o app em segundo plano o sistema mata a conexão
+    // sem avisar. Ao voltar (ou ao recuperar a rede), reconecta e puxa o que perdeu.
+    if (typeof document !== 'undefined' && typeof addEventListener === 'function') {
+      this._wake = () => { if (document.visibilityState !== 'hidden') this.reconnect(); };
+      document.addEventListener('visibilitychange', this._wake);
+      addEventListener('online', this._wake);
+      addEventListener('pageshow', this._wake);
+    }
     this._status();
+  }
+
+  /** Fecha e reabre todas as conexões já (sem esperar o recuo exponencial). */
+  reconnect() {
+    if (!this.running) return;
+    for (const c of [...this.conns.values()]) {
+      clearTimeout(c.retry);
+      this.conns.delete(c.url);
+      try { c.ws.onclose = null; c.ws.close(); } catch { /* ok */ }
+      this._connect(c.url, 0);
+    }
   }
 
   /**
@@ -85,6 +104,12 @@ export class NostrSync {
       if (now - p.at > this.okTimeoutMs) { this.inflight.delete(evId); this._enqueue(p.q.id, p.q.kind, p.q.tags, p.q.bytes); }
     }
     this.publishBacklog();
+    // Puxa de novo o recente (a assinatura ao vivo pode ter morrido sem aviso). Conexão que
+    // não responde nada há 3 ciclos está morta: reabre.
+    for (const c of [...this.conns.values()]) {
+      if (c.state === 'conectado' && now - (c.lastMsg || 0) > this.repairMs * 3) { this.reconnect(); break; }
+      this._send(c, ['REQ', 'lumen', { kinds: [KIND_BLOCK, KIND_TX], '#t': [this.tag], since: Math.floor(now / 1000) - 3 * 3600, limit: 300 }]);
+    }
     for (const prevHex of this.chain.orphans.keys()) {
       this.requested.delete(prevHex);
       this._requestParentHex(prevHex);
@@ -95,6 +120,12 @@ export class NostrSync {
     this.running = false;
     this.synced = false;
     clearInterval(this.timer);
+    if (this._wake) {
+      document.removeEventListener('visibilitychange', this._wake);
+      removeEventListener('online', this._wake);
+      removeEventListener('pageshow', this._wake);
+      this._wake = null;
+    }
     for (const c of this.conns.values()) { clearTimeout(c.retry); try { c.ws.close(); } catch { /* ok */ } }
     this.conns.clear();
     this._status();
@@ -110,7 +141,7 @@ export class NostrSync {
     try { ws = new this.WS(url); } catch { c.state = 'erro'; this._retry(c); return; }
     c.ws = ws;
     ws.onopen = () => {
-      c.state = 'conectado'; c.attempt = 0;
+      c.state = 'conectado'; c.attempt = 0; c.lastMsg = Date.now();
       this._send(c, ['REQ', 'lumen', { kinds: [KIND_BLOCK, KIND_TX], '#t': [this.tag], limit: 500 }]);
       this._status();
     };
@@ -146,6 +177,7 @@ export class NostrSync {
   // ------------------------------------------------------------ receber
 
   async _onMessage(c, data) {
+    c.lastMsg = Date.now();
     let msg;
     try { msg = JSON.parse(data); } catch { return; }
     if (!Array.isArray(msg)) return;

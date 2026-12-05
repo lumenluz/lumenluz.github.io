@@ -1,7 +1,7 @@
 // LUMEN v0.2 — as cinco telas sobre a Cadeia de Luz. Pouca palavra, dado preciso.
 import { h, svgIcon, toast, copyText, downloadBlob, pickFile, fmtTime, fmtDuration } from './dom.js';
 import { makeTransmitter, makeReceiver } from './channels.js';
-import { drawNoteSeal, Constellation, MinerOrb, logoSVG, celebrate } from './visual.js';
+import { drawNoteSeal, Constellation, MinerOrb, logoSVG } from './visual.js';
 import { addressToText, shortHex } from '../core/address.js';
 import { decodePacket, encodeReceiveCode, encodePayment, encodeLocator, encodeBlocks, PKT } from '../core/packets.js';
 import { decodeTx } from '../core/tx.js';
@@ -291,7 +291,7 @@ export function receiveTab(ctx, refresh, cleanup) {
       const key = `${r.txidHex}:${r.status}`;
       if (seen.has(key)) return; // a câmera lê o mesmo pagamento várias vezes
       seen.add(key);
-      if (mine && r.status === 'aceita') { celebrate({ kind: 'recebido', amount: fmtLMN(mine), sub: 'assinatura verificada · aguardando bloco', proof: `tx ${r.txidHex.slice(0, 16)}` }); renderCode(); }
+      if (mine && r.status === 'aceita') renderCode(); // o aviso vem do vigia da carteira (main.js)
       const why = {
         aceita: mine ? 'assinatura verificada · entra no próximo bloco' : 'válida, mas não é para você',
         pendente: 'este aparelho está atrás na cadeia · ligue a internet ou sincronize em Cadeia',
