@@ -81,6 +81,9 @@ try{
  await a.p.waitForFunction(()=>document.querySelector('.product-send')?.dataset.phase==='send',{},{timeout:20000});
  assert.equal(await a.p.locator('.conversation-content>.tx:visible').count(),1);
  assert.equal(await a.p.locator('.conversation-content>.rx:visible').count(),0);
+ await a.p.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
+ await a.p.locator('.transfer-notice').waitFor();
+ await a.p.locator('.transfer-notice').getByRole('button',{name:'Retomar'}).click();
  await a.p.waitForFunction(()=>document.querySelector('.product-send')?.dataset.phase==='listen',{},{timeout:480000});
  assert.equal(await a.p.locator('.conversation-content>.tx:visible').count(),0);
  assert.equal(await a.p.locator('.conversation-content>.rx:visible').count(),1);

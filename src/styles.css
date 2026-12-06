@@ -869,3 +869,5 @@ body.single-return .top .net{font-size:10px}
 .transfer-notice{position:fixed;z-index:8;top:max(112px,calc(env(safe-area-inset-top) + 100px));left:50%;transform:translateX(-50%);max-width:calc(100vw - 24px);width:max-content;display:flex;align-items:center;flex-wrap:wrap;justify-content:center;gap:8px 14px;padding:10px 14px;background:#171b20f5;color:#e6ddca;border:1px solid #b6aa8640;border-radius:12px;font-size:12px}
 .record-balance{display:grid;gap:7px;width:100%;padding:16px 0;border-top:1px solid #b6aa8630;border-bottom:1px solid #b6aa8630;color:#d8cfba}.record-balance strong{font:450 28px var(--sans)}.record-balance small{font-size:12px;color:#aaa69c}.conversation-fallback{font-size:12px;color:#b6b2a9;text-align:center}
 @media(max-height:480px) and (orientation:landscape){.universe-live .analog-pair .analog-key{height:58px;min-height:58px;width:94px}.universe-live .analog-pair .analog-key svg{width:52px;height:52px}.transfer-notice{top:68px}}
+
+.transfer-background[hidden]{display:none!important}

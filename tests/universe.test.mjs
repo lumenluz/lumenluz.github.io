@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {sceneBlocks,sceneSignature,randomFor,zoomParts,projectBlock} from '../src/ui/universe-model.js';
+import {sceneBlocks,sceneSignature,randomFor,zoomParts,projectBlock,accretionPath} from '../src/ui/universe-model.js';
 const entry=(h,id)=>({hex:id,txs:[{}],header:{time:100+h},bytes:new Uint8Array(80)});
 let entries=[entry(0,'genesis'),entry(1,'one'),entry(2,'two')];
 const chain={height:2,tipHex:'two',entryAt:h=>entries[h]};
@@ -22,3 +22,10 @@ assert.equal(a(),b());assert.notEqual(a(),c());
 for(const z of [-1e9,-1000,-10,0,10,1000,1e9]){const p=zoomParts(z);assert.ok(p.scale>=1&&p.scale<=3.0000001);const q=projectBlock(first[0],0,100,100,300,z,0,0);assert.ok(Number.isFinite(q.x)&&Number.isFinite(q.y)&&q.size>0);}
 assert.deepEqual(entries.map(e=>e.hex),['genesis','one','newtip']);
 console.log('✓ Universo: dados reais, candidato local, reorganização, textura determinística, zoom profundo e leitura sem mutação');
+
+const travel=[0,1000,2500,4000,6199].map(t=>accretionPath(t,0,300));
+assert.equal(travel[0].alpha,0);
+assert.ok(travel[1].alpha>0&&travel[1].scale===1);
+assert.ok(travel.every((q,i)=>i===0||q.radius<travel[i-1].radius),'blocks approach the center, never stay static');
+assert.ok(travel.at(-1).radius<1&&travel.at(-1).alpha<.01&&travel.at(-1).scale<.01);
+assert.equal(accretionPath(6200,0,300).alpha,0,'invisible respawn');

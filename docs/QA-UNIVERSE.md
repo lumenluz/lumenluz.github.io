@@ -106,3 +106,4 @@ A revisão de UI não integra o protocolo experimental de pagamento; confirmaç�
 - Setas sem carcaças; fluxo visual de blocos inteiros durante mineração, sem representar blocos recém-validados.
 - Transferência conectada preservada em memória ao retornar ao universo; retomar ou encerrar explicitamente. Descoberta não conectada é encerrada ao sair. Tranca encerra a mídia; sem promessa de continuidade após recarregar, fechar ou suspender o app. Sem operações concorrentes.
 - Registro mostra saldo disponível, pendente e maturação; sinal acústico não é autenticação. Retry de descoberta tenta manter a sessão enquanto válida. Testes de browser devem verificar navegação, saldo e encerramento de canais. Hardware real ainda não validado. Não lançar mainnet.
+- Protege opções de segurança enquanto uma sessão está aberta; a câmera QR não permanece ativa quando a tela é abandonada. A trajetória visual tem teste independente de surgimento, aproximação, desaparecimento e reinício.

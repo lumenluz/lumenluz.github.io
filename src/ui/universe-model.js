@@ -30,3 +30,10 @@ export function projectBlock(block,index,cx,cy,extent,zoom,panX,panY){
   const size=Math.max(17,Math.min(48,extent*.087*k/(1+index*.038)));
   return {x,y,size,block};
 }
+
+// Pure visual trajectory; no chain events, block IDs or mining claims are generated.
+export function accretionPath(time,index,extent,period=6200,reach=.8){
+  const u=wrap(time/period+index*.61803398875,1),angle=index*2.399963+u*3.2;
+  const radius=(1-u)*Math.max(0,extent)*reach;
+  return {u,angle,radius,x:Math.cos(angle)*radius,y:Math.sin(angle)*radius*.62,scale:Math.min(1,(1-u)*4),alpha:Math.min(1,u*7,(1-u)*6)};
+}

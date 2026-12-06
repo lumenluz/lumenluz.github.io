@@ -4,7 +4,7 @@ import {productCommands} from './product-shell.js';
 import {materialIcon} from './material-icon.js';
 import { NEBULA } from './universe-art.js';
 import {CORE_ART} from './core-art.js';
-import { sceneBlocks, sceneSignature, randomFor, wrap } from './universe-model.js';
+import { sceneBlocks, sceneSignature, randomFor, wrap, accretionPath } from './universe-model.js';
 
 const TAU=Math.PI*2;
 const number=v=>Number(v).toLocaleString('pt-BR');
@@ -161,7 +161,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       let x=cx+Math.cos(i*1.27+.6+phase*.12)*(.45+i*.055)*orbit+ax,y=cy+Math.sin(i*1.27+.6+phase*.12)*(.25+i*.018)*orbit+ay;
       let size=Math.max(9,Math.min(32,24*local/(1+z*.55)));
       if(b.candidate){x=ox;y=oy;size=0;}
-      if(active&&!reduced()&&!b.candidate){const u=(now/(6200+i%3*600)+i*.61803398875)%1;const angle=i*2.399963+u*3.2;const radius=(1-u)*extent*.80;x=ox+Math.cos(angle)*radius;y=oy+Math.sin(angle)*radius*.62;size*=Math.min(1,(1-u)*4);return {block:b,x,y,size,alpha:Math.min(1,u*7,(1-u)*6)};}
+      if(active&&!reduced()&&!b.candidate){const path=accretionPath(now,i,extent,6200+i%3*600);return {block:b,x:ox+path.x,y:oy+path.y,size:size*path.scale,alpha:path.alpha};}
       if(b.id===foundId&&foundAt&&!reduced()){
         const t=Math.min(1,(now-foundAt)/1800),ease=1-(1-t)**3;
         x=ox+(x-ox)*ease;y=oy+(y-oy)*ease;size=extent*.09*(1-ease)+size*ease;
@@ -178,11 +178,10 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     // These are not new mined blocks; real blocks remain inspectable through the list.
     if(active&&!reduced()){
       for(let j=0;j<Math.max(4,8-positions.filter(p=>!p.block.candidate).length);j++){
-        const u=(now/(6900+j%3*700)+j*.61803398875)%1,angle=j*2.399963+u*3.2;
-        const radius=(1-u)*extent*.92,x=ox+Math.cos(angle)*radius,y=oy+Math.sin(angle)*radius*.64;
-        const size=Math.max(24,Math.min(70,extent*.17))*Math.min(1,(1-u)*4);
+        const path=accretionPath(now,j,extent,6900+j%3*700,.92);
+        const x=ox+path.x,y=oy+path.y,size=Math.max(24,Math.min(70,extent*.17))*path.scale;
         const image=cached(tiles,'visual-work-'+j,k=>texture(k,false),24);
-        g.save();g.globalAlpha=Math.min(1,u*7,(1-u)*6);g.translate(x,y);g.rotate(angle*.20);g.drawImage(image,-size/2,-size/2,size,size);g.restore();
+        g.save();g.globalAlpha=path.alpha;g.translate(x,y);g.rotate(path.angle*.20);g.drawImage(image,-size/2,-size/2,size,size);g.restore();
       }
     }
     if(foundAt&&now-foundAt>=1800){foundAt=0;foundId=null;}

@@ -360,7 +360,7 @@ export function sendTab(ctx, refresh, cleanup) {
   const pendingSends = () => {
     const sent = wallet.state.sent.filter((s) => chain.mempool.has(s.txidHex)||chain.txLoc.has(s.txidHex)).slice(0, 3);
     if (!sent.length) return '';
-    return h('div', { class: 'ledger-mini' }, h('p', { class: 'whisper' }, 'esperando entrega'), ...sent.map((s) =>
+    return h('div', { class: 'ledger-mini' }, h('p', { class: 'whisper' }, 'Reentregar pagamentos assinados (sem assinar novamente)'), ...sent.map((s) =>
       h('div', { class: 'lm-row' }, h('b', {}, `−${fmtLMN(s.amount)}`), h('span', {}, fmtTime(s.t)),
         h('button', { class: 'link', onclick: () => {epoch++;stopDiscovery?.();discoveryRx?.destroy();destLoc=s.locator?.map(fromHexStr)||null;transmit(fromBase64(s.bytes), s.amount, s.txidHex,true);} }, 'entregar de novo'))));
   };
@@ -391,7 +391,7 @@ export function receiveTab(ctx, refresh, cleanup) {
     if(readLink(bytes))return;
     if(origin==='som'){
       const p=decodePacket(bytes);
-      if(p.type===PKT.PAIR){if(announceAddress&&toHex(p.addr)===toHex(announceAddress)){paired=true;root.dataset.peerDetected='true';clearTimeout(announceTimer);announceTimer=null;if(stage&&rx)stage.show('payment','Conectado','Aguardando pagamento',rx.el);}return;}
+      if(p.type===PKT.PAIR){if(announceAddress&&toHex(p.addr)===toHex(announceAddress)){paired=true;root.dataset.keepTransfer='true';root.dataset.peerDetected='true';clearTimeout(announceTimer);announceTimer=null;if(stage&&rx)stage.show('payment','Conectado','Aguardando pagamento',rx.el);}return;}
       if(p.type===PKT.PAYMENT||p.type===PKT.TX){link?.stop();paired=true;root.dataset.peerDetected='true';clearTimeout(announceTimer);announceTimer=null;if(stage&&rx)stage.show('validate','Validando pagamento','',rx.el);}
     }
     processing++;let r;try{r=await handlePacket(ctx,bytes,origin);}finally{processing--;}
@@ -442,7 +442,7 @@ export function receiveTab(ctx, refresh, cleanup) {
   };
 
   const stepOther = () => {
-    generation++;stopAll();root.dataset.keepTransfer='true';
+    generation++;stopAll();delete root.dataset.keepTransfer;
     eye = eyeCam(accept, 'esperando pagamento por QR');
     stage=conversationStage(root);stage.mount(eye.el);stage.show('qr','Receber por QR','',eye.el);stage.extra.append(h('button',{class:'material-command channel-shortcut',onclick:stepWait,title:'Voltar ao som','aria-label':'Voltar ao som'},materialIcon('sound',26)));
   };

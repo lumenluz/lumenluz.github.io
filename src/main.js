@@ -18,7 +18,7 @@ let current=['enviar','receber','cadeia','confirmacoes'].includes(fromHash)?from
 let homeIntent=HOME_ALIASES.has(fromHash)?fromHash:'universo';
 const TABS=[
   {id:'luz',view:walletTab},
-  {id:'universo',view:(ctx,refresh,cleanup)=>universeView(ctx,getMiner(ctx),show,cleanup,local=>vaultTab(ctx,refresh,local))},
+  {id:'universo',view:(ctx,refresh,cleanup)=>universeView(ctx,getMiner(ctx),show,cleanup,local=>activeTransfer?h('p',{class:'whisper'},'Encerre a transferência antes de alterar as chaves da carteira.'):vaultTab(ctx,refresh,local))},
   {id:'enviar',view:sendTab},{id:'receber',view:receiveTab},{id:'transacao',view:transactionRecordTab},
   {id:'cadeia',view:(ctx,refresh,cleanup)=>{
     const scan=chainTab(ctx,refresh,cleanup);
@@ -28,9 +28,9 @@ const TABS=[
 ];
 const cleanup = new Set();
 let activeTransfer=null;
-const transferHost=h('div',{hidden:true,inert:true,'aria-hidden':'true'});
+const transferHost=h('div',{class:'transfer-background',hidden:true,inert:true,'aria-hidden':'true'});
 function endTransfer(){if(!activeTransfer)return;const old=activeTransfer;activeTransfer=null;for(const fn of old.cleanup){try{fn();}catch{}}old.view?.remove();transferHost.replaceChildren();}
-function transferNotice(){const t=activeTransfer;if(!t)return null;return h('aside',{class:'transfer-notice',role:'status'},h('span',{},t.id==='enviar'?'Envio em andamento':'Recebimento em andamento'),h('button',{class:'link',onclick:()=>show(t.id)},'Retomar'),h('button',{class:'link',onclick:()=>{if(window.confirm('Encerrar a comunicação? Uma transação já assinada continua no histórico.')){endTransfer();deadline=0;render();}}},'Encerrar'));}
+function transferNotice(){const t=activeTransfer;if(!t)return null;const status=h('span',{});const update=()=>{status.textContent=t.view.querySelector('.conversation-title')?.textContent||'Transferência aberta';};update();const observer=new MutationObserver(update);observer.observe(t.view,{childList:true,subtree:true,characterData:true});cleanup.add(()=>observer.disconnect());return h('aside',{class:'transfer-notice'},h('span',{role:'status','aria-live':'polite'},status),h('button',{class:'link',onclick:()=>show(t.id)},'Retomar'),h('button',{class:'link',onclick:()=>{if(window.confirm('Encerrar a comunicação? Uma transação já assinada continua no histórico.')){endTransfer();deadline=0;render();}}},'Encerrar'));}
 const sky = h('canvas', { class: 'cosmos', 'aria-hidden': 'true' });
 const cosmos = new Cosmos(sky);
 const navHost = h('div',{class:'product-nav-host',hidden:true});
@@ -115,7 +115,7 @@ setInterval(checkLock,5000);
 function show(id) {
   if(id==='trancar'){deadline=0;void lockNow();return;}
   if(activeTransfer&&id!==activeTransfer.id){
-    if(id==='transacao')endTransfer();
+    if(id==='transacao'&&ctx.transferRecord?.receipt!=='history')endTransfer();
     else if(!activeTransfer.view.dataset.keepTransfer)endTransfer();
     else if(!HOME_ALIASES.has(id)){show(activeTransfer.id);return;}
   }
