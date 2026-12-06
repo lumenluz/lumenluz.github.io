@@ -78,7 +78,7 @@ function render(animate = false) {
   if(current==='universo'&&!w.ready)current='luz';
   const tab = TABS.find((t) => t.id === current);
   if(current==='universo')document.body.classList.add('universe-open');
-  main.replaceChildren(h('div', { class: animate ? 'enter' : '' }, tab.view(ctx, render, cleanup)));
+  main.replaceChildren(h('div', { class: animate && current !== 'universo' ? 'enter' : '' }, tab.view(ctx, render, cleanup)));
   updateHeader();
 }
 
