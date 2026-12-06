@@ -46,10 +46,10 @@ try{
    await d.p.locator('.universe-live').waitFor();
  }
  // Independent real wallet states. No balance injected, no direct decoder call.
- await a.p.locator('.universe-dock').getByRole('button',{name:'Mineração',exact:true}).click();
- await a.p.locator('.orb-stage').click();
- await a.p.waitForFunction(()=>document.querySelector('.diff-val b')?.textContent.replace(/\D/g,'')>=12,{},{timeout:150000});
- await a.p.locator('.orb-stage').click();await a.p.locator('.product-dock').getByRole('button',{name:'Universo',exact:true}).click();
+ await a.p.locator('.main-mine').click();
+ await a.p.waitForFunction(()=>{const e=document.querySelector('.universe-footer');return e&&Array.from(e.querySelectorAll('strong')).some(x=>/^#(1[1-9]|[2-9][0-9]|[1-9][0-9]{2,})$/.test(x.textContent.replace(/\./g,'')));},{},{timeout:150000});
+ await a.p.locator('.main-mine').click();
+ await a.p.waitForFunction(()=>document.querySelector('.main-mine')?.getAttribute('aria-pressed')==='false');
  await a.p.locator('.universe-dock').getByRole('button',{name:'Transferir',exact:true}).click();
  await a.p.waitForFunction(()=>document.querySelector('.rx-body')?.dataset.micState==='active');
  await b.p.locator('.universe-dock').getByRole('button',{name:'Receber',exact:true}).click();
