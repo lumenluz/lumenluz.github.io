@@ -6,6 +6,7 @@ import { Chain, memoryChainStore } from './core/chain.js';
 import { indexedDbChainStore } from './core/store.js';
 import { KeyWallet, localKeyStore } from './core/keys.js';
 import { NET, fmtLMN } from './core/params.js';
+import { fromBase64 } from './core/bytes.js';
 import { NostrSync } from './transport/nostr.js';
 
 const TABS = [
@@ -107,6 +108,12 @@ addEventListener('lumen:go', (e) => show(e.detail));
   try { store = indexedDbChainStore(`lumen-${NET.id}`); await store.loadBlocks(); } catch { store = memoryChainStore(); }
   const chain = await new Chain(store).init();
   const wallet = new KeyWallet(localKeyStore());
+  // Replay already signed local payments in dependency order after restart.
+  // No new signature or new payment is generated here.
+  for (const sent of [...(wallet.state.sent || [])].reverse()) {
+    try { if (!chain.txLoc.has(sent.txidHex)) await chain.addTx(fromBase64(sent.bytes)); }
+    catch (e) { console.warn('Pagamento local não restaurado:', e.message); }
+  }
   const kv = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* ok */ } } };
   ctx = { chain, wallet, netStatus: null };
   ctx.net = new NostrSync(chain, { store: kv, onStatus: (st) => { ctx.netStatus = st; updateHeader(); dispatchEvent(new CustomEvent('lumen:net', { detail: st })); } });
@@ -155,9 +162,15 @@ addEventListener('lumen:go', (e) => show(e.detail));
     if (pending > lastMempool) m.optOut = false; // pagamento novo: volta a ajudar
     lastMempool = pending;
     const syncing = ctx.net?.running && ctx.net.connected > 0 && !ctx.net.synced; // não minerar em cima de cadeia velha
-    if (pending > 0 && !m.running && !m.optOut && !syncing) { m.auto = true; m.start({ threads: 1 }); updateHeader(); }
-    else if (pending === 0 && m.running && m.auto) { m.stop(); m.auto = false; updateHeader(); }
+    const hidden = document.visibilityState === 'hidden';
+    const canMine = wallet.ready || m.addr || wallet.state.minerPool?.length;
+    if (pending > 0 && !m.running && !m.optOut && !syncing && !hidden && canMine) { m.auto = true; m.start({ threads: 1 }); updateHeader(); }
+    else if ((pending === 0 || hidden || syncing) && m.running && m.auto) { m.stop(); m.auto = false; updateHeader(); }
   }, 4000);
+  document.addEventListener('visibilitychange', () => {
+    const m = getMiner(ctx);
+    if (document.hidden && m.running && m.auto) { m.stop(); m.auto = false; updateHeader(); }
+  });
   chain.onChange(() => {
     updateHeader();
     watchWallet();

@@ -8,7 +8,7 @@ import { NETWORKS, COIN, blockReward } from '../src/core/params.js';
 import { encodeBlock, encodeHeader, hashMeetsTarget, merkleRoot } from '../src/core/block.js';
 import { encodeTx, txidOf, sighash, decodeTx } from '../src/core/tx.js';
 import { wotsSign } from '../src/core/wots.js';
-import { encodeLocator, encodeBlocks, encodeTxPacket, encodePayment, encodeReceiveCode, decodePacket } from '../src/core/packets.js';
+import { encodeLocator, encodeBlocks, encodeTxPacket, encodePayment, encodeReceiveCode, encodeAck, decodePacket } from '../src/core/packets.js';
 import { toHex, fromHex } from '../src/core/bytes.js';
 
 const NET = { ...NETWORKS.teste, powLimitBits: 8, coinbaseMaturity: 3 }; // rápido para teste
@@ -267,6 +267,84 @@ await test('MODO AVIÃO: moedas mineradas offline — o pagamento leva a prova e
   await sync(Q, P);
   assert.equal(P.chain.tipHex, Q.chain.tipHex, 'quem pagou recebe o bloco ao sincronizar');
   assert.equal(P.chain.txLoc.has(txidHex), true, 'quem pagou vê confirmado');
+});
+
+await test('segurança: entradas duplicadas e bytes extras são recusados antes de entrar na mempool', async () => {
+  const dev = await device('duplicatas');
+  const inp = { prevTxid: new Uint8Array(32).fill(7), prevIndex: 0, sig: new Uint8Array(304) };
+  const malformed = encodeTx({ inputs: [inp, inp], outputs: [{ value: 1, addr: new Uint8Array(20) }] });
+  const r = await dev.chain.addTx(malformed);
+  assert.equal(r.status, 'inválida'); assert.match(r.reason, /Entrada repetida/);
+  const validShape = encodeTx({ inputs: [inp], outputs: [{ value: 1, addr: new Uint8Array(20) }] });
+  const trailing = new Uint8Array(validShape.length + 1); trailing.set(validShape);
+  assert.equal((await dev.chain.addTx(trailing)).status, 'inválida');
+  assert.equal(dev.chain.pendingTx.size, 0);
+});
+
+await test('segurança: fila de dependências desconhecidas é limitada', async () => {
+  const dev = await device('limite');
+  dev.chain.maxPendingTx = 3;
+  for (let i = 0; i < 3; i++) {
+    const bytes = encodeTx({ inputs: [{ prevTxid: new Uint8Array(32).fill(i+1), prevIndex: 0, sig: new Uint8Array(304) }], outputs: [{ value: 1, addr: new Uint8Array(20) }] });
+    assert.equal((await dev.chain.addTx(bytes)).status, 'pendente');
+  }
+  const excess = encodeTx({ inputs: [{ prevTxid: new Uint8Array(32).fill(9), prevIndex: 0, sig: new Uint8Array(304) }], outputs: [{ value: 1, addr: new Uint8Array(20) }] });
+  assert.equal((await dev.chain.addTx(excess)).status, 'inválida');
+  assert.equal(dev.chain.pendingTx.size, 3);
+});
+
+await test('segurança: dois pagamentos simultâneos não reutilizam chave de uso único na mesma instância', async () => {
+  const P = await device('concorrência');
+  await mine(P, NET.coinbaseMaturity + 1);
+  const dest1 = new Uint8Array(20).fill(1), dest2 = new Uint8Array(20).fill(2);
+  const amount = P.wallet.balance(P.chain).spendable;
+  const result = await Promise.allSettled([P.wallet.pay(P.chain, dest1, amount), P.wallet.pay(P.chain, dest2, amount)]);
+  assert.equal(result.filter(x => x.status === 'fulfilled').length, 1);
+  assert.equal(result.filter(x => x.status === 'rejected').length, 1);
+  const signed = result.find(x => x.status === 'fulfilled').value;
+  assert.equal((await P.chain.addTx(signed.bytes)).status, 'aceita');
+  assert.equal((await P.chain.addTx(signed.bytes)).status, 'duplicada');
+});
+
+await test('segurança: assinatura corrompida no armazenamento é rejeitada na reabertura', async () => {
+  const P = await device('disco');
+  await mine(P, NET.coinbaseMaturity + 1);
+  const { bytes } = await P.wallet.pay(P.chain, new Uint8Array(20).fill(4), COIN);
+  assert.equal((await P.chain.addTx(bytes)).status, 'aceita');
+  await mine(P);
+  const block = P.chain.tip.bytes.slice();
+  const lenCb = (block[83] << 8) | block[84];
+  const firstInputSignature = 85 + lenCb + 2 + 2 + 33;
+  block[firstInputSignature] ^= 1; // cabeçalho e txid não mudam; só a assinatura
+  const store = memoryChainStore();
+  for (let h = 1; h < P.chain.height; h++) {
+    const e = P.chain.entryAt(h);
+    await store.saveBlock(e.hex, e.bytes, h);
+  }
+  await store.saveBlock(P.chain.tipHex, block, P.chain.height);
+  const restored = await new Chain(store, { net: NET, clock: () => P.now }).init();
+  assert.equal(restored.height, P.chain.height - 1);
+});
+
+await test('segurança: transporte rejeita truncamento, campos falsos e bytes excedentes', async () => {
+  const packets = [
+    encodeLocator([new Uint8Array(8)]),
+    encodeAck(new Uint8Array(32)),
+    encodeBlocks([A.chain.entryAt(1).bytes]),
+    encodePayment([payTx]),
+    encodePayment([payTx], [A.chain.entryAt(1).bytes]),
+  ];
+  for (const p of packets) {
+    assert.doesNotThrow(() => decodePacket(p));
+    for (let i = 0; i < p.length; i++) assert.throws(() => decodePacket(p.slice(0, i)));
+    const trailing = new Uint8Array(p.length + 1); trailing.set(p);
+    assert.throws(() => decodePacket(trailing));
+  }
+  const receive = encodeReceiveCode([new Uint8Array(20)], [new Uint8Array(8)]);
+  assert.equal(decodePacket(receive).locator.length, 1);
+  assert.throws(() => decodePacket(receive.slice(0, -1)));
+  assert.throws(() => decodePacket(Uint8Array.of(76, 77, 2, 2, 0)));
+  assert.throws(() => decodePacket(Uint8Array.of(76, 77, 2, 18, 255, 255)));
 });
 
 console.log(`\n${passed} testes passaram.`);

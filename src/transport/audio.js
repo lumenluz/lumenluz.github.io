@@ -58,9 +58,13 @@ export async function decodeAudioFile(file, handlers) {
 // AudioWorklet carregado a partir de um Blob — funciona até num HTML único offline.
 const WORKLET_SRC = `
 class LumenTap extends AudioWorkletProcessor {
+  constructor() { super(); this.buf = new Float32Array(1024); this.pos = 0; }
   process(inputs) {
     const ch = inputs[0] && inputs[0][0];
-    if (ch) this.port.postMessage(ch.slice(0));
+    if (ch) for (let i = 0; i < ch.length; i++) {
+      this.buf[this.pos++] = ch[i];
+      if (this.pos === this.buf.length) { this.port.postMessage(this.buf, [this.buf.buffer]); this.buf = new Float32Array(1024); this.pos = 0; }
+    }
     return true;
   }
 }
@@ -71,53 +75,74 @@ registerProcessor('lumen-tap', LumenTap);
  * Escuta o microfone e entrega pacotes decodificados.
  * Desliga cancelamento de eco, supressão de ruído e ganho automático — eles destroem os tons.
  */
+const workletModules = new WeakMap();
+async function prepareWorklet(ctx) {
+  let pending = workletModules.get(ctx);
+  if (!pending) {
+    const url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'application/javascript' }));
+    pending = ctx.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url));
+    workletModules.set(ctx, pending);
+    pending.catch(() => { if (workletModules.get(ctx) === pending) workletModules.delete(ctx); });
+  }
+  return pending;
+}
 export class MicReceiver {
-  constructor(handlers) { this.h = handlers; this.running = false; }
+  constructor(handlers) { this.h = handlers; this.running = false; this.generation = 0; }
 
   async start(profileId = 'auto') {
-    // iPhone/Safari: o áudio só liga dentro do toque da pessoa. Acordar o contexto ANTES de
-    // pedir o microfone (o pedido de permissão quebra o "dentro do toque").
+    this.stop();
+    const token = this.generation;
     const ctx = audioContext();
-    const woke = ctx.state === 'suspended' ? ctx.resume() : null;
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
-    });
-    await woke;
-    if (ctx.state === 'suspended') await ctx.resume();
-    this.stream = stream;
-    this.source = ctx.createMediaStreamSource(stream);
-    this.demod = profileId === 'auto' ? new AutoDemodulator(ctx.sampleRate, this.h) : new Demodulator(ctx.sampleRate, profileId, this.h);
-    if (this.sensitivity) this.demod.setSensitivity(this.sensitivity);
-    const feed = (samples) => { if (this.running) this.demod.push(samples); };
+    // Request both inside the user gesture; do not leave a microphone alive after cancellation.
+    const woke = ctx.state === 'suspended' ? ctx.resume() : Promise.resolve();
+    // Attach a rejection handler before the permission prompt can delay our await.
+    woke.catch(() => {});
+    let stream;
+    const check = () => { if (token !== this.generation) throw new Error('Escuta cancelada'); };
     try {
-      if (!ctx.audioWorklet) throw new Error('sem AudioWorklet');
-      if (!MicReceiver.workletUrl) {
-        MicReceiver.workletUrl = URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'application/javascript' }));
-        await ctx.audioWorklet.addModule(MicReceiver.workletUrl);
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
+      });
+      check(); this.stream = stream;
+      await woke; check();
+      if (ctx.state === 'suspended') await ctx.resume();
+      check();
+      this.source = ctx.createMediaStreamSource(stream);
+      this.demod = profileId === 'auto' ? new AutoDemodulator(ctx.sampleRate, this.h) : new Demodulator(ctx.sampleRate, profileId, this.h);
+      if (this.sensitivity) this.demod.setSensitivity(this.sensitivity);
+      const feed = samples => { if (this.running && token === this.generation) this.demod.push(samples); };
+      try {
+        if (!ctx.audioWorklet) throw new Error('sem AudioWorklet');
+        await prepareWorklet(ctx); check();
+        this.node = new AudioWorkletNode(ctx, 'lumen-tap');
+        this.node.port.onmessage = e => feed(e.data);
+      } catch {
+        check();
+        this.node = ctx.createScriptProcessor(2048, 1, 1);
+        this.node.onaudioprocess = e => feed(e.inputBuffer.getChannelData(0).slice(0));
       }
-      this.node = new AudioWorkletNode(ctx, 'lumen-tap');
-      this.node.port.onmessage = (e) => feed(e.data);
+      check();
       this.source.connect(this.node);
-      // Safari só processa nós ligados à saída: liga num ganho zero (não toca nada).
       this.mute = ctx.createGain(); this.mute.gain.value = 0;
       this.node.connect(this.mute); this.mute.connect(ctx.destination);
-    } catch {
-      // Fallback para navegadores antigos.
-      this.node = ctx.createScriptProcessor(2048, 1, 1);
-      this.node.onaudioprocess = (e) => feed(e.inputBuffer.getChannelData(0).slice(0));
-      this.source.connect(this.node);
-      this.node.connect(ctx.destination);
+      this.running = true;
+      return ctx.sampleRate;
+    } catch (e) {
+      if (token === this.generation) this.stop();
+      else stream?.getTracks().forEach(t => t.stop());
+      throw e;
     }
-    this.running = true;
-    return ctx.sampleRate;
   }
 
   setSensitivity(v) { this.sensitivity = v; this.demod?.setSensitivity(v); }
 
   stop() {
+    this.generation++;
     this.running = false;
-    try { this.source?.disconnect(); this.node?.disconnect(); this.mute?.disconnect(); } catch { /* ok */ }
-    this.stream?.getTracks().forEach((t) => t.stop());
-    this.stream = null;
+    if (this.node?.port) this.node.port.onmessage = null;
+    if (this.node && 'onaudioprocess' in this.node) this.node.onaudioprocess = null;
+    for (const n of [this.source, this.node, this.mute]) { try { n?.disconnect(); } catch { /* ok */ } }
+    this.stream?.getTracks().forEach(t => t.stop());
+    this.stream = this.source = this.node = this.mute = this.demod = null;
   }
 }

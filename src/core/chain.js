@@ -39,6 +39,9 @@ export class Chain {
     this.listeners = new Set();
     this.seq = 0;
     this._lock = Promise.resolve();
+    // Local resource limits, not consensus parameters.
+    this.maxPendingTx = 256;
+    this.maxOrphanBlocks = 128;
   }
 
   onChange(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
@@ -147,7 +150,13 @@ export class Chain {
     const parent = this.entries.get(prevHex);
     if (!parent) {
       const list = this.orphans.get(prevHex) || [];
-      if (!list.some((b) => bytesEqual(b, bytes))) list.push(bytes);
+      const count = [...this.orphans.values()].reduce((n, a) => n + a.length, 0);
+      if (!list.some((b) => bytesEqual(b, bytes))) {
+        if (count >= this.maxOrphanBlocks) return { status: 'órfão', hex, reason: 'fila de blocos cheia — sincronize desde um ponto conhecido' };
+        const target = compactToTarget(blk.header.bits);
+        if (target <= 0n || target > this.limit || !hashMeetsTarget(hash, target)) return { status: 'inválido', hex, reason: 'prova de trabalho insuficiente' };
+        list.push(bytes.slice());
+      }
       this.orphans.set(prevHex, list);
       return { status: 'órfão', hex, reason: 'falta o bloco anterior — sincronize mais para trás' };
     }
@@ -162,10 +171,10 @@ export class Chain {
     const merkle = await merkleRoot(txs.map((t) => t.txid));
     if (!bytesEqual(merkle, blk.header.merkle)) return { status: 'inválido', hex, reason: 'raiz das transações não confere' };
     if (new Set(txs.map((t) => t.txidHex)).size !== txs.length) return { status: 'inválido', hex, reason: 'transação repetida no bloco' };
-    if (!trusted) {
-      const sigErr = await this._checkSigs(txs);
-      if (sigErr) return { status: 'inválido', hex, reason: sigErr };
-    }
+    // Disk contents are not a trust boundary: verify signatures on every import,
+    // including startup. 'trusted' only permits loading previously saved timestamps.
+    const sigErr = await this._checkSigs(txs);
+    if (sigErr) return { status: 'inválido', hex, reason: sigErr };
     this.entries.set(hex, entry);
     for (const t of txs) this.allOutputs.set(t.txidHex, t.tx.outputs);
     if (save) await this.store.saveBlock(hex, bytes, entry.height);
@@ -371,7 +380,16 @@ export class Chain {
 
   async _addTx(bytes, { quiet = false, noRetry = false } = {}) {
     let tx;
-    try { ({ tx } = decodeTx(bytes)); } catch (e) { return { status: 'inválida', reason: e.message }; }
+    try {
+      if (!(bytes instanceof Uint8Array) || bytes.length > Math.min(65535, this.net.maxBlockBytes - HEADER_BYTES - 200)) throw new Error('Transação grande demais');
+      const decoded = decodeTx(bytes);
+      if (decoded.off !== bytes.length) throw new Error('Bytes sobrando na transação');
+      tx = decoded.tx;
+      const inputs = tx.inputs.map((i) => outKey(toHex(i.prevTxid), i.prevIndex));
+      if (new Set(inputs).size !== inputs.length) throw new Error('Entrada repetida na transação');
+      const total = tx.outputs.reduce((sum, o) => sum + o.value, 0);
+      if (!Number.isSafeInteger(total) || total > this.net.maxSupply) throw new Error('Valor total inválido');
+    } catch (e) { return { status: 'inválida', reason: e.message }; }
     if (tx.coinbase) return { status: 'inválida', reason: 'coinbase só existe dentro de bloco' };
     const txid = await txidOf(tx);
     const txidHex = toHex(txid);
@@ -385,19 +403,23 @@ export class Chain {
       if (spent.has(k)) return { status: 'conflito', txidHex, reason: 'gasta uma saída que outra transação pendente já gastou (tentativa de gasto duplo)' };
       const u = this._findOutput(k);
       if (!u) {
-        this.pendingTx.set(txidHex, bytes);
+        if (this.txLoc.has(toHex(inp.prevTxid))) return { status: 'conflito', txidHex, reason: 'saída já gasta ou inexistente na cadeia' };
+        if (this.pendingTx.size >= this.maxPendingTx && !this.pendingTx.has(txidHex)) return { status: 'inválida', txidHex, reason: 'fila de sincronização cheia — tente novamente após sincronizar' };
+        this.pendingTx.set(txidHex, bytes.slice());
         if (!quiet) this._emit({ type: 'tx', txidHex });
         return { status: 'pendente', txidHex, reason: 'este aparelho ainda não conhece as moedas gastas — sincronize a cadeia com quem pagou' };
       }
       if (u.coinbase && this.height + 1 - u.height < this.net.coinbaseMaturity) return { status: 'inválida', txidHex, reason: 'recompensa ainda não amadureceu' };
       addrs.push(u.addr);
       sumIn += u.value;
+      if (!Number.isSafeInteger(sumIn) || sumIn > this.net.maxSupply) return { status: 'inválida', txidHex, reason: 'Valor total inválido' };
     }
     const sumOut = tx.outputs.reduce((s, o) => s + o.value, 0);
     if (sumOut > sumIn) return { status: 'inválida', txidHex, reason: 'gasta mais do que tem' };
     const err = await verifyTxSigs(tx, txid, addrs);
     if (err) return { status: 'inválida', txidHex, reason: err };
-    this.mempool.set(txidHex, { tx, bytes, txid, txidHex, fee: sumIn - sumOut, t: Date.now() });
+    this.pendingTx.delete(txidHex);
+    this.mempool.set(txidHex, { tx, bytes: bytes.slice(), txid, txidHex, fee: sumIn - sumOut, t: Date.now() });
     this.allOutputs.set(txidHex, tx.outputs);
     if (!noRetry) await this._retryPending();
     if (!quiet) this._emit({ type: 'tx', txidHex });
