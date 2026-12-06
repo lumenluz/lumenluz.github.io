@@ -265,7 +265,7 @@ export function sendTab(ctx, refresh, cleanup) {
     retry.onclick=()=>stepDest();
     discoveryRx=rx;stopDiscovery=()=>{clearTimeout(discoveryTimer);link.stop();player?.stop();rx.destroy();};cleanup.add(stopDiscovery);stage.mount(rx.el,signal);stage.show('discover','Procurando carteira','Aproxime o aparelho que vai receber.',rx.el);stage.extra.append(retry);
     const pending=pendingSends();if(pending)stage.extra.append(h('details',{class:'conversation-pending'},h('summary',{},'Pagamentos anteriores'),pending));
-    discoveryTimer=setTimeout(()=>{if(live()){link.stop();player?.stop();rx.pause();retry.hidden=false;stage.show('retry','Carteira não detectada','Aproxime os aparelhos e tente novamente.',rx.el);}},120000);
+    discoveryTimer=setTimeout(()=>{if(live()){epoch++;link.stop();player?.stop();rx.pause();retry.hidden=false;stage.show('retry','Carteira não detectada','Aproxime os aparelhos e tente novamente.',rx.el);}},120000);
     void rx.startListening().then(ok=>{if(live()&&!ok){retry.hidden=false;stage.show('retry','Ative o microfone','',rx.el);}});
   };
 
@@ -417,7 +417,7 @@ export function receiveTab(ctx, refresh, cleanup) {
     stopAll();const token=++generation;stage=conversationStage(root);
     const live=()=>!closed&&!done&&token===generation;
     const signal=h('div',{class:'link-pulse'},materialIcon('sound',76)),retry=h('button',{class:'cta',hidden:true},'Tentar novamente');
-    const expire=()=>{if(!live())return;clearTimeout(receiveTimer);clearTimeout(receiveAbsolute);link?.stop();linkPlayer?.stop();rx?.pause();retry.hidden=false;stage.show('retry','Recebimento interrompido','Não chegou um pagamento válido. Tente novamente.',rx.el);};
+    const expire=()=>{if(!live())return;generation++;clearTimeout(receiveTimer);clearTimeout(receiveAbsolute);link?.stop();linkPlayer?.stop();rx?.pause();retry.hidden=false;stage.show('retry','Recebimento interrompido','Não chegou um pagamento válido. Tente novamente.',rx.el);};
     const arm=(ms)=>{clearTimeout(receiveTimer);receiveTimer=setTimeout(expire,ms);};
     rx=makeReceiver({guided:true,onPacket:accept,autoRepair:true,maxRepairs:1,ignoreSound:()=>linkPlaying||!!codeTx?.isPlaying(),
       onMode:v=>{if(v!=='mic'){link?.stop();linkPlayer?.stop();codeTx?.destroy();stage.show('manual','Receber pagamento','',rx.el);}else if(link?.closed&&live()&&!paired)void stepWait();},
