@@ -457,11 +457,10 @@ export function sendTab(ctx, refresh, cleanup) {
         panel.set('Preparando pagamento','Aguarde a assinatura');panel.progress(0);
         sign.classList.add('busy'); sign.replaceChildren(h('i', { class: 'spinner' }), 'assinando');
         const { bytes, txidHex } = await wallet.pay(chain, dest, v, FEE);
-        const result = await chain.addTx(bytes);
-        if (!['aceita', 'duplicada', 'confirmada'].includes(result.status)) throw new Error(result.reason || 'Pagamento ainda não validado');
-        if (!sendClosed) { inTransfer=true; transmit(bytes, v, txidHex, destSession, true); }
-      } catch (e) { toast(e.message, 'err'); } finally {
-        authorizing = false; sign.disabled = false; sign.classList.remove('busy'); sign.replaceChildren(svgIcon('shield', 18), 'assinar e enviar');
+        inTransfer=true; // from here never authorize a replacement payment as a recovery action
+        await resumeSigned(bytes,v,txidHex,destSession,!!destProfile);
+      } catch (e) { if(!sendClosed)panel.set(inTransfer?'Pagamento assinado':'Não foi possível assinar',e.message);toast(e.message, 'err'); } finally {
+        authorizing = false; sign.disabled = inTransfer; sign.classList.remove('busy'); sign.replaceChildren(svgIcon('shield', 18), 'assinar e enviar');
       }
     };
     upd();
@@ -470,12 +469,19 @@ export function sendTab(ctx, refresh, cleanup) {
         h('div', { class: 'amount-wrap' }, input, h('span', {}, 'LMN')),
         h('div', { class: 'pills' }, ...[5, 10].map((x) => x * COIN).filter((x) => x + FEE <= avail).map((x) => quick(x)), avail > FEE ? quick(avail - FEE, 'tudo') : null),
         after,
+        destSession ? h('p', { class: 'conversation-code' }, `Confira o código: ${destSession.fingerprint}`) : h('p',{class:'whisper'},'Destino sem recibo de sessão'),
         sign,
-        destSession ? h('p', { class: 'whisper' }, `confira o código no outro aparelho: ${destSession.fingerprint}`) : '',
         h('div', { class: 'dest' }, 'para ', h('code', { title: destText }, shortHex(destText, 6)), h('button', { class: 'link', onclick: () => { if(authorizing||pairPlayer)return;dest = null; stepDest(); } }, 'trocar'))));
     input.focus();
   };
 
+  const resumeSigned = async (bytes,value,txidHex,session=null,automatic=false) => {
+    inTransfer=true;destRx?.destroy();
+    if(!sendClosed)panel.set('Verificando pagamento assinado','Nenhuma nova assinatura será criada');
+    try { const result=await chain.addTx(bytes);if(!['aceita','duplicada','confirmada'].includes(result.status))throw new Error(result.reason||'Pagamento ainda não validado');
+      if(!sendClosed)transmit(bytes,value,txidHex,session,automatic);
+    }catch(e){if(!sendClosed){panel.set('Pagamento assinado','Não foi possível validar: '+e.message);content.replaceChildren(h('button',{class:'cta',onclick:()=>void resumeSigned(bytes,value,txidHex,session,automatic)},'Tentar validar novamente'),h('button',{class:'link',onclick:()=>go('luz')},'Voltar à carteira'));}}
+  };
   const transmit = (bytes, value, txidHex, receiptSession = null, automatic = false) => {
     destRx?.destroy(); inTransfer=true;
     panel.set('Enviando pagamento','Mantenha os aparelhos próximos');panel.progress(0);
@@ -521,20 +527,22 @@ export function sendTab(ctx, refresh, cleanup) {
     paint();
     const iv = setInterval(paint, 1500);
     cleanup.add(() => clearInterval(iv));
+    const alternatives=channelOptions(tx.el,ackRx.el);alternatives.open=!automatic;
+    if(!automatic)panel.set('Pagamento assinado','Escolha o canal de entrega');
     content.replaceChildren(
       h('p', { class: 'conversation-amount' }, `${fmtLMN(value)} LMN`),
-      state, channelOptions(tx.el, ackRx.el),
+      state, alternatives,
       h('button', { class: 'link', onclick: () => { tx.destroy(); ackRx.destroy(); go('luz'); } }, 'voltar à carteira'));
     if(automatic) void tx.startSound().then(ok=>{if(ok)waitForReceipt();if(!ok&&!sendClosed&&!verified)panel.set('Pagamento assinado','Abra Mais opções para reenviar; não assine novamente');});
   };
 
   // pagamentos assinados que ainda não confirmaram: dá para entregar de novo
   const pendingSends = () => {
-    const sent = wallet.state.sent.filter((s) => chain.mempool.has(s.txidHex)).slice(0, 3);
+    const sent = (wallet.state.sent || []).slice(0, 3);
     if (!sent.length) return '';
-    return h('div', { class: 'ledger-mini' }, h('p', { class: 'whisper' }, 'esperando entrega'), ...sent.map((s) =>
+    return h('div', { class: 'ledger-mini' }, h('p', { class: 'whisper' }, 'Reenviar pagamento já assinado'), ...sent.map((s) =>
       h('div', { class: 'lm-row' }, h('b', {}, `−${fmtLMN(s.amount)}`), h('span', {}, fmtTime(s.t)),
-        h('button', { class: 'link', onclick: () => { if(!inTransfer)transmit(fromBase64(s.bytes), s.amount, s.txidHex); } }, 'entregar de novo'))));
+        h('button', { class: 'link', onclick: () => { if(!inTransfer)void resumeSigned(fromBase64(s.bytes), s.amount, s.txidHex); } }, 'entregar de novo'))));
   };
 
   stepDest();
@@ -618,7 +626,7 @@ export function receiveTab(ctx, refresh, cleanup) {
         h('button', { class: 'link', onclick: stepOther }, 'usar QR como alternativa'),
         h('button', { class: 'link', onclick: () => stepWait(!!session) }, session ? 'modo compatível antigo' : 'tentar sessão segura'))));
     const startDiscovery=()=>{if(closed||done||token!==receiveEpoch||paired)return;discovery?.stop();discovery=new Discovery({emit:()=>codeTx.startSound(),busy:()=>receiver.isBusy()||!!processing,status:state=>{if(closed||done)return;if(state==='broadcast')panel.set('Anunciando sua carteira','Aproxime os aparelhos');if(state==='listening')panel.set('Aguardando pagamento','O outro aparelho pode encontrar você');if(state==='exhausted'||state==='blocked')panel.set('Aguardando conexão','Toque em Tentar novamente se necessário');}});discovery.start();};
-    content.append(h('button',{class:'link',onclick:async()=>{void unlockSound();if(await receiver.startListening('normal'))startDiscovery();}},'Tentar novamente'));
+    content.append(h('button',{class:'link',onclick:async()=>{void unlockSound();if(receiver.isBusy()||processing||codeTx?.isPlaying())return;paired=false;if(await receiver.startListening('normal'))startDiscovery();}},'Tentar novamente'));
     if(await listening)startDiscovery();else if(!closed&&!done&&token===receiveEpoch)panel.set('Permita o microfone','Toque em Tentar novamente');
   };
 
