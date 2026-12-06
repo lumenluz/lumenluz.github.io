@@ -11,6 +11,15 @@ import { generateSeed, seedToPhrase, phraseToSeed, deriveMaster } from './seed.j
 import { wotsKeygen, wotsSign } from './wots.js';
 import { encodeTx, txidOf, sighash, outKey } from './tx.js';
 
+// Observed signatures permanently retire one-time keys, even after a reorganization.
+function observedKeys(chain){
+  const owners=new Set(),used=new Map();
+  const visit=t=>{for(const o of t.tx.outputs)owners.add(toHex(o.addr));for(const input of t.tx.inputs){const o=chain.allOutputs.get(toHex(input.prevTxid))?.[input.prevIndex];if(o){const addr=toHex(o.addr);owners.add(addr);used.set(addr,t.txidHex);}}};
+  for(const e of chain.entries.values())if(e.status==='valid')for(const t of e.txs)visit(t);
+  for(const t of chain.mempool.values())visit(t);
+  return {owners,used};
+}
+
 const EMPTY = () => ({ v: 2, phrase: null, masterHex: null, nextKey: 0, keys: {}, receive: [], sent: [], createdAt: Date.now() });
 
 // ---- senha (PIN): a frase e a chave-mestra ficam CIFRADAS no aparelho (AES-GCM 256, chave
@@ -43,6 +52,7 @@ export class KeyWallet {
     this.state = store.load() || EMPTY();
     this.master = !this.state.lock && this.state.masterHex ? fromHex(this.state.masterHex) : null;
     this.secret = null; // frase decifrada, só na memória e só enquanto destrancada
+    this._payments=Promise.resolve();this._walletEpoch=0;this._locking=false;
   }
 
   get ready() { return !!this.master; }
@@ -76,8 +86,9 @@ export class KeyWallet {
 
   /** Destranca com a senha (erro 'Senha errada' se não bater). */
   async unlock(pin) {
-    const s = await this._open(pin);
-    this.secret = s; this.master = fromHex(s.masterHex);
+    if(this._locking)throw Error('Bloqueio em andamento');const epoch=this._walletEpoch,state=this.state;
+    const s=await this._open(pin);if(epoch!==this._walletEpoch||state!==this.state||this._locking)throw Error('Carteira alterada');
+    this.secret=s;this.master=fromHex(s.masterHex);
   }
 
   /** Confere a senha sem mudar nada (para assinar e para mostrar a frase). */
@@ -85,11 +96,14 @@ export class KeyWallet {
 
   /** Tranca: tira a chave-mestra da memória. Deixa chaves prontas para a mineração continuar. */
   async lock() {
-    if (!this.protected || !this.master) return;
-    this.state.minerPool = this.state.minerPool || [];
-    while (this.state.minerPool.length < 40) this.state.minerPool.push(toHex(await this.newAddress('minerar')));
-    this.save();
-    this.master = null; this.secret = null;
+    if(!this.protected||!this.master||this._locking)return;
+    this._locking=true;this._walletEpoch++;
+    const master=this.master,state=this.state;
+    // Immediately remove access for new signing requests. Prepare public addresses privately.
+    this.master=null;this.secret=null;
+    try{state.minerPool=state.minerPool||[];
+      while(state===this.state&&state.minerPool.length<40){const index=state.nextKey++;this.save();const k=await wotsKeygen(master,index);if(state!==this.state)break;const hex=toHex(k.address);state.keys[hex]={index,used:null,label:'minerar'};state.minerPool.push(hex);this.save();}
+    }finally{master.fill(0);this._locking=false;}
   }
   save() { this.store.save(this.state); }
 
@@ -107,6 +121,7 @@ export class KeyWallet {
   }
 
   async _init(seed, phrase) {
+    if(this._locking)throw Error('Bloqueio em andamento');this._walletEpoch++;
     this.master = await deriveMaster(seed);
     this.state = EMPTY();
     this.state.phrase = phrase;
@@ -116,24 +131,30 @@ export class KeyWallet {
 
   /** Reencontra moedas de uma semente restaurada: para depois de `gap` chaves seguidas sem moeda. */
   async rescan(chain, limit = 2000, gap = 30) {
-    const owners = new Set([...chain.utxo.values()].map((u) => u.addrHex));
-    let last = -1;
+    const {owners,used}=observedKeys(chain);
+    const master=this.master,state=this.state,epoch=this._walletEpoch;if(!master)throw Error('Carteira trancada');
+    let last=-1;
     for (let i = 0; i < limit && i - last <= gap; i++) {
-      const k = await wotsKeygen(this.master, i);
-      const hex = toHex(k.address);
-      if (owners.has(hex)) { this.state.keys[hex] = { index: i, used: null, label: 'recuperada' }; last = i; }
+      const k=await wotsKeygen(master,i);
+      if(epoch!==this._walletEpoch||state!==this.state||!this.master)throw Error('Recuperação interrompida');
+      const hex=toHex(k.address);
+      if(owners.has(hex)){const prior=state.keys[hex];state.keys[hex]={index:i,used:prior?.used||used.get(hex)||null,label:prior?.label||'recuperada'};last=i;}
     }
     this.state.nextKey = Math.max(this.state.nextKey, last + 1);
     this.save();
     return last + 1;
   }
 
-  wipe() { this.store.clear(); this.state = EMPTY(); this.master = null; this.secret = null; }
+  wipe() {this._walletEpoch++;this.master?.fill(0);this.store.clear();this.state=EMPTY();this.master=null;this.secret=null;}
 
   async newAddress(label = 'receber') {
-    const index = this.state.nextKey++;
-    const k = await wotsKeygen(this.master, index);
-    this.state.keys[toHex(k.address)] = { index, used: null, label };
+    if(!this.master||this._locking)throw Error('Carteira trancada');
+    const master=this.master,state=this.state,epoch=this._walletEpoch;
+    const index=state.nextKey++;this.save(); // never roll back an allocated index after a crash
+    const k=await wotsKeygen(master,index);
+    if(epoch!==this._walletEpoch||state!==this.state||!this.master)throw Error('Carteira alterada');
+    const hex=toHex(k.address);if(state.keys[hex])throw Error('Endereço já reservado');
+    state.keys[hex]={index,used:null,label};
     this.save();
     return k.address;
   }
@@ -142,8 +163,7 @@ export class KeyWallet {
 
   /** Endereços para receber. Troca automaticamente os que já receberam algo. */
   async receiveAddresses(chain, n = 2) {
-    const seen = new Set([...chain.utxo.values()].map((u) => u.addrHex));
-    for (const m of chain.mempool.values()) for (const o of m.tx.outputs) seen.add(toHex(o.addr));
+    const {owners:seen}=observedKeys(chain);
     const fresh = this.state.receive.filter((h) => !seen.has(h) && !this.state.keys[h]?.used);
     while (fresh.length < n) fresh.push(toHex(await this.newAddress('receber')));
     if (fresh.join() !== this.state.receive.join()) { this.state.receive = fresh; this.save(); }
@@ -180,7 +200,18 @@ export class KeyWallet {
    * Monta e assina uma transação: `amount` fótons para `toAddr`, troco para um endereço novo.
    * Usa também saídas recebidas ainda pendentes (mempool), para poder passar adiante offline.
    */
-  async pay(chain, toAddr, amount, fee = 0) {
+  pay(chain,toAddr,amount,fee=0){
+    const epoch=this._walletEpoch;
+    const run=this._payments.then(()=>{if(epoch!==this._walletEpoch)throw Error('Autorização interrompida');return this._pay(chain,toAddr,amount,fee);});
+    this._payments=run.catch(()=>{});return run;
+  }
+  async _pay(chain, toAddr, amount, fee = 0) {
+    if(!this.master||this._locking)throw Error('Carteira trancada');
+    const state=this.state,epoch=this._walletEpoch,master=this.master;
+    const live=()=>{if(epoch!==this._walletEpoch||state!==this.state||!this.master||this._locking)throw Error('Autorização interrompida');};
+    const {used}=observedKeys(chain);let changed=false;
+    for(const [addr,id] of used){if(state.keys[addr]&&!state.keys[addr].used){state.keys[addr].used=id;changed=true;}}
+    if(changed)this.save();
     if(!Number.isSafeInteger(amount)||amount<=0||!Number.isSafeInteger(fee)||fee<0||!Number.isSafeInteger(amount+fee))throw new Error('Valor ou taxa inválida');
     if (this.isMine(toHex(toAddr))) throw new Error('Esse endereço é da sua própria carteira');
     const c = this.coins(chain);
@@ -202,12 +233,15 @@ export class KeyWallet {
     const tx = { coinbase: null, inputs: picked.map((u) => { const [h, i] = u.key.split(':'); return { prevTxid: fromHex(h), prevIndex: +i, sig: new Uint8Array(304) }; }), outputs };
     const txid = await txidOf(tx);
     const txidHex = toHex(txid);
-    // 1) marca todas as chaves como usadas por ESTA transação antes de assinar
-    for (const u of picked) this.state.keys[u.addrHex].used = txidHex;
+    live();
+    // No async gap between checking the reservations and persisting them.
+    for(const u of picked)if(state.keys[u.addrHex]?.used)throw Error('Chave já utilizada');
+    for (const u of picked) state.keys[u.addrHex].used = txidHex;
     this.save();
     // 2) assina
     for (let i = 0; i < picked.length; i++) {
-      tx.inputs[i].sig = await wotsSign(this.master, this.state.keys[picked[i].addrHex].index, await sighash(txid, i));
+      const digest=await sighash(txid,i);live();
+      tx.inputs[i].sig=await wotsSign(master,state.keys[picked[i].addrHex].index,digest);live();
     }
     const bytes = encodeTx(tx);
     this.state.sent.unshift({ t: Date.now(), txidHex, bytes: toBase64(bytes), amount, to: toHex(toAddr), fee });
@@ -262,6 +296,7 @@ export class KeyWallet {
   importBackup(json) {
     const o = JSON.parse(json);
     if (o.lumenKeys !== 2 || !o.state) throw new Error('Arquivo não é um backup de chaves LUMEN v2');
+    if(this._locking)throw Error('Bloqueio em andamento');this._walletEpoch++;this.master?.fill(0);
     this.state = o.state;
     this.master = !this.state.lock && this.state.masterHex ? fromHex(this.state.masterHex) : null;
     this.secret = null;
