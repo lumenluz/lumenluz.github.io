@@ -1,3 +1,4 @@
+import {materialIcon} from './material-icon.js';
 import {productActions} from './product-shell.js';
 // LUMEN v0.2 — as cinco telas sobre a Cadeia de Luz. Pouca palavra, dado preciso.
 import { h, svgIcon, toast, copyText, downloadBlob, pickFile, fmtTime, fmtDuration } from './dom.js';
@@ -66,7 +67,7 @@ function seal(id, size) {
 }
 
 function steps(active, labels) {
-  return h('div', { class: 'steps' }, ...labels.map((l, i) => h('span', { class: i === active ? 'on' : i < active ? 'done' : '' }, h('i'), l)));
+  return h('div', { class: 'steps', 'aria-label':'Etapas da transferência' }, ...labels.map((l, i) => h('span', { class: i === active ? 'on' : i < active ? 'done' : '', title:l, 'aria-label':l,'aria-current':i===active?'step':null }, materialIcon(i<active?'check':['wallet','shield','send'][i],25))));
 }
 
 function needWallet() {
@@ -541,19 +542,19 @@ export function receiveTab(ctx, refresh, cleanup) {
     if(closed||done||token!==generation)return;
     codeTx = makeTransmitter(encodeReceiveCode(addrs, chain.locator(4)), { filename: 'lumen-endereco' });
     root.replaceChildren(
-      h('p', { class: 'cue big' }, 'aproxime os aparelhos · envie o código por som'),
+      h('p', { class: 'cue big' }, 'Aproxime os aparelhos'),
       codeTx.el,
       rx.el,
       h('div', { class: 'row center wrap' },
-        h('button', { class: 'addr', onclick: () => copyText(text), title: 'copiar endereço' }, shortHex(text, 8)),
-        h('button', { class: 'link', onclick: stepOther }, 'usar QR como alternativa')));
+        h('button', { class: 'addr', onclick: () => copyText(text), title: 'Copiar endereço','aria-label':'Copiar endereço '+text }, svgIcon('copy',18),shortHex(text, 8)),
+        h('button', { class: 'material-command channel-shortcut', onclick: stepOther,title:'Receber por QR','aria-label':'Receber por QR' }, materialIcon('light',26))));
     await listening;if(!closed&&!done&&token===generation)void codeTx.startSound();
   };
 
   const stepOther = () => {
     generation++;stopAll();
     eye = eyeCam(accept, 'esperando pagamento por QR');
-    root.replaceChildren(h('p', { class: 'cue big' }, 'receba o pagamento por QR'), eye.el, h('button', { class: 'link', onclick: stepWait }, 'voltar ao som'));
+    root.replaceChildren(h('p', { class: 'cue big' }, 'receba o pagamento por QR'), eye.el, h('button', { class: 'material-command channel-shortcut', onclick: stepWait,title:'Voltar ao som','aria-label':'Voltar ao som' }, materialIcon('sound',26)));
   };
 
   // sucesso: o valor, a prova, a confirmação ao vivo — e o "recebido" pela luz para quem pagou
@@ -633,7 +634,8 @@ export function mineTab(ctx, refresh, cleanup) {
   const sync = () => {
     const on = !!miner.running;
     orb.running = on;
-    label.textContent = on ? 'Pausar mineração' : 'Iniciar mineração';
+    label.replaceChildren(svgIcon(on?'stop':'play',23));
+    stage.setAttribute('aria-label',on?'Pausar mineração':'Iniciar mineração');stage.title=on?'Pausar mineração':'Iniciar mineração';
     stage.classList.toggle('on', on);
   };
   miner.h = {
@@ -682,11 +684,8 @@ export function mineTab(ctx, refresh, cleanup) {
     h('h2',{class:'product-heading'},'Mineração'),
     h('div', { class: 'readout' }, rate, h('span', {}, 'H/s')),
     stage,
-    h('div', { class: 'stream-wrap' }, sample),
-    h('div', { class: 'difficulty' }, info),
-    h('p', { class: 'whisper' }, 'a dificuldade é da rede, não sua · mais mineradores, mais difícil'),
     session,
-    found);
+    h('details',{class:'mining-inspect'},h('summary',{title:'Detalhes da mineração','aria-label':'Detalhes da mineração'},materialIcon('stats',25)),h('div', { class: 'difficulty' }, info),h('div', { class: 'stream-wrap' }, sample),found));
 }
 
 // ================================================================= CADEIA

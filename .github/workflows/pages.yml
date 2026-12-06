@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: find src -name '*.js' -not -path 'src/vendor/*' -exec node --check {} \;
+      - run: find src -name '*.js' -not -path 'src/vendor/*' -print0 | xargs -0 -n1 node --check
       - run: npm test
       - run: npm run build
       - run: npm install --no-save --package-lock=false playwright@1.56.1

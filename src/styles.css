@@ -687,3 +687,78 @@ body.auth-shell #app{max-width:960px;padding:0 clamp(16px,5vw,44px) 24px}
 /* Avoid overlap between conditional backup notice and depth label. */
 .universe-live .universe-brand-area .universe-scale{position:static;inset:auto;max-width:100%;font-size:10px;line-height:1.4;letter-spacing:.04em;align-self:start}
 .universe-live .universe-backup{max-width:100%;text-align:left;line-height:1.35}
+
+
+/* Icon-first: the celestial scene is the interface. The only persistent large commands are send, mine, receive. */
+.material-glyph{display:inline-grid;place-items:center;pointer-events:none;filter:drop-shadow(0 3px 3px #0008);line-height:0}
+.material-glyph svg{display:block;max-width:100%;height:auto}
+.universe-live .material-command,.product-shell .material-command{display:grid;place-items:center;border:0;background:linear-gradient(145deg,#333638e8 0%,#202326f5 46%,#14171aec 100%);box-shadow:inset 0 1px 0 #e2d8c221,inset 0 -2px 4px #0005,0 6px 18px #0006;color:#d8cbb2;cursor:pointer;transition:transform .16s,background .16s;pointer-events:auto;list-style:none}
+.material-command::-webkit-details-marker{display:none}
+.material-command::marker{content:''}
+.universe-live .material-command:active,.product-shell .material-command:active{transform:scale(.94);background:#2e2d29}
+.material-command:focus-visible{outline:2px solid #d5c7ac;outline-offset:4px}
+.universe-live .universe-top{grid-template-columns:minmax(0,1fr) auto}
+.universe-top-right{display:grid;justify-items:end;gap:7px;min-width:0;pointer-events:none}
+.universe-tools{display:flex;align-items:center;gap:9px;pointer-events:auto}
+.universe-tools .universe-back,.universe-tools .product-trigger{width:48px;height:48px;min-height:44px;padding:7px;border-radius:17px;justify-self:auto}
+.universe-tools .product-command-menu{position:relative}
+.universe-live .universe-tools .product-command-panel{top:calc(100% + 9px);bottom:auto;right:-57px;left:auto;max-height:calc(100dvh - 100px);overflow:auto}
+.universe-live .universe-tools .product-command{display:flex;align-items:center;gap:12px;min-height:44px;color:#d8cbb2;text-align:left;background:transparent;border:0;width:100%;padding:9px 12px}
+.universe-live .universe-dock{left:50%;right:auto;transform:translateX(-50%);bottom:max(18px,calc(env(safe-area-inset-bottom) + 10px));width:min(340px,calc(100% - 50px));display:grid;grid-template-columns:1fr .83fr 1fr;align-items:center;justify-items:center;gap:10px;background:transparent;padding:0;border-radius:0;box-shadow:none}
+.universe-live .universe-dock>.material-command{width:clamp(66px,21vw,88px);height:clamp(66px,21vw,88px);min-height:66px;border-radius:28px;padding:10px}
+.universe-live .universe-dock>.main-mine{width:clamp(56px,17vw,70px);height:clamp(56px,17vw,70px);min-height:56px;border-radius:23px;background:linear-gradient(150deg,#34332f,#181b1f)}
+.universe-live .universe-exploration{position:absolute;right:clamp(12px,3vw,36px);top:max(112px,calc(env(safe-area-inset-top) + 95px));z-index:4}
+.universe-exploration>summary,.universe-footer>summary{width:44px;height:44px;border-radius:15px}
+.universe-live .universe-controls{position:static;display:grid;gap:7px;margin-top:8px;grid-template-columns:44px}
+.universe-exploration:not([open]) .universe-controls{display:none}
+.universe-live:not(:has(.universe-exploration[open])) .universe-markers{visibility:hidden}
+.universe-live .universe-marker{padding:4px 7px;background:#111419b5;font-size:11px}
+.universe-live .universe-footer{position:absolute;bottom:max(116px,calc(env(safe-area-inset-bottom) + 110px));left:clamp(14px,3vw,36px);right:auto;transform:none;width:auto;display:block;background:transparent;padding:0;border:0;box-shadow:none;pointer-events:auto;z-index:4}
+.universe-stat-panel{position:absolute;bottom:calc(100% + 8px);left:0;display:grid;gap:12px;width:min(220px,calc(100vw - 28px));padding:14px;background:#171a1ef7;border-radius:18px;box-shadow:0 8px 26px #0006}
+.universe-footer:not([open]) .universe-stat-panel{display:none}
+.universe-live .universe-stat-panel .universe-scale{position:static;inset:auto;font-size:10px}
+.universe-live .universe-list{top:clamp(150px,32vh,290px);bottom:116px;right:64px;width:min(230px,calc(100% - 80px))}
+.universe-live .universe-detail{bottom:120px}
+.product-shell .dock.product-dock{width:min(238px,calc(100% - 30px));background:#141619bd;gap:8px;padding:6px}
+.product-shell .product-dock .material-command{min-height:48px;border-radius:16px}
+.product-shell .product-dock .material-command.on{background:linear-gradient(145deg,#464137,#242622);box-shadow:inset 0 1px 0 #d5c7ac33}
+.product-shell .product-dock .product-command-menu{align-self:stretch}
+.product-shell .product-dock .product-trigger{height:100%}
+.product-shell .product-actions .material-command{min-height:62px;border-radius:22px}
+@media(max-height:480px) and (orientation:landscape){.universe-live .universe-dock{left:auto;right:12px;transform:none;width:234px;bottom:10px}.universe-live .universe-dock>.material-command{width:65px;height:65px;min-height:65px;border-radius:20px}.universe-live .universe-dock>.main-mine{width:56px;height:56px;min-height:56px}.universe-live .universe-exploration{top:98px}.universe-live .universe-list{top:100px;bottom:86px}.universe-live .universe-footer{bottom:15px;left:14px}.universe-live .universe-detail{bottom:68px}}
+@media(max-width:359px){.universe-tools{gap:5px}.universe-tools .universe-back,.universe-tools .product-trigger{width:44px;height:44px}.universe-live .universe-dock{width:calc(100% - 44px);gap:8px}}
+@media(prefers-reduced-motion:reduce){.material-command{transition:none!important}}
+
+/* Keep the sculpted surface above the old dock's transparent button rule. */
+.universe-live .universe-dock>.main-send,.universe-live .universe-dock>.main-receive{background:linear-gradient(145deg,#3b3c3ce8,#24272af5 44%,#15181bea)}
+.universe-live .universe-tools>.universe-back,.universe-live .universe-tools .product-trigger{background:linear-gradient(145deg,#333638e8,#181b1fe8)}
+.universe-live .universe-tools .product-command-menu[open] .product-trigger{background:#37352e}
+.universe-live .universe-top{z-index:6}
+.universe-live .universe-tools .product-command-panel{pointer-events:auto}
+
+
+/* Quiet, symbol-led operation surfaces. Keep genuine status and authorization readable. */
+.product-shell .flow .steps{gap:20px;align-items:center;margin:0}
+.product-shell .flow .steps>span{display:grid;place-items:center;width:42px;height:42px;border-radius:15px;opacity:.38}
+.product-shell .flow .steps>span.on{opacity:1;background:#2b2d2c;box-shadow:inset 0 1px #d8cbb228}
+.product-shell .flow .steps>span.done{opacity:.75}
+.product-shell .mode.material-command{width:48px;height:48px;min-width:44px;padding:8px;border-radius:16px;opacity:.65}
+.product-shell .mode.material-command.on{opacity:1;background:linear-gradient(145deg,#444039,#222420)}
+.product-shell .modes{gap:10px;margin-top:4px}
+.product-shell .audio-options,.mining-inspect{display:grid;justify-items:center;gap:8px;width:100%}
+.product-shell .audio-options summary,.mining-inspect summary{display:grid;place-items:center;width:44px;height:44px;cursor:pointer;list-style:none;border-radius:14px;background:#191c20c9;margin-inline:auto}
+.product-shell .audio-options summary::-webkit-details-marker,.mining-inspect summary::-webkit-details-marker{display:none}
+.product-shell .audio-options small{display:block;margin:8px auto;text-align:center;color:var(--dim);font-size:11px}
+.product-shell .audio-options .pills{margin:8px 0}
+.product-shell .mining-inspect[open] .difficulty,.product-shell .mining-inspect[open] .stream-wrap{margin-top:10px}
+.product-shell .channel-shortcut,.product-shell .confirmation-action{width:52px;height:52px;border-radius:18px;padding:8px}
+.product-shell .confirmation-action{justify-self:center;width:64px;height:64px}
+.product-shell .addr{display:flex;align-items:center;gap:8px}
+.product-shell .connection-actions{display:flex;justify-content:center;gap:28px}
+.product-shell .connection-action{width:84px;height:84px;border-radius:28px}
+.product-shell .product-sonic-art{min-height:180px;gap:20px;background:none}
+.product-shell .product-sonic-art>.material-glyph:nth-child(2){opacity:.55}
+.product-shell .product-confirmations .product-sub{font-size:11px;text-align:center}
+.product-shell .product-send .cue,.product-shell .product-receive .cue{font-size:13px;letter-spacing:0;margin:0}
+.product-shell .pay-state{background:transparent;border:0;padding:8px 0;font:12px/1.5 var(--sans)}
+.product-shell .mine .orb-stage .tap{display:grid;place-items:center;min-width:48px;min-height:48px;padding:8px}
