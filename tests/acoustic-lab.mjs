@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {mkdir,writeFile} from 'node:fs/promises';
-import {AutoDemodulator,modulate,PROFILES} from '../src/transport/modem.js';
+import {AutoDemodulator,modulate,PROFILES,estimateSeconds} from '../src/transport/modem.js';
 import {FragmentReceiver,fragmentPacket,decodeRepair,FRAGMENT_BYTES} from '../src/transport/fragments.js';
 import {encodeReceiveCode,encodePair,encodeAck,encodePayment,decodePacket,PKT} from '../src/core/packets.js';
 import {handlePacket} from '../src/transport/delivery.js';
@@ -106,13 +106,16 @@ for(let k=0;k<3;k++){
   assert.equal((await a.chain.addTx(tx.bytes)).status,'aceita');
   const proof=a.chain.blocksAfterLocator(hello.locator,24000),packet=encodePayment(a.chain.packageFor(tx.txidHex),proof.blocks);
   const transfer=await fragmentPacket(packet),assembly=new FragmentReceiver();let rec,key;
-  for(let i=0;i<transfer.frames.length;i++){if(k===2&&i===1)continue;rec=await assembly.push(link(transfer.frames[i],'normal'));key=rec.key;}
-  if(k===2){const request=link(assembly.repair(key),'normal');for(const i of decodeRepair(request,transfer))rec=await assembly.push(link(transfer.frames[i],'normal'));}
+  const fastSeconds=transfer.frames.reduce((s,f)=>s+estimateSeconds(f.length,'rapido')+.25,0);
+  if(k===0)assert.ok(fastSeconds<=45,'synchronized payment fits guided sound budget');
+  if(k!==0)assert.ok(fastSeconds>45,'larger offline proof requires deliberate alternative');
+  for(let i=0;i<transfer.frames.length;i++){if(k===2&&i===1)continue;rec=await assembly.push(link(transfer.frames[i],'rapido'));key=rec.key;}
+  if(k===2){const request=link(assembly.repair(key),'normal');for(const i of decodeRepair(request,transfer))rec=await assembly.push(link(transfer.frames[i],'rapido'));}
   assert.ok(bytesEqual(rec.packet,packet));
   const result=await handlePacket(b,rec.packet,'som');assert.equal(result.status,'aceita');assert.equal(result.txidHex,tx.txidHex);assert.equal(b.wallet.balance(b.chain).incoming,value);
   assert.equal(toHex(decodePacket(link(encodeAck(fromHex(tx.txidHex)),'normal')).txid),tx.txidHex);
   const duplicate=await handlePacket(b,rec.packet,'som');assert.equal(duplicate.status,'duplicada');assert.equal(b.wallet.balance(b.chain).incoming,value);
-  e2e.push({case:k,bytes:packet.length,frames:transfer.frames.length,blocks:proof.blocks.length,repair:k===2,received:value});
+  e2e.push({case:k,bytes:packet.length,frames:transfer.frames.length,blocks:proof.blocks.length,repair:k===2,received:value,fastSeconds});
 }
 report.e2e=e2e;await writeFile(out+'/matrix.json',JSON.stringify(report,null,2));
 console.log('LAB E2E',JSON.stringify(e2e));
