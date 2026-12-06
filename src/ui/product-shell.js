@@ -16,7 +16,7 @@ export function productNav(active){
   return nav;
 }
 export function productCommands(compact=false){
-  const commands=[['conectar','Conectar','sound'],['enviar','Transferir','send'],['receber','Receber','receive'],['minerar','Mineração','mine'],['confirmacoes','Confirmações','shield'],['cadeia','Cadeia','audit'],['cofre','Cofre','vault'],['trancar','Trancar','shield']];
+  const commands=[['cadeia','Scan · cadeia e confirmações','audit'],['trancar','Trancar','shield']];
   const summary=h('summary',{class:'dock-btn product-trigger material-command','aria-label':'Operações',title:'Operações'},materialIcon('menu',compact?24:27));
   const panel=h('div',{class:'product-command-panel'},...commands.map(([id,label,icon])=>h('button',{class:'product-command',onclick:()=>{details.open=false;go(id);}},svgIcon(icon,22),h('span',{},label))));
   const details=h('details',{class:'product-command-menu',onkeydown:e=>{if(e.key==='Escape'){e.stopPropagation();details.open=false;summary.focus();}}},summary,panel);
@@ -47,5 +47,5 @@ export function confirmationsTab(ctx,refresh,cleanup){
     }):[h('p',{class:'product-empty'},'Ainda não há transferências nesta carteira.')]));
   };
   update();cleanup.add(ctx.chain.onChange(update));
-  return h('section',{class:'screen product-confirmations'},h('h2',{class:'product-heading'},'Confirmações'),h('p',{class:'product-sub'},'Confirmação local ≠ liquidação definitiva.'),list,h('button',{class:'material-command confirmation-action','aria-label':'Nova transferência',title:'Nova transferência',onclick:()=>go('enviar')},materialIcon('send',34)));
+  return h('section',{class:'screen product-confirmations'},h('h2',{class:'product-heading'},'Confirmações'),h('p',{class:'product-sub'},'Confirmação local ≠ liquidação definitiva.'),list);
 }
