@@ -1,7 +1,7 @@
 // LUMEN — receipt authentication, deliberately separate from monetary signatures.
 // Ephemeral P-256 session proof; does not prove control of a wallet address, identity,
 // finality, or post-quantum security. Never use monetary WOTS keys for receipts.
-import { concatBytes, bytesEqual, randomBytes, textEncoder, u16be, readU16be } from '../core/bytes.js';
+import { concatBytes, bytesEqual, randomBytes, textEncoder, u16be, readU16be, toHex } from '../core/bytes.js';
 import { encodeReceiveCode, decodePacket, PKT } from '../core/packets.js';
 import { sha256 } from '../core/hash.js';
 
@@ -24,6 +24,7 @@ function requireBytes(b, length) {
   if (!(b instanceof Uint8Array) || b.length !== length) throw new Error('Campo de sessão inválido');
 }
 const message = (helloHash, txid) => concatBytes(domain, helloHash, txid);
+const fingerprint = hash => toHex(hash.slice(0, 5)).toUpperCase().replace(/(.{5})(.{5})/, '$1-$2');
 export async function createReceiptSession(address, locator = [], { clock = Date.now } = {}) {
   requireBytes(address, 20);
   const keys = await crypto.subtle.generateKey(CURVE, false, ['sign', 'verify']);
@@ -35,7 +36,7 @@ export async function createReceiptSession(address, locator = [], { clock = Date
   const expires = clock() + MAX_AGE_MS;
   let issued = null, signing = null;
   return {
-    hello, address: address.slice(),
+    hello, address: address.slice(), fingerprint: fingerprint(helloHash),
     async receipt(txid) {
       requireBytes(txid, 32);
       if (clock() > expires) throw new Error('Sessão expirada');
@@ -64,7 +65,7 @@ export async function readReceiptSession(hello, { clock = Date.now } = {}) {
   const helloHash = await sha256(hello);
   const expires = clock() + MAX_AGE_MS;
   return {
-    ...p,
+    ...p, fingerprint: fingerprint(helloHash),
     async verify(receipt, txid) {
       if (clock() > expires || !isSessionReceipt(receipt) || receipt.length !== 4 + NONCE + 32 + SIGNATURE || !(txid instanceof Uint8Array) || txid.length !== 32) return false;
       if (!bytesEqual(receipt.slice(4, 4 + NONCE), nonce) || !bytesEqual(receipt.slice(4 + NONCE, 4 + NONCE + 32), txid)) return false;
