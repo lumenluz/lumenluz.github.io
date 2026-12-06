@@ -1,3 +1,4 @@
+import {shouldLock,transferDeadline,HIDDEN_LIMIT} from './ui/session-lock.js';
 // LUMEN v0.2 — ponto de entrada (Cadeia de Luz, rede de teste).
 import { h, svgIcon } from './ui/dom.js';
 import { logoSVG, Cosmos, celebrate } from './ui/visual.js';
@@ -83,21 +84,28 @@ function render(animate = false) {
 
 async function lockNow() {
   if (!ctx?.wallet.protected) return;
-  await ctx.wallet.lock();
+  deadline=0;await ctx.wallet.lock();
   current = 'luz';homeIntent='universo';
   render(true);
 }
-// Trava automática: 1 min fora da tela ou 5 min sem toque.
-let hiddenAt = 0, lastTouch = Date.now();
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') hiddenAt = Date.now();
-  else if (hiddenAt && Date.now() - hiddenAt > 60_000) lockNow();
+// Explicit locally started transfer: finite foreground allowance; never renewed by packets.
+let hiddenAt=0,lastTouch=Date.now(),deadline=0,locking=false;
+function checkLock(){
+  if(locking||!ctx?.wallet.ready||!ctx.wallet.protected||ctx.wallet.locked)return;
+  if(shouldLock({now:Date.now(),lastTouch,hiddenAt,deadline,route:current,visible:!document.hidden})){
+    locking=true;deadline=0;void lockNow().finally(()=>{locking=false;});
+  }
+}
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){hiddenAt=Date.now();checkLock();}
+  else{checkLock();hiddenAt=0;}
 });
-for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => { lastTouch = Date.now(); }, { passive: true });
-setInterval(() => { if (ctx?.wallet.ready && Date.now() - lastTouch > 5 * 60_000) lockNow(); }, 15_000);
+for(const ev of ['pointerdown','keydown'])addEventListener(ev,e=>{if(e.isTrusted)lastTouch=Date.now();},{passive:true});
+setInterval(checkLock,5000);
 
 function show(id) {
-  if(id==='trancar'){void lockNow();return;}
+  if(id==='trancar'){deadline=0;void lockNow();return;}
+  if(id!==current)deadline=transferDeadline(id,Date.now(),!!navigator.userActivation?.isActive&&!document.hidden);
   if(ctx?.wallet.ready&&ctx.wallet.protected&&!ctx.wallet.locked&&HOME_ALIASES.has(id)){
     const existing=main.querySelector('.universe-live');current='universo';history.replaceState(null,'','#universo');
     if(existing?.lumenOpen){existing.lumenOpen(id);return;}
