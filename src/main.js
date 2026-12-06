@@ -33,7 +33,7 @@ const MENU = [
 ];
 
 const fromHash = location.hash.slice(1);
-let current = TABS.some((t) => t.id === fromHash) ? fromHash : 'luz';
+let current = TABS.some((t) => t.id === fromHash) ? fromHash : 'universo';
 const cleanup = new Set();
 const sky = h('canvas', { class: 'cosmos', 'aria-hidden': 'true' });
 const cosmos = new Cosmos(sky);
@@ -42,7 +42,7 @@ installProductArt();
 const main = h('main', { class: 'view' }, h('div', { class: 'loading' }, h('i'), 'acendendo a cadeia…'));
 const heightEl = h('span', { class: 'net' });
 const menuBtn = h('button', { class: 'menu-btn hidden', title: 'mais', onclick: () => openMenu() }, h('i'), h('i'), h('i'));
-const brandBtn = h('button', { class: 'brand', onclick: () => show('luz'), html: `${logoSVG(26)}<b>LUMEN</b>` });
+const brandBtn = h('button', { class: 'brand', onclick: () => show('universo'), html: `${logoSVG(26)}<b>LUMEN</b>` });
 let ctx = null;
 
 document.body.prepend(sky);
@@ -81,8 +81,8 @@ function render(animate = false) {
   brandBtn.classList.toggle('away', current !== 'luz'); // fora do início, a marca vira "voltar"
   const w = ctx.wallet;
   // Trancada: só a senha. Carteira sem senha (nova ou antiga): criar a senha antes de tudo.
-  if (w.exists && w.locked) { menuBtn.classList.add('hidden'); heightEl.classList.add('hidden'); main.replaceChildren(h('div', { class: 'enter' }, lockScreen(ctx, () => { current = 'luz'; render(true); }))); return; }
-  if (w.ready && !w.protected) { menuBtn.classList.add('hidden'); main.replaceChildren(h('div', { class: 'enter' }, pinSetup(ctx, () => { current = 'luz'; render(true); }))); return; }
+  if (w.exists && w.locked) { menuBtn.classList.add('hidden'); heightEl.classList.add('hidden'); main.replaceChildren(h('div', { class: 'enter' }, lockScreen(ctx, () => { current = 'universo'; render(true); }))); return; }
+  if (w.ready && !w.protected) { menuBtn.classList.add('hidden'); main.replaceChildren(h('div', { class: 'enter' }, pinSetup(ctx, () => { current = 'universo'; render(true); }))); return; }
   if(!w.ready || !TABS.some(t=>t.id===current))current='luz';
   const tab = TABS.find((t) => t.id === current);
   if(current==='universo')document.body.classList.add('universe-open');
@@ -107,6 +107,7 @@ for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => { lastTo
 setInterval(() => { if (ctx?.wallet.ready && Date.now() - lastTouch > 5 * 60_000) lockNow(); }, 15_000);
 
 function show(id) {
+  if(id==='trancar'){void lockNow();return;}
   current = id;
   history.replaceState(null, '', `#${id}`);
   render(true);
