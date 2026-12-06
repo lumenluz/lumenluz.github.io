@@ -83,14 +83,18 @@ export function walletTab(ctx, refresh, cleanup) {
   // Saldo = o que já é seu + o que chegou e espera bloco (inclui seu troco). Assim quem paga vê
   // o valor sair e quem recebe vê o valor entrar NA HORA, sem esperar mineração.
   const sub = [];
-  if (bal.immature) sub.push(`+${fmtLMN(bal.immature)} amadurecendo`);
+  if (bal.immature) {
+    // recompensa minerada só pode ser gasta depois de N blocos (proteção contra blocos descartados)
+    const next = Math.min(...bal.coins.immature.map((c) => c.height + chain.net.coinbaseMaturity - (chain.height + 1)));
+    sub.push(`${fmtLMN(bal.immature)} amadurecendo · libera em ${Math.max(1, next)} ${next <= 1 ? 'bloco' : 'blocos'}`);
+  }
   if (bal.incoming) sub.push(`${fmtLMN(bal.incoming)} a confirmar`);
   const stuck = chain.mempool.size > 0 && !ctx.net?.running && !(miner?.running);
   const hint = stuck ? h('button', { class: 'confirm-hint', onclick: () => go('cadeia') }, 'para confirmar: ligue a internet em Cadeia, ou minere neste aparelho') : null;
   return h('div', { class: 'screen wallet' },
     h('div', { class: 'balance' },
       h('small', {}, 'saldo'),
-      h('b', {}, fmtLMN(bal.spendable + bal.incoming, 4)),
+      h('b', {}, fmtLMN(bal.spendable + bal.immature + bal.incoming, 4)),
       h('span', {}, `LMN · ${coins.length} ${coins.length === 1 ? 'estrela' : 'estrelas'}`),
       sub.length ? h('em', { class: 'sub-bal' }, sub.join(' · ')) : null,
       hint),

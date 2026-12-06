@@ -38,8 +38,8 @@ function updateHeader() {
   if (!ctx) return;
   const { chain, wallet } = ctx;
   const bal = wallet.ready ? wallet.balance(chain) : null;
-  balanceEl.textContent = bal ? `${fmtLMN(bal.spendable + bal.incoming, 2)} LMN${bal.incoming ? ' ·' : ''}` : '';
-  balanceEl.title = bal?.incoming ? `${fmtLMN(bal.incoming)} LMN a confirmar (esperando bloco)` : '';
+  balanceEl.textContent = bal ? `${fmtLMN(bal.spendable + bal.immature + bal.incoming, 2)} LMN` : '';
+  balanceEl.title = bal ? `disponível ${fmtLMN(bal.spendable)} · amadurecendo ${fmtLMN(bal.immature)} · a confirmar ${fmtLMN(bal.incoming)}` : '';
   const ns = ctx.netStatus;
   const on = ns?.running;
   heightEl.replaceChildren(h('i'), h('span', { class: 'net-id' }, `${NET.id} · `), `#${chain.height.toLocaleString('pt-BR')}`, h('span', {}, on ? ` · internet ${ns.connected}/${ns.relays.length}` : ' · offline'));
