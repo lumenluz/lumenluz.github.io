@@ -57,7 +57,7 @@ export function makeTransmitter(packet, { filename = 'lumen', beforeSound, prefe
     ring?.classList.add('live'); ring?.querySelector('.emit-core')?.replaceChildren(svgIcon('stop', 22));
     try {
       if (!indices && beforeSound) { const listening=await beforeSound(p); if(listening===false)onState?.('mic-blocked'); }
-      if(!await ready)throw new Error('Som bloqueado. Toque em Ativar som.');
+      if(!await ready && !await unlockSound())throw new Error('Som bloqueado. Toque em Ativar som.');
       if (token !== epoch || destroyed) return false;
       const segmented = !!indices || usesFragments();
       if (segmented && !transfer) transfer = await fragmentPacket(packet);
