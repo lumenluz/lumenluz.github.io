@@ -133,12 +133,12 @@ export function makeReceiver({ onPacket, onRepair, autoRepair = false, ignoreSou
   let profile = PROFILES[prefs.profile] ? prefs.profile : 'normal';
   const fragments = new FragmentReceiver();
   let destroyed = false, generation = 0, micButton = null, starting = null, repairTimer = null, repairPlayer = null, repairCount = 0, deliverQueue = Promise.resolve();
-  let mic = null, cam = null, spectrum = null;
+  let mic = null, cam = null, spectrum = null, fragmentProgress = null, lastPaint = 0;
   const body = h('div', { class: 'rx-body' });
   const status = h('div', { class: 'status' });
   const bar = h('div', { class: 'line' }, h('i'));
-  const setStatus = (msg, kind = '') => { status.className = `status ${kind}`; status.textContent = msg; };
-  const setProg = (p) => { bar.firstChild.style.width = `${(p * 100).toFixed(1)}%`; };
+  const setStatus = (msg, kind = '') => { const cls = `status ${kind}`; if (status.className !== cls) status.className = cls; if (status.textContent !== msg) status.textContent = msg; };
+  const setProg = (p) => { const width = `${(p * 100).toFixed(1)}%`; if (bar.firstChild.style.width !== width) bar.firstChild.style.width = width; };
   const stopAll = () => { generation++; clearTimeout(repairTimer); repairPlayer?.stop(); repairPlayer = null; mic?.stop(); mic = null; starting = null; cam?.stop(); cam = null; spectrum?.destroy(); spectrum = null; };
   const scheduleRepair = (key, delay) => {
     clearTimeout(repairTimer);
@@ -167,9 +167,10 @@ export function makeReceiver({ onPacket, onRepair, autoRepair = false, ignoreSou
       if (isFragmentFrame(bytes)) {
         const r = await fragments.push(bytes);
         if (destroyed || token !== generation) return;
-        setProg(r.received / r.count); setStatus(`${r.received} de ${r.count} partes`, 'live');
+        fragmentProgress = r.received / r.count;
+        setProg(fragmentProgress); setStatus(`${r.received} de ${r.count} partes`, 'live');
         if (!r.packet) { if (origin === 'som') scheduleRepair(r.key, r.last ? 1200 : 45000); return; }
-        clearTimeout(repairTimer); repairCount = 0;
+        clearTimeout(repairTimer); repairCount = 0; fragmentProgress = null;
         bytes = r.packet; setStatus('pacote completo · verificando', 'ok');
       }
       await onPacket(bytes, origin, receivedProfile);
@@ -189,10 +190,11 @@ export function makeReceiver({ onPacket, onRepair, autoRepair = false, ignoreSou
         const receiver = new MicReceiver({
           onFrame: (mag, rms, frac, best) => spectrum?.feed(mag, rms, frac, best),
           onStatus: (s) => {
+            if (ignoreSound?.() || repairPlayer || fragmentProgress !== null) return;
             if (s.state === 'sync') setStatus('sincronizado', 'live');
-            if (s.state === 'data') { setProg(s.progress); setStatus(`${s.bytes} B · ${(s.progress * 100).toFixed(0)}%`, 'live'); }
+            if (s.state === 'data' && performance.now() - lastPaint >= 200) { lastPaint = performance.now(); setProg(s.progress); setStatus(`${s.bytes} B · ${(s.progress * 100).toFixed(0)}%`, 'live'); }
           },
-          onError: (msg) => { setProg(0); setStatus(msg.toLowerCase(), 'warn'); },
+          onError: (msg) => { if (ignoreSound?.() || repairPlayer) return; if (fragmentProgress === null) setProg(0); setStatus(fragmentProgress === null ? msg.toLowerCase() : 'parte perdida · recuperando', 'warn'); },
           onPacket: (bytes, detectedProfile) => { if (token !== generation || ignoreSound?.() || repairPlayer) return; deliver(bytes, 'som', detectedProfile || profile); },
         });
         mic = receiver;
@@ -280,7 +282,7 @@ export function makeReceiver({ onPacket, onRepair, autoRepair = false, ignoreSou
   };
 
   const render = () => {
-    stopAll(); setStatus(''); setProg(0);
+    stopAll(); setStatus(''); setProg(fragmentProgress ?? 0);
     body.replaceChildren(mode === 'mic' ? renderMic() : mode === 'cam' ? renderCam() : mode === 'file' ? renderFile() : renderText());
   };
 
