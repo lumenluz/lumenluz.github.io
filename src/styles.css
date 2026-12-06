@@ -830,3 +830,7 @@ body.single-return .top .net{font-size:10px}
 .universe-reward-state{position:absolute;left:50%;bottom:max(144px,calc(env(safe-area-inset-bottom) + 136px));transform:translateX(-50%);display:flex;align-items:center;gap:7px;color:#e0ceb0;font:12px var(--sans);pointer-events:none;white-space:nowrap;text-shadow:0 2px 10px #000}
 .universe-reward-state:empty{display:none}
 @media(max-height:480px) and (orientation:landscape){.universe-reward-state{left:auto;right:16px;bottom:112px;transform:none}.conversation-flow{padding-top:12px}}
+
+.product-receive.conversation-flow:not([data-phase=manual]) .channel-alternatives{display:none}
+.product-receive.conversation-flow:is([data-phase=payment],[data-phase=repair],[data-phase=validate],[data-phase=manual]) .conversation-options{display:none}
+.conversation-flow[data-phase=send] .channel-alternatives,.conversation-flow[data-phase=announce] .channel-alternatives,.conversation-flow[data-phase=ack] .channel-alternatives{display:none}
