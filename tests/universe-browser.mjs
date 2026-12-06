@@ -61,6 +61,18 @@ try{
  await assertScene('first-entry-desktop-no-resize');
  assert.equal(await p.locator('.universe-live .product-command-menu').evaluate(e=>e.open),false);
  assert.match(await p.locator('.universe-eyebrow').innerText(),/SALDO DISPONÍVEL/);
+ const assertIconHome=async()=>{
+   const order=await p.locator('.universe-dock > button').evaluateAll(es=>es.map(e=>({label:e.getAttribute('aria-label'),text:e.innerText,rect:e.getBoundingClientRect().toJSON()})));
+   assert.deepEqual(order.map(e=>e.label),['Transferir','Mineração','Receber']);
+   assert.ok(order.every(e=>!e.text.trim()&&e.rect.width>=44&&e.rect.height>=44),'large icon-only primary actions');
+   assert.ok(order[0].rect.x<order[1].rect.x&&order[1].rect.x<order[2].rect.x,'mining centered between payments');
+   const wallet=await p.locator('.universe-top .universe-back').boundingBox();
+   assert.ok(wallet.x>await p.evaluate(()=>innerWidth/2)&&wallet.y<100&&wallet.width>=44,'wallet at top right');
+   assert.equal(await p.locator('.universe-stat-panel:visible,.universe-controls:visible').count(),0,'diagnostics collapsed');
+ };
+ const explore=async()=>{const el=p.locator('.universe-exploration');if(!await el.evaluate(e=>e.open))await el.locator('summary').click();};
+ const hideExplore=async()=>{const el=p.locator('.universe-exploration');if(await el.evaluate(e=>e.open))await el.locator('summary').click();};
+ await assertIconHome();
  await p.locator('.universe-dock').getByRole('button',{name:'Transferir',exact:true}).click();
  await p.locator('.product-send .rx').waitFor();
  await p.locator('.product-dock').getByRole('button',{name:'Universo',exact:true}).click();
@@ -69,17 +81,20 @@ try{
  await p.locator('.product-dock').getByRole('button',{name:'Universo',exact:true}).click();
  await p.locator('.universe-live').waitFor();
 
+ await explore();
  await p.getByRole('button',{name:'Blocos',exact:true}).click();
  await p.locator('.universe-list button').first().click();
  assert.match(await p.locator('.universe-detail').innerText(),/Bloco #0/);
  assert.match(await p.locator('.universe-detail').innerText(),/Validado na cadeia local/);
  await p.getByRole('button',{name:'Fechar detalhes'}).click();
  await p.getByRole('button',{name:'Blocos',exact:true}).click();
+ await hideExplore();
  for(const [width,height] of [[320,568],[390,844],[844,390],[1440,900]]){
   await p.setViewportSize({width,height});await p.waitForTimeout(180);
   const box=await p.locator('.universe-canvas').boundingBox();
   assert.ok(Math.abs(box.x)<1&&Math.abs(box.y)<1&&Math.abs(box.width-width)<1&&Math.abs(box.height-height)<1,'canvas must fill viewport');
   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'horizontal overflow');
+  await assertIconHome();
   await assertScene(width+'x'+height);
   await p.locator('.universe-live .product-command-menu summary').click();
   await p.locator('.universe-live .product-command').getByText('Conectar',{exact:true}).waitFor({state:'visible'});
@@ -88,34 +103,40 @@ try{
   assert.equal(await p.locator('.universe-live .product-command-menu').evaluate(e=>e.open),false);
  }
  await p.setViewportSize({width:390,height:844});
+ await explore();
  for(let i=0;i<15;i++)await p.getByRole('button',{name:'Aproximar'}).click();
  await p.waitForFunction(()=>document.querySelector('.universe-scale').textContent.includes('Profundidade'),{},{timeout:5000});
  await p.getByRole('button',{name:'Centralizar'}).click();
  await p.waitForFunction(()=>document.querySelector('.universe-scale').textContent==='Escala cósmica');
  // Offline while the existing wallet and actual local genesis block remain accessible.
  await ctx.setOffline(true);
- await p.getByRole('button',{name:'‹ Carteira',exact:true}).click();
+ await p.getByRole('button',{name:'Carteira',exact:true}).click();
  await p.getByRole('button',{name:/Explorar universo/}).click();
  await assertScene('offline-reentry-no-resize');
+ await explore();
  await p.getByRole('button',{name:'Blocos',exact:true}).click();
  assert.match(await p.locator('.universe-list').innerText(),/#0/);
  // The original suite only exercised genesis. Mine actual blocks with the public controls.
  await p.getByRole('button',{name:'Blocos',exact:true}).click();
- await p.getByRole('button',{name:'‹ Carteira',exact:true}).click();
+ await p.getByRole('button',{name:'Carteira',exact:true}).click();
  await p.locator('.sky-btn').click();
  await p.getByRole('button',{name:/Explorar universo/}).click();
  await p.waitForFunction(()=>{const el=document.querySelector('.universe-footer');return !!el&&Array.from(el.querySelectorAll('strong')).some(e=>/^#([3-9]|[1-9][0-9]+)$/.test(e.textContent.replace(/\./g,'')));},{},{timeout:65000});
+ await explore();
  await p.getByRole('button',{name:'Blocos',exact:true}).click();
  assert.ok(await p.locator('.universe-list button').count()>=4,'real mined blocks missing');
  await p.getByRole('button',{name:'Blocos',exact:true}).click();
+ await hideExplore();
  await p.setViewportSize({width:1440,height:900});
  await assertScene('live-mining-desktop');
  await p.setViewportSize({width:390,height:844});
  await assertScene('live-mining-mobile');
+ await p.locator('.universe-footer summary').click();
  const headerRects=await p.evaluate(()=>{const b=document.querySelector('.universe-backup'),s=document.querySelector('.universe-scale');return {backupVisible:!b.hidden,backupBottom:b.getBoundingClientRect().bottom,scaleTop:s.getBoundingClientRect().top};});
  assert.ok(headerRects.backupVisible&&headerRects.scaleTop>=headerRects.backupBottom,'backup notice must not overlap cosmic scale: '+JSON.stringify(headerRects));
 
- await p.getByRole('button',{name:'Mineração ›',exact:true}).click();
+ await p.locator('.universe-footer summary').click();
+ await p.locator('.universe-dock').getByRole('button',{name:'Mineração',exact:true}).click();
  await p.locator('.orb-stage').click(); // stop manual mining
  // Preserve wallet and mining controls; exercise the connected navigation in the actual compiled app.
  await p.locator('.product-dock').getByRole('button',{name:'Carteira',exact:true}).click();
