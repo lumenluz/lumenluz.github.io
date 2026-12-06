@@ -425,3 +425,10 @@ textarea.code { font: 12px/1.6 var(--mono); word-break: break-all; resize: verti
 .pin-sheet { display: grid; justify-items: center; gap: 8px; padding: 26px 8px 14px; }
 .locked .pin { margin-top: 10px; }
 .leave { margin-top: 26px; background: none; border: 0; color: var(--bad); font: 12px var(--mono); letter-spacing: 0.08em; opacity: 0.75; }
+
+/* v0.4.3 — prévia da câmera com guia (medido: na bolinha de 74 px ninguém acertava o QR) */
+.eye { flex-direction: column; gap: 10px; }
+.eye-lens { width: min(300px, 78vw); height: auto; aspect-ratio: 16 / 9; border-radius: 18px; }
+.eye-guide { position: absolute; left: 50%; top: 50%; height: 80%; aspect-ratio: 1; transform: translate(-50%, -50%); border: 2px solid rgba(126, 240, 255, 0.75); border-radius: 10px; box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.35); pointer-events: none; }
+.eye-txt { display: grid; justify-items: center; gap: 2px; text-align: center; }
+.eye-txt small { font-size: 11px; color: var(--faint); }

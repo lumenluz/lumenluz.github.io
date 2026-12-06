@@ -19,7 +19,10 @@ function eyeCam(onPacket, idle) {
   const video = h('video', { class: 'eye-video', muted: true, playsinline: true });
   const note = h('span', {}, 'ligando a câmera…');
   const swap = h('button', { class: 'link eye-swap' }, 'trocar câmera');
-  const el = h('div', { class: 'eye' }, h('button', { class: 'eye-lens', title: 'câmera' }, video), h('div', {}, note, swap));
+  // prévia de verdade, com o quadrado-guia: dá para ver o QR do outro entrando e acertar a distância
+  const el = h('div', { class: 'eye' },
+    h('button', { class: 'eye-lens', title: 'câmera' }, video, h('i', { class: 'eye-guide' })),
+    h('div', { class: 'eye-txt' }, note, h('small', {}, 'aproxime o QR do outro aparelho até preencher o quadrado'), swap));
   let cam = null;
   const prefs = () => { try { return JSON.parse(localStorage.getItem('lumen.prefs') || '{}'); } catch { return {}; } };
   const start = async (devId = prefs().camId) => {
@@ -454,7 +457,7 @@ export function sendTab(ctx, refresh, cleanup) {
       state.replaceChildren(
         h('div', {}, h('i', { class: 'ok' }), 'assinado'),
         !proof.complete ? h('div', {}, h('i', { class: 'off' }), 'quem recebe está muito atrás: sincronize antes (menu ⋯ → cadeia)') : '',
-        h('div', {}, h('i', { class: arrived ? 'ok' : 'wait' }), arrived ? 'chegou na outra carteira' : 'entregando pela luz…'),
+        h('div', {}, h('i', { class: arrived ? 'ok' : 'wait' }), arrived ? 'chegou na outra carteira' : 'entregando pelo QR…'),
         pub || online ? h('div', {}, h('i', { class: pub ? 'ok' : 'wait' }), pub ? 'na internet' : 'publicando…') : '',
         h('div', {}, h('i', { class: height !== undefined ? 'ok' : 'wait' }), height !== undefined ? `confirmado · bloco #${n(height)}` : 'confirmando…'));
     };

@@ -9,7 +9,7 @@
 
 import { crc32, u32be, readU32be, concatBytes, toBase64, fromBase64 } from '../core/bytes.js';
 
-export const CHUNK_BYTES = 200; // v0.3.1: QR menor (≈65 módulos) — webcam de notebook e celular leem com folga
+export const CHUNK_BYTES = 110; // v0.4.3: medido numa webcam 720p de foco fixo — quadrados maiores (≈49 módulos)
 
 export function packetToFrames(packet) {
   const total = Math.ceil(packet.length / CHUNK_BYTES);
@@ -127,19 +127,21 @@ export class CameraReceiver {
     }
     // Recorta o quadrado central (onde a moldura pede o QR) em resolução alta, em vez de
     // encolher a imagem inteira: mais pixels por módulo, leitura mais rápida e mais firme.
-    // Alterna: quadrado central em alta (QR na moldura) e imagem inteira (QR fora do centro ou
-    // muito perto da câmera).
-    this.flip = !this.flip;
+    // Quase sempre o quadrado central em resolução cheia (é onde o guia pede o QR); a cada 4
+    // leituras, a imagem inteira (QR fora do guia). Imagem inteira em 1280 px é lenta e, com o QR
+    // pequeno, quase nunca lê — medido numa webcam real.
+    this.k = (this.k || 0) + 1;
+    this.flip = this.k % 4 !== 0;
     const g = this.canvas.getContext('2d', { willReadFrequently: true });
     let w, h;
     if (this.flip) {
-      const side = Math.min(v.videoWidth, v.videoHeight);
+      const side = Math.round(Math.min(v.videoWidth, v.videoHeight) * 0.8);
       const sx = (v.videoWidth - side) / 2, sy = (v.videoHeight - side) / 2;
-      w = h = Math.min(side, 800);
+      w = h = Math.min(side, 640);
       this.canvas.width = w; this.canvas.height = h;
       g.drawImage(v, sx, sy, side, side, 0, 0, w, h);
     } else {
-      const k = Math.min(1, 960 / Math.max(v.videoWidth, v.videoHeight));
+      const k = Math.min(1, 800 / Math.max(v.videoWidth, v.videoHeight));
       w = Math.round(v.videoWidth * k); h = Math.round(v.videoHeight * k);
       this.canvas.width = w; this.canvas.height = h;
       g.drawImage(v, 0, 0, w, h);
@@ -155,7 +157,8 @@ export class CameraReceiver {
         const text = await this._scan();
         if (text) { this.onText?.(text); this.assembler.push(text); }
       } catch (e) { console.warn(e); }
-      await new Promise((r) => setTimeout(r, 15));
+      // ~10 leituras por segundo no máximo: mais que isso só trava o aparelho (o QR muda 5×/s)
+      await new Promise((r) => setTimeout(r, 70));
     }
   }
 

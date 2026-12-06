@@ -94,7 +94,7 @@ export function makeTransmitter(packet, { filename = 'lumen' } = {}) {
 
   const render = () => { stopAll(); body.replaceChildren(mode === 'som' ? renderSom() : mode === 'luz' ? renderLuz() : renderTexto()); };
   // Um canal na tela (o escolhido); os outros só aparecem em "outro jeito".
-  const picker = modes([{ value: 'luz', label: 'Luz', icon: 'light' }, { value: 'som', label: 'Som', icon: 'sound' }, { value: 'texto', label: 'Texto', icon: 'text' }], mode,
+  const picker = modes([{ value: 'luz', label: 'QR', icon: 'light' }, { value: 'som', label: 'Som', icon: 'sound' }, { value: 'texto', label: 'Texto', icon: 'text' }], mode,
     (v) => { mode = v; prefs.txMode = v; savePrefs(); render(); });
   picker.classList.add('hidden');
   const other = h('button', { class: 'link other-way', onclick: () => { picker.classList.toggle('hidden'); other.classList.add('hidden'); } }, 'outro jeito');
@@ -210,7 +210,7 @@ export function makeReceiver({ onPacket }) {
   };
 
   const picker = modes([
-    { value: 'cam', label: 'Luz', icon: 'camera' },
+    { value: 'cam', label: 'QR', icon: 'camera' },
     { value: 'mic', label: 'Som', icon: 'mic' },
     { value: 'file', label: 'Gravação', icon: 'file' },
     { value: 'text', label: 'Texto', icon: 'text' },
