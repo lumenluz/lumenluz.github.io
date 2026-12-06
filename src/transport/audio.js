@@ -23,6 +23,8 @@ export function microphoneError(e) {
   if (!globalThis.isSecureContext || !navigator.mediaDevices?.getUserMedia) return 'Microfone indisponível neste arquivo/navegador. Abra o LUMEN em HTTPS no Chrome ou Safari.';
   if (e?.name==='NotAllowedError' || e?.name==='PermissionDeniedError') return 'Microfone não autorizado. Permita nas configurações do site e toque em Ativar microfone.';
   if (e?.name==='NotFoundError') return 'Nenhum microfone encontrado.';
+  if (e?.name==='NotSupportedError') return 'Captura de áudio não suportada neste navegador. Abra no Chrome ou Safari com microfone disponível.';
+  if (e?.name==='OverconstrainedError') return 'Microfone incompatível com o modo de áudio. Use outro aparelho ou QR.';
   if (e?.name==='NotReadableError') return 'Microfone ocupado. Feche outros aplicativos que o utilizam.';
   return e?.message || 'Não foi possível iniciar o microfone.';
 }
