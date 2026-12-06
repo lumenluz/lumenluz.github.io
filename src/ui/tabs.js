@@ -261,7 +261,7 @@ export function sendTab(ctx, refresh, cleanup) {
     link=new AcousticLink({role:'send',quality:()=>rx.quality(),
       emit:async(bytes,profile)=>{if(!live())return false;playing=true;try{const p=await playPacket(bytes,profile,{volume:.85});if(!live()){p.stop();return false;}player=p;return await p.done;}finally{playing=false;player=null;}},
       onState:(phase,detail)=>{if(!live())return;root.dataset.linkPhase=phase;retry.hidden=phase!=='retry';const talk=['reply','accept'].includes(phase);stage.show(phase==='retry'?'retry':talk?'pairing':'discover',phase==='retry'?'Não conectou':talk?'Respondendo ao sinal':phase==='discover'?'Procurando carteira':'Confirmando conexão',phase==='retry'?(detail?.reason||'Aproxime os aparelhos.'):'',talk?signal:rx.el);},
-      onConnected:p=>finish(p,'som')});
+      onConnected:p=>{pairReady=new Promise(resolve=>setTimeout(resolve,1200));finish(p,'som');}});
     retry.onclick=()=>{void rx.startListening().then(ok=>{if(ok){retry.hidden=true;link.retry();}});};
     discoveryRx=rx;stopDiscovery=()=>{link.stop();player?.stop();rx.destroy();};cleanup.add(stopDiscovery);stage.mount(rx.el,signal);stage.show('discover','Procurando carteira','Aproxime o aparelho que vai receber.',rx.el);stage.extra.append(retry);
     const pending=pendingSends();if(pending)stage.extra.append(h('details',{class:'conversation-pending'},h('summary',{},'Pagamentos anteriores'),pending));
@@ -419,7 +419,7 @@ export function receiveTab(ctx, refresh, cleanup) {
     codeTx=makeTransmitter(encodeReceiveCode(addrs,chain.locator(4)),{filename:'lumen-endereco',guided:true});
     link=new AcousticLink({role:'receive',address:addrs[0],locator:chain.locator(4),quality:()=>rx.quality(),
       emit:async(bytes,profile)=>{if(!live())return false;linkPlaying=true;try{const p=await playPacket(bytes,profile,{volume:.85});if(!live()){p.stop();return false;}linkPlayer=p;return await p.done;}finally{linkPlaying=false;linkPlayer=null;}},
-      onState:(phase,detail)=>{if(!live())return;root.dataset.linkPhase=phase;retry.hidden=phase!=='retry';const talk=['announce','offer','ready'].includes(phase);stage.show(phase==='retry'?'retry':talk?'announce':phase==='connected'?'payment':'listen',phase==='retry'?'Não conectou':phase==='connected'?'Conectado':talk?'Emitindo sinal':'Ouvindo resposta',phase==='retry'?(detail?.reason||'Aproxime os aparelhos.'):phase==='connected'?'Aguardando pagamento':'',talk?signal:rx.el);},
+      onState:(phase,detail)=>{if(!live())return;root.dataset.linkPhase=phase;retry.hidden=phase!=='retry';root.dataset.peerDetected=String(phase==='connected');const talk=['announce','offer','ready'].includes(phase);stage.show(phase==='retry'?'retry':talk?'announce':phase==='connected'?'payment':'listen',phase==='retry'?'Não conectou':phase==='connected'?'Conectado':talk?'Emitindo sinal':'Ouvindo resposta',phase==='retry'?(detail?.reason||'Aproxime os aparelhos.'):phase==='connected'?'Aguardando pagamento':'',talk?signal:rx.el);},
       onConnected:()=>{paired=true;root.dataset.peerDetected='true';}});
     stage.mount(signal,rx.el,codeTx.el);stage.show('prepare','Preparando recebimento','',rx.el);
     retry.onclick=()=>{void rx.startListening().then(ok=>{if(ok&&live()){retry.hidden=true;link.retry();}});};
