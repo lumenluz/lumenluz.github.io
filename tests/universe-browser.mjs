@@ -20,7 +20,7 @@ try{
  await ctx.route('**/*',r=>r.request().url().startsWith(url)?r.continue():r.abort());
  const p=await ctx.newPage();const errors=[];p.on('pageerror',e=>errors.push(e.message));
  await p.goto(url,{timeout:15000});
- await p.getByRole('button',{name:'acender',exact:true}).waitFor();
+ try{await p.getByRole('button',{name:'acender',exact:true}).waitFor({timeout:15000});}catch(e){console.error('STARTUP ERRORS',errors);await p.screenshot({path:out+'/FAILED-startup.png'});throw e;}
  assert.ok(await p.locator('body').evaluate(e=>e.classList.contains('auth-shell')));
  assert.ok(await p.locator('.brand').isDisabled());
  await p.setViewportSize({width:390,height:844});
