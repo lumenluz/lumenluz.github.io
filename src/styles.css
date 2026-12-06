@@ -577,7 +577,7 @@ body.product-shell .cosmos{visibility:hidden}
 .product-shell .product-actions{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .product-shell .product-tile{min-height:56px;display:flex;justify-content:center;align-items:center;gap:10px;padding:10px 8px;border-radius:28px;background:#17191deb;box-shadow:none}
 .product-shell .product-tile b{font-size:14px}
-.product-shell .product-dock{width:min(330px,calc(100% - 24px));grid-template-columns:repeat(3,minmax(0,1fr));border-radius:28px}
+.product-shell .dock.product-dock{width:min(330px,calc(100% - 24px));grid-template-columns:repeat(3,minmax(0,1fr));border-radius:28px}
 .product-shell .product-command-menu{min-width:0;position:static}
 .product-shell .product-trigger{cursor:pointer;list-style:none}
 .product-trigger::-webkit-details-marker{display:none}
