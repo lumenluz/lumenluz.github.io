@@ -461,3 +461,9 @@ textarea.code { font: 12px/1.6 var(--mono); word-break: break-all; resize: verti
 .conversation-content .received .r-glow { display:none; }
 @media (prefers-reduced-motion: reduce) { .conversation-panel *, .conversation-content * { animation-duration:.01ms !important; transition-duration:.01ms !important; } }
 @media(max-height:680px){.conversation-panel{padding:12px;gap:6px;}.conversation-orb{width:64px;height:64px;}.conversation-panel strong{font-size:20px;}}
+
+/* Hardware state is visible, even when transport options are collapsed. */
+.conversation-media {display:flex;gap:8px;justify-content:center;flex-wrap:wrap;align-items:center;width:100%;}
+.conversation-media span {display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--dim);border:1px solid var(--line);border-radius:99px;padding:6px 9px;}
+.conversation-media span.active {color:var(--ok);border-color:rgba(110,242,176,.25);}
+.conversation-content [hidden] {display:none!important;}
