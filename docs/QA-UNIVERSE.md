@@ -20,3 +20,40 @@ Evidências: Actions "Universo ao vivo — QA"; artefato universo-evidencias con
 
 ## Regressão UNI-013 — 2026-12-06
 Versão pública cab9925: captura do proprietário 1902×857 com faixas verticais e nenhum bloco visível, durante mineração. Análise da região do fundo: diferença média vertical de pixels = 0, horizontal > 0. O teste anterior usou movimento reduzido, mediu caixa CSS e redimensionou antes de capturar; não validou o buffer inicial nem os pixels. Causa provável: ancestral transformado durante animação de entrada, altura degenerada no primeiro frame. Correção: sem animação nesse ancestral, ResizeObserver e verificação de dimensões, sem buffer degenerado. Novo teste obrigatório: entrada inicial 1902×857, movimento normal, sem resize, razão de aspecto do buffer e variação horizontal/vertical de pixels; repetir após resize e retorno offline. Estado: aguardando CI. Esses critérios detectam o estiramento relatado, não garantem qualidade artística. Revisão visual humana e aparelhos físicos ainda necessários.
+
+
+## Produto integrado — 2026-12-06
+Referência visual: conceitos de Carteira, Conectar, Transferir, Receber, Mineração e Confirmações. Não confundir mockup com implementação.
+| ID | Critério | Estado |
+|---|---|---|
+| PROD-001 | Navegação real e consistente para todas as rotas | Código + E2E criado; CI pendente |
+| PROD-002 | Carteira e mineração preservam controles existentes e dados reais | Código + E2E criado; CI pendente |
+| PROD-003 | Conectar direciona à operação escolhida, sem inventar pareamento | Código + E2E criado; CI pendente |
+| PROD-004 | Confirmações usam histórico local, detalhes e TXID reais; sem valores fiat fictícios | Código criado; E2E vazio criado, casos com transações pendentes |
+| PROD-005 | Quatro formatos de tela, screenshots de todas as rotas e ausência de overflow | E2E criado; revisão das capturas pendente |
+| PROD-006 | Cofre protegido, navegação indisponível enquanto trancado | Código + teste de frase oculta; teste de lock completo pendente |
+| PROD-007 | Efeitos de ondas vinculados ao hardware e aos estados reais de sessão | Pendente; ilustração estática de conexão é decorativa; espectro original mantido |
+| PROD-008 | Pagamento acústico automático e recibo de sessão autenticado | Pendente de integração e validação do PR #4 |
+| PROD-009 | Fidelidade artística aos conceitos e revisão de todos os screenshots | Pendente; não publicar sem revisão |
+A revisão de UI não integra o protocolo experimental de pagamento; confirmações acústicas legadas não são apresentadas como autenticadas. Preservar rede de teste e nenhuma promessa pós-quântica não auditada.
+
+### Interação contextual
+- PROD-010: repouso com dois comandos financeiros; menu Operações fechado inicialmente, abertura explícita, fechamento ao escolher rota ou Esc. Testes criados, ainda sem aprovação CI.
+- PROD-011: regressão em Transferir 320px detectada na execução 47685394649. CSS ajustado para largura intrínseca, quebra de controles e campos; teste original preservado com diagnóstico e captura antes da asserção. Aguardando nova execução.
+- Diretriz: reduzir textos e controles permanentes, sem esconder autorização, estado de hardware, falhas, saldo disponível ou natureza provisória de uma confirmação local. Visual decorativo não demonstra conexão.
+
+### Universo como início — UNI-015 / PROD-012
+- Após criar ou desbloquear carteira, abrir diretamente o universo de borda a borda. A carteira detalhada continua disponível; não há contêiner retangular para o canvas. Transferir/Receber e menu contextual sobrepostos. Saldo disponível separado de maturação/pendências; backup e trancar preservados.
+- CI 47685831171: renderização e mineração passaram; navegação falhou porque canvas da carteira interceptava Transferir. Corrigida contenção do canvas antigo e sobreposição. Não aceitar apenas pixels aprovados.
+- Novas asserções: entrada inicial, ações diretas no universo, menu fechado, abrir/fechar com teclado em quatro viewports, lock sem comandos expostos; capturas de evidência. Estado: aguardando CI e inspeção visual. Outras operações usam fundo compartilhado estático para preservar recursos; áudio automático e ondas reativas ainda pendentes. Zoom procedural com limite numérico, não infinito literal.
+
+### Interações reais — PROD-013 a PROD-016
+- Evidência anterior: CI 47686322528, SHA 6c728e8, aprovado no conjunto universo/mineração/navegação/lock; não cobre alterações posteriores de áudio.
+- PROD-013: mineração usa disco de acreção original e textura compartilhada por hash; somente blocos aceitos geram novas peças na órbita; cache máximo 7, renderização 30fps, pausa de desenho oculto. Pendente revisão visual da nova compilação.
+- PROD-014: ondas baseadas nos níveis do modem, desaparecem após sinal ausente, sem fingir recepção; progresso de emissão vem do player, não de animação independente. Pendente verificação visual e hardware.
+- PROD-015: tentativa automática de escuta no envio/recebimento, anúncio de endereço, entrega curta após assinatura explícita, ACK legado automático quando recebido por som. API de áudio com cancelamento e feedback. Teste Chromium com dispositivo virtual criado, aguardando CI.
+- PROD-016: preservar autenticação financeira, impedir reautorização concorrente na UI, não exibir ACK legado como autenticado. Canal longo ainda tem limite de duração do protocolo anterior; QR/texto preservados. Não integra reparo fragmentado nem recibos de sessão do PR #4, cuja última execução falhou. Aguardar testes ponta a ponta e revisão antes de publicar. Nenhuma garantia de funcionamento físico ou segurança absoluta.
+
+- PROD-015 regression: CI 47687109319 failed at tests/universe-browser.mjs:167 (automatic microphone activation in Transferir). Previous navigation/render/lock checks completed. Failure did not establish whether the track was unavailable or the modem changed the status string before assertion. Added independent hardware lifecycle state, explicit audio-blocked feedback and diagnostic snapshot (track state, permission request count, status, secure context, screenshot) on failure. Still requires live track, real API request and active state; no disabled tests. Pending CI. Do not merge or deploy on this evidence.
+
+- CI 47687563236: PROD-015 falhou com requests=1, tracks=[], hardware=error, status="Not supported", secure=true, activation=true. Solicitação automática chegou à API, mas não houve captura. O harness anterior aprovado no PR #4 usava --use-fake-device-for-media-stream e --use-fake-ui-for-media-stream; nesta suíte faltava a segunda opção. Adicionada configuração equivalente e preflight independente do LUMEN exigindo uma faixa real do dispositivo virtual. Diagnósticos registram nome/mensagem do erro original. Interface traduz NotSupportedError/OverconstrainedError. Causa ainda não confirmada até repetição do teste; nenhuma simulação de sucesso de getUserMedia. Pendente CI e teste físico.

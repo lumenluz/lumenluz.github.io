@@ -1,3 +1,5 @@
+import {blockTexture} from './block-material.js';
+import {ACCRETION} from './universe-art.js';
 // LUMEN — visuais gerados no próprio aparelho (canvas). Nenhuma imagem externa.
 import { TONES, NUM_TONES } from '../transport/modem.js';
 import { fromHex } from '../core/bytes.js';
@@ -164,90 +166,37 @@ export class Constellation {
 // =====================================================================
 export class MinerOrb {
   constructor(canvas) {
-    this.c = canvas; this.energy = 0; this.target = 0; this.t = 0; this.flash = 0;
-    this.parts = Array.from({ length: 90 }, () => ({ a: Math.random() * 6.283, r: 0.55 + Math.random() * 0.5, s: 0.4 + Math.random(), z: Math.random() }));
-    this.sats = [];   // cada bloco achado nesta sessão vira uma estrela orbitando o núcleo
-    this.sparks = []; // fagulhas da explosão de um bloco novo
-    this._raf = requestAnimationFrame(() => this._draw());
+    this.c=canvas;this.g=canvas.getContext('2d');this.target=0;this.energy=0;this.last=0;this.t=0;this.sats=[];this.dead=false;
+    this.art=new Image();this.art.src=ACCRETION;this._raf=requestAnimationFrame(t=>this._draw(t));
   }
-
-  set running(v) { this.target = v ? 1 : 0; }
-  /** Bloco achado: um pulso leve do núcleo e uma estrela nova que passa a orbitar. */
-  found(seedHex = '') {
-    this.flash = 0.35;
-    const b = seedHex ? fromHex(seedHex.slice(0, 8).padEnd(8, '0')) : Uint8Array.of(Math.random() * 255, 9, 9, 9);
-    const n = this.sats.length;
-    this.sats.push({ a: (b[0] / 255) * 6.283, r: 1.12 + (n % 4) * 0.13 + (b[1] / 255) * 0.06, tilt: 0.38 + (b[2] / 255) * 0.3, s: 0.5 + (b[3] / 255) * 0.7, born: this.t });
+  set running(v){this.target=v?1:0;}
+  found(seedHex=''){
+    // Only the actual accepted block callback creates a materialized block.
+    if(!seedHex||this.sats.some(b=>b.id===seedHex))return;
+    this.sats.unshift({id:seedHex,image:blockTexture(seedHex,false),born:this.t});
+    this.sats.length=Math.min(7,this.sats.length);
   }
-
-  _draw() {
-    const c = this.c, d = DPR();
-    const w = c.clientWidth, h = c.clientHeight;
-    if (c.width !== w * d) { c.width = w * d; c.height = h * d; }
-    const g = c.getContext('2d');
-    g.setTransform(d, 0, 0, d, 0, 0);
-    g.clearRect(0, 0, w, h);
-    this.energy += (this.target - this.energy) * 0.04;
-    this.t += 1 + this.energy * 6;
-    this.flash *= 0.94;
-    const cx = w / 2, cy = h / 2, R = Math.min(w, h) * 0.34;
-    const e = this.energy;
-    // halo
-    const halo = g.createRadialGradient(cx, cy, R * 0.1, cx, cy, R * 1.6);
-    halo.addColorStop(0, `rgba(255,190,90,${0.18 + e * 0.25 + this.flash * 0.6})`);
-    halo.addColorStop(1, 'transparent');
-    g.fillStyle = halo; g.fillRect(0, 0, w, h);
-    // anéis orbitais (como um átomo de luz)
-    for (let i = 0; i < 3; i++) {
-      g.save(); g.translate(cx, cy); g.rotate(this.t * 0.002 * (i + 1) * (i % 2 ? -1 : 1) + i);
-      g.scale(1, 0.32 + i * 0.12);
-      g.strokeStyle = `rgba(255,200,130,${0.18 + e * 0.35})`; g.lineWidth = 0.8;
-      g.setLineDash(e > 0.1 ? [2, 6 + i * 3] : []);
-      g.beginPath(); g.arc(0, 0, R * (1 + i * 0.16), 0, 6.283); g.stroke();
-      g.restore();
-    }
-    g.setLineDash([]);
-    // partículas (hashes em voo)
-    for (const p of this.parts) {
-      p.a += 0.002 * p.s * (1 + e * 8);
-      const rr = R * p.r * (1 - e * 0.25 * Math.sin(this.t * 0.01 + p.z * 6));
-      const x = cx + Math.cos(p.a) * rr, y = cy + Math.sin(p.a) * rr * 0.62;
-      g.fillStyle = `rgba(255,${200 + p.z * 55},${150 + p.z * 100},${0.15 + e * 0.7 * p.z})`;
-      g.fillRect(x, y, 1.4, 1.4);
-    }
-    // estrelas conquistadas, orbitando o núcleo
-    for (const st of this.sats) {
-      const age = Math.min(1, (this.t - st.born) / 60);
-      const a = st.a + this.t * 0.0016 * st.s;
-      const x = cx + Math.cos(a) * R * st.r, y = cy + Math.sin(a) * R * st.r * st.tilt;
-      const rr = 3.2 * age;
-      const gl = g.createRadialGradient(x, y, 0, x, y, 18 * age + 1);
-      gl.addColorStop(0, 'rgba(255,225,170,0.9)'); gl.addColorStop(1, 'transparent');
-      g.fillStyle = gl; g.beginPath(); g.arc(x, y, 18 * age + 1, 0, 6.283); g.fill();
-      g.fillStyle = '#fffaf0'; g.beginPath(); g.arc(x, y, rr, 0, 6.283); g.fill();
-      g.strokeStyle = 'rgba(255,235,200,0.35)'; g.lineWidth = 0.6;
-      g.beginPath(); g.moveTo(x - 9 * age, y); g.lineTo(x + 9 * age, y); g.moveTo(x, y - 9 * age); g.lineTo(x, y + 9 * age); g.stroke();
-    }
-    // fagulhas de um bloco novo
-    this.sparks = this.sparks.filter((p) => {
-      p.life -= 0.018;
-      const d = R * 0.4 + (1 - p.life) * R * p.v * 0.45;
-      g.fillStyle = `hsla(${p.hue},100%,75%,${Math.max(0, p.life)})`;
-      g.fillRect(cx + Math.cos(p.a) * d, cy + Math.sin(p.a) * d * 0.8, 2, 2);
-      return p.life > 0;
-    });
-    // núcleo
-    const core = g.createRadialGradient(cx, cy, 0, cx, cy, R * 0.42);
-    core.addColorStop(0, '#fffaf0');
-    core.addColorStop(0.25, `rgba(255,214,150,${0.85})`);
-    core.addColorStop(0.6, `rgba(255,170,60,${0.35 + e * 0.3})`);
-    core.addColorStop(1, 'transparent');
-    g.fillStyle = core;
-    g.beginPath(); g.arc(cx, cy, R * (0.42 + 0.03 * Math.sin(this.t * 0.05) * e + this.flash * 0.3), 0, 6.283); g.fill();
-    this._raf = requestAnimationFrame(() => this._draw());
+  _draw(t){
+    if(this.dead)return;this._raf=requestAnimationFrame(v=>this._draw(v));
+    if(document.hidden||!this.g||t-this.last<1000/30)return;
+    const c=this.c,w=c.clientWidth,h=c.clientHeight;if(w<2||h<2)return;
+    const delta=Math.min(.1,(t-(this.last||t))/1000);this.last=t;this.t+=delta;
+    const d=Math.min(DPR(),1.5,Math.sqrt(500000/(w*h))),bw=Math.round(w*d),bh=Math.round(h*d);
+    if(c.width!==bw||c.height!==bh){c.width=bw;c.height=bh;}
+    const g=this.g;g.setTransform(bw/w,0,0,bh/h,0,0);g.clearRect(0,0,w,h);
+    this.energy+= (this.target-this.energy)*.12;
+    const R=Math.min(w,h)*.47,cx=w/2,cy=h/2;
+    g.save();g.translate(cx,cy);g.rotate(-.12);
+    const size=R*2.12;
+    if(this.art.complete&&this.art.naturalWidth){g.globalAlpha=.62+.25*this.energy;g.drawImage(this.art,-size/2,-size/2,size,size);}
+    g.globalAlpha=1;g.beginPath();g.arc(0,-R*.04,R*.22,0,Math.PI*2);g.fillStyle='#080a0d';g.fill();g.restore();
+    this.sats.forEach((b,i)=>{
+      const phase=i*2.399963+(REDUCED()?0:this.t*.14*this.energy);
+      const age=REDUCED()?1:Math.min(1,(this.t-b.born)*2.5),r=R*(.69+.035*i),scale=Math.max(.1,age)*R*.49;
+      g.globalAlpha=age;g.drawImage(b.image,cx+Math.cos(phase)*r-scale/2,cy+Math.sin(phase)*r*.65-scale/2,scale,scale);
+    });g.globalAlpha=1;
   }
-
-  destroy() { cancelAnimationFrame(this._raf); }
+  destroy(){this.dead=true;cancelAnimationFrame(this._raf);this.sats=[];}
 }
 
 /** Selo generativo (guilhoché) — impressão digital visual de cada nota. */
@@ -283,64 +232,40 @@ export function drawNoteSeal(canvas, idHex, size = 96) {
 
 /** Escada de 17 tons + cascata do que o microfone ouve. */
 export class Spectrum {
-  constructor(canvas) {
-    this.canvas = canvas;
-    this.levels = new Float32Array(NUM_TONES);
-    this.best = -1;
-    this.history = [];
-    this.sr = 48000;
-    this._raf = requestAnimationFrame(() => this._draw());
+  constructor(canvas){
+    this.canvas=canvas;this.g=canvas.getContext('2d');this.levels=new Float32Array(NUM_TONES);this.smooth=new Float32Array(NUM_TONES);
+    this.sr=48000;this.last=0;this.lastSignal=0;this.dead=false;this._raf=requestAnimationFrame(t=>this._draw(t));
   }
-
-  feed(mag, rms, frac, best) {
-    const nfft = mag.length * 2;
-    const ref = (nfft * 0.7 / 4) ** 2;
-    for (let k = 0; k < NUM_TONES; k++) {
-      const bin = Math.round((TONES[k] * nfft) / this.sr);
-      let m = 0;
-      for (let j = bin - 1; j <= bin + 1; j++) if (mag[j] > m) m = mag[j];
-      const db = 10 * Math.log10(m / ref + 1e-12);
-      this.levels[k] = Math.max(this.levels[k] * 0.82, Math.max(0, Math.min(1, (db + 75) / 70)));
+  feed(mag,rms,frac,best){
+    if(!mag?.length)return;this.lastSignal=performance.now();
+    const nfft=mag.length*2,ref=(nfft*.7/4)**2;
+    for(let k=0;k<NUM_TONES;k++){
+      const bin=Math.round(TONES[k]*nfft/this.sr);let m=0;
+      for(let j=Math.max(0,bin-1);j<=Math.min(mag.length-1,bin+1);j++)if(mag[j]>m)m=mag[j];
+      const db=10*Math.log10(m/ref+1e-12);
+      this.levels[k]=Math.max(0,Math.min(1,(db+75)/70));
     }
-    this.best = best;
   }
-
-  _draw() {
-    const c = this.canvas, d = DPR();
-    const w = (c.width = c.clientWidth * d), hgt = (c.height = c.clientHeight * d);
-    const g = c.getContext('2d');
-    this.history.unshift(Float32Array.from(this.levels));
-    if (this.history.length > 50) this.history.pop();
-    const cx = w / 2, top = hgt * 0.5;
-    const barW = w / NUM_TONES;
-    // cascata espelhada: o som "cai" como luz
-    const rowH = (hgt - top) / 50;
-    this.history.forEach((row, r) => {
-      for (let k = 0; k < NUM_TONES; k++) {
-        const v = row[k];
-        if (v < 0.08) continue;
-        g.fillStyle = `rgba(255,190,100,${v * v * (1 - r / 50) * 0.8})`;
-        g.fillRect(k * barW + barW * 0.3, top + r * rowH, barW * 0.4, rowH + 0.5);
-      }
-    });
-    for (let k = 0; k < NUM_TONES; k++) {
-      const v = this.levels[k];
-      const on = k === this.best;
-      const x = k * barW + barW / 2;
-      const bh = v * (top - 8);
-      const gr = g.createLinearGradient(0, top - bh, 0, top);
-      gr.addColorStop(0, on ? '#ffffff' : 'rgba(255,214,150,0.9)'); gr.addColorStop(1, 'rgba(255,170,60,0.05)');
-      g.fillStyle = gr;
-      if (on) { g.shadowColor = '#ffcf80'; g.shadowBlur = 24 * d; }
-      g.fillRect(x - d, top - bh, 2 * d, bh);
-      g.beginPath(); g.arc(x, top - bh, (on ? 4 : 2) * d, 0, 6.283); g.fill();
-      g.shadowBlur = 0;
+  _draw(t){
+    if(this.dead)return;this._raf=requestAnimationFrame(v=>this._draw(v));
+    if(document.hidden||!this.g||t-this.last<1000/30)return;this.last=t;
+    const c=this.canvas,w=c.clientWidth,h=c.clientHeight;if(w<2||h<2)return;
+    const d=Math.min(DPR(),1.5,Math.sqrt(250000/(w*h))),bw=Math.round(w*d),bh=Math.round(h*d);
+    if(c.width!==bw||c.height!==bh){c.width=bw;c.height=bh;}
+    const g=this.g;g.setTransform(bw/w,0,0,bh/h,0,0);g.clearRect(0,0,w,h);
+    let energy=0;for(let k=0;k<NUM_TONES;k++){const v=t-this.lastSignal>350?0:this.levels[k];this.smooth[k]+=(v-this.smooth[k])*.28;energy=Math.max(energy,this.smooth[k]);}
+    if(energy<.015)return;
+    const cy=h*.5,span=w*.92,left=(w-span)/2,dx=span/(NUM_TONES-1);
+    for(let layer=3;layer>=0;layer--){
+      const amp=h*(.12+layer*.065),gr=g.createLinearGradient(0,cy-amp,0,cy+amp);
+      gr.addColorStop(0,'rgba(211,202,184,.20)');gr.addColorStop(.5,'rgba(133,129,119,.05)');gr.addColorStop(1,'rgba(211,202,184,.13)');
+      g.beginPath();g.moveTo(left,cy);
+      for(let k=0;k<NUM_TONES;k++){const x=left+k*dx,y=cy-this.smooth[k]*amp*Math.sin(Math.PI*k/(NUM_TONES-1));if(k===0)g.lineTo(x,y);else{const prev=cy-this.smooth[k-1]*amp*Math.sin(Math.PI*(k-1)/(NUM_TONES-1));g.bezierCurveTo(x-dx*.65,prev,x-dx*.35,y,x,y);}}
+      for(let k=NUM_TONES-1;k>=0;k--){const x=left+k*dx,y=cy+this.smooth[k]*amp*Math.sin(Math.PI*k/(NUM_TONES-1));g.lineTo(x,y);}
+      g.closePath();g.fillStyle=gr;g.fill();
     }
-    void cx;
-    this._raf = requestAnimationFrame(() => this._draw());
   }
-
-  destroy() { cancelAnimationFrame(this._raf); }
+  destroy(){this.dead=true;cancelAnimationFrame(this._raf);}
 }
 
 /** Marca LUMEN: ponto de luz + ondas (som) + raio (luz). */

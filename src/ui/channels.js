@@ -1,7 +1,7 @@
 // LUMEN — transmissor e receptor (Som · Luz · Texto). Mínimo de palavras: o gesto explica.
 import { h, svgIcon, toast, copyText, downloadBlob, pickFile, fmtDuration } from './dom.js';
 import { PROFILES, estimateSeconds, bitrate } from '../transport/modem.js';
-import { playPacket, packetToWav, decodeAudioFile, MicReceiver } from '../transport/audio.js';
+import { playPacket, packetToWav, decodeAudioFile, MicReceiver, unlockSound } from '../transport/audio.js';
 import { animateQR, CameraReceiver, packetToText, textToPacket } from '../transport/optical.js';
 import { Spectrum } from './visual.js';
 import { encodeReceiveCode } from '../core/packets.js';
@@ -42,9 +42,9 @@ function pills(options, value, onChange) {
 export function makeTransmitter(packet, { filename = 'lumen' } = {}) {
   let mode = 'som';
   let profile = prefs.profile || 'normal';
-  let player = null, qr = null;
+  let player = null, qr = null, epoch=0, playing=false, startSound=null;
   const body = h('div', { class: 'tx-body' });
-  const stopAll = () => { player?.stop(); player = null; qr?.stop(); qr = null; };
+  const stopAll = () => { epoch++;playing=false;player?.stop();player=null;qr?.stop();qr=null; };
 
   const renderSom = () => {
     const info = h('div', { class: 'meta' });
@@ -58,19 +58,25 @@ export function makeTransmitter(packet, { filename = 'lumen' } = {}) {
     const ring = h('button', { class: 'emit', title: 'Tocar' }, h('i', { class: 'emit-ring' }), h('i', { class: 'emit-core' }, svgIcon('play', 26)));
     const mark = () => ring.classList.toggle('off', estimateSeconds(packet.length, profile) > SOUND_MAX_SECONDS);
     mark();
-    ring.onclick = async () => {
-      if (player) { stopAll(); return; }
-      if (estimateSeconds(packet.length, profile) > SOUND_MAX_SECONDS) { toast('Grande demais para som — use Luz', 'err'); return; }
-      try {
-        ring.classList.add('live');
-        ring.querySelector('.emit-core').replaceChildren(svgIcon('stop', 22));
-        player = await playPacket(packet, profile, { volume: 0.8, onProgress: (p) => ring.style.setProperty('--p', p) });
-        await player.done;
-      } catch (e) { toast(e.message, 'err'); }
-      player = null;
-      ring.classList.remove('live');
-      ring.querySelector('.emit-core').replaceChildren(svgIcon('play', 26));
+    startSound=async()=>{
+      if(playing||mode!=='som')return false;
+      if(estimateSeconds(packet.length,profile)>SOUND_MAX_SECONDS){info.textContent='Use QR ou texto para este pagamento';info.classList.add('warn');return false;}
+      const token=++epoch;playing=true;
+      try{
+        const ready=unlockSound();
+        info.textContent='Preparando som…';
+        if(!await ready){if(token===epoch)info.textContent='Som bloqueado · toque para ativar';return false;}if(token!==epoch)return false;
+        const p=await playPacket(packet,profile,{volume:.8,onProgress:v=>{if(token===epoch){ring.style.setProperty('--p',v);info.textContent='Transmitindo · '+Math.round(v*100)+'%';}}});
+        if(token!==epoch){p.stop();return false;}
+        player=p;ring.classList.add('live');ring.querySelector('.emit-core').replaceChildren(svgIcon('stop',22));
+        const ok=await p.done;
+        if(token!==epoch)return false;
+        info.textContent=ok?'Som transmitido':'Transmissão interrompida';
+        return !!ok;
+      }catch(e){if(token===epoch){info.textContent=e.message;toast(e.message,'err');}return false;}
+      finally{if(token===epoch){playing=false;player=null;ring.classList.remove('live');ring.querySelector('.emit-core').replaceChildren(svgIcon('play',26));}}
     };
+    ring.onclick=()=>{if(playing){stopAll();ring.classList.remove('live');ring.querySelector('.emit-core').replaceChildren(svgIcon('play',26));info.textContent='Transmissão interrompida';}else void startSound();};
     return h('div', { class: 'tx-sound' },
       ring,
       pills(Object.keys(PROFILES).map((id) => ({ value: id, label: PROFILE_NAMES[id] })), profile, (v) => { profile = v; prefs.profile = v; savePrefs(); upd(); mark(); }),
@@ -100,7 +106,7 @@ export function makeTransmitter(packet, { filename = 'lumen' } = {}) {
     (v) => { mode = v; render(); });
   const el = h('div', { class: 'tx' }, body, picker);
   render();
-  return { el, destroy: stopAll };
+  return { el, destroy: stopAll, startSound:()=>mode==='som'&&startSound?startSound():Promise.resolve(false), isPlaying:()=>playing };
 }
 
 // ------------------------------------------------------------------ RECEPTOR
@@ -108,13 +114,14 @@ export function makeTransmitter(packet, { filename = 'lumen' } = {}) {
 export function makeReceiver({ onPacket }) {
   let mode = 'mic';
   let profile = prefs.profile || 'normal';
-  let mic = null, cam = null, spectrum = null;
+  let mic = null, cam = null, spectrum = null, startListening=null, generation=0;
   const body = h('div', { class: 'rx-body' });
   const status = h('div', { class: 'status' });
   const bar = h('div', { class: 'line' }, h('i'));
   const setStatus = (msg, kind = '') => { status.className = `status ${kind}`; status.textContent = msg; };
   const setProg = (p) => { bar.firstChild.style.width = `${(p * 100).toFixed(1)}%`; };
-  const stopAll = () => { mic?.stop(); mic = null; cam?.stop(); cam = null; spectrum?.destroy(); spectrum = null; };
+  const setMicState=value=>{body.dataset.micState=value;};
+  const stopAll = () => { generation++;mic?.stop();mic=null;cam?.stop();cam=null;spectrum?.destroy();spectrum=null;setMicState('off'); };
   const deliver = (bytes, origin) => {
     Promise.resolve().then(() => onPacket(bytes, origin)).catch((e) => { setStatus(e.message.toLowerCase(), 'err'); toast(e.message, 'err'); });
   };
@@ -122,29 +129,30 @@ export function makeReceiver({ onPacket }) {
   const renderMic = () => {
     const canvas = h('canvas', { class: 'spectrum' });
     const btn = h('button', { class: 'listen', title: 'Ouvir' }, svgIcon('mic', 24));
-    btn.onclick = async () => {
-      if (mic) { stopAll(); btn.classList.remove('live'); setStatus(''); setProg(0); return; }
-      try {
-        mic = new MicReceiver({
-          onFrame: (mag, rms, frac, best) => spectrum?.feed(mag, rms, frac, best),
-          onStatus: (s) => {
-            if (s.state === 'sync') setStatus('sincronizado', 'live');
-            if (s.state === 'data') { setProg(s.progress); setStatus(`${s.bytes} B · ${(s.progress * 100).toFixed(0)}%`, 'live'); }
-          },
-          onError: (msg) => { setProg(0); setStatus(msg.toLowerCase(), 'warn'); },
-          onPacket: (bytes) => { setProg(1); setStatus('recebido · CRC ok', 'ok'); deliver(bytes, 'som'); },
-        });
-        mic.setSensitivity(0.0004);
-        const sr = await mic.start(profile);
-        spectrum = new Spectrum(canvas); spectrum.sr = sr;
-        btn.classList.add('live');
-        setStatus(`ouvindo · ${(sr / 1000).toFixed(1)} kHz`, 'live');
-      } catch (e) { mic = null; setStatus(`microfone indisponível · ${e.message}`, 'err'); }
+    startListening=async()=>{
+      if(mode!=='mic')return false;
+      if(mic)return !!mic.running;
+      const token=generation;
+      setMicState('requesting');setStatus('Permita o microfone','live');
+      const receiver=new MicReceiver({
+        onFrame:(mag,rms,frac,best)=>{if(token===generation)spectrum?.feed(mag,rms,frac,best);},
+        onStatus:s=>{if(token!==generation)return;if(s.state==='sync')setStatus('Sinal detectado','live');if(s.state==='data'){setProg(s.progress);setStatus('Recebendo · '+Math.round(s.progress*100)+'%','live');}},
+        onError:msg=>{if(token===generation){setProg(0);setStatus(msg,'warn');}},
+        onPacket:bytes=>{if(token===generation){setProg(1);setStatus('Dados recebidos · verificando','live');deliver(bytes,'som');}},
+      });
+      mic=receiver;receiver.setSensitivity(.0004);
+      try{
+        const sr=await receiver.start(profile);
+        if(token!==generation||mic!==receiver){receiver.stop();return false;}
+        spectrum=new Spectrum(canvas);spectrum.sr=sr;
+        btn.classList.add('live');setMicState('active');setStatus('Microfone ativo','live');return true;
+      }catch(e){if(token===generation){mic=null;setMicState('error');setStatus(e.message,'err');}return false;}
     };
+    btn.onclick=()=>{if(mic){stopAll();btn.classList.remove('live');setStatus('Microfone desligado');setProg(0);}else void startListening();};
     return h('div', { class: 'rx-mic' },
       h('div', { class: 'spectrum-wrap' }, canvas, btn),
       pills(Object.keys(PROFILES).map((id) => ({ value: id, label: PROFILE_NAMES[id] })), profile, (v) => {
-        if (mic) { mic.stop(); mic = null; spectrum?.destroy(); spectrum = null; btn.classList.remove('live'); }
+        if (mic) { stopAll();btn.classList.remove('live'); }
         profile = v; prefs.profile = v; savePrefs();
         setStatus(`perfil ${PROFILE_NAMES[v]} · use o mesmo perfil nos dois aparelhos e toque no microfone`, '');
       }),
@@ -225,5 +233,5 @@ export function makeReceiver({ onPacket }) {
   ], mode, (v) => { mode = v; render(); });
   const el = h('div', { class: 'rx' }, body, bar, status, picker);
   render();
-  return { el, destroy: stopAll };
+  return { el, destroy: stopAll, startListening:()=>mode==='mic'&&startListening?startListening():Promise.resolve(false), isListening:()=>!!mic?.running };
 }

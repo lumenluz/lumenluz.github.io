@@ -2,6 +2,7 @@
 import { h, svgIcon } from './ui/dom.js';
 import { logoSVG, Cosmos, celebrate } from './ui/visual.js';
 import { universeView } from './ui/universe.js';
+import {installProductArt,productNav,connectTab,confirmationsTab} from './ui/product-shell.js';
 import { walletTab, sendTab, receiveTab, mineTab, chainTab, vaultTab, getMiner, lockScreen, pinSetup } from './ui/tabs.js';
 import { Chain, memoryChainStore } from './core/chain.js';
 import { indexedDbChainStore } from './core/store.js';
@@ -17,9 +18,13 @@ const TABS = [
   { id: 'minerar', label: 'Minerar', icon: 'mine', view: mineTab },
   { id: 'cadeia', label: 'Cadeia', icon: 'audit', view: chainTab },
   { id: 'cofre', label: 'Cofre', icon: 'vault', view: vaultTab },
+  { id: 'conectar', label: 'Conectar', icon: 'sound', view: connectTab },
+  { id: 'confirmacoes', label: 'Confirmações', icon: 'shield', view: confirmationsTab },
 ];
 // Menu ⋯ — o que não é do dia a dia aparece só quando pedido.
 const MENU = [
+  {id:'conectar',label:'conectar carteiras',sub:'escolher envio ou recebimento',icon:'sound'},
+  {id:'confirmacoes',label:'confirmações',sub:'histórico e blocos locais',icon:'shield'},
   { id: 'universo', label: 'universo', sub: 'explorar blocos reais da cadeia', icon: 'chain' },
   { id: 'minerar', label: 'mineração', sub: 'velocidade, alvo, blocos achados', icon: 'mine' },
   { id: 'cadeia', label: 'cadeia', sub: 'blocos, sincronizar, internet, passar o app', icon: 'audit' },
@@ -28,14 +33,16 @@ const MENU = [
 ];
 
 const fromHash = location.hash.slice(1);
-let current = TABS.some((t) => t.id === fromHash) ? fromHash : 'luz';
+let current = TABS.some((t) => t.id === fromHash) ? fromHash : 'universo';
 const cleanup = new Set();
 const sky = h('canvas', { class: 'cosmos', 'aria-hidden': 'true' });
 const cosmos = new Cosmos(sky);
+const navHost = h('div',{class:'product-nav-host',hidden:true});
+installProductArt();
 const main = h('main', { class: 'view' }, h('div', { class: 'loading' }, h('i'), 'acendendo a cadeia…'));
 const heightEl = h('span', { class: 'net' });
 const menuBtn = h('button', { class: 'menu-btn hidden', title: 'mais', onclick: () => openMenu() }, h('i'), h('i'), h('i'));
-const brandBtn = h('button', { class: 'brand', onclick: () => show('luz'), html: `${logoSVG(26)}<b>LUMEN</b>` });
+const brandBtn = h('button', { class: 'brand', onclick: () => show('universo'), html: `${logoSVG(26)}<b>LUMEN</b>` });
 let ctx = null;
 
 document.body.prepend(sky);
@@ -43,7 +50,7 @@ document.getElementById('app').append(
   h('header', { class: 'top' },
     brandBtn,
     h('div', { class: 'top-r' }, heightEl, menuBtn)),
-  main);
+  main,navHost);
 
 function openMenu() {
   const close = () => { sheet.classList.remove('open'); setTimeout(() => sheet.remove(), 250); };
@@ -69,16 +76,18 @@ function updateHeader() {
 function render(animate = false) {
   for (const fn of cleanup) { try { fn(); } catch { /* ok */ } }
   cleanup.clear();
-  document.body.classList.remove('universe-open');
+  document.body.classList.remove('universe-open','product-shell');
+  navHost.hidden=true;navHost.replaceChildren();
   brandBtn.classList.toggle('away', current !== 'luz'); // fora do início, a marca vira "voltar"
   const w = ctx.wallet;
   // Trancada: só a senha. Carteira sem senha (nova ou antiga): criar a senha antes de tudo.
-  if (w.exists && w.locked) { menuBtn.classList.add('hidden'); heightEl.classList.add('hidden'); main.replaceChildren(h('div', { class: 'enter' }, lockScreen(ctx, () => { current = 'luz'; render(true); }))); return; }
-  if (w.ready && !w.protected) { menuBtn.classList.add('hidden'); main.replaceChildren(h('div', { class: 'enter' }, pinSetup(ctx, () => { current = 'luz'; render(true); }))); return; }
-  if(current==='universo'&&!w.ready)current='luz';
+  if (w.exists && w.locked) { menuBtn.classList.add('hidden'); heightEl.classList.add('hidden'); main.replaceChildren(h('div', { class: 'enter' }, lockScreen(ctx, () => { current = 'universo'; render(true); }))); return; }
+  if (w.ready && !w.protected) { menuBtn.classList.add('hidden'); main.replaceChildren(h('div', { class: 'enter' }, pinSetup(ctx, () => { current = 'universo'; render(true); }))); return; }
+  if(!w.ready || !TABS.some(t=>t.id===current))current='luz';
   const tab = TABS.find((t) => t.id === current);
   if(current==='universo')document.body.classList.add('universe-open');
   main.replaceChildren(h('div', { class: animate && current !== 'universo' ? 'enter' : '' }, tab.view(ctx, render, cleanup)));
+  if(w.ready&&w.protected&&current!=='universo'){document.body.classList.add('product-shell');navHost.replaceChildren(productNav(current));navHost.hidden=false;}
   updateHeader();
 }
 
@@ -98,6 +107,7 @@ for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => { lastTo
 setInterval(() => { if (ctx?.wallet.ready && Date.now() - lastTouch > 5 * 60_000) lockNow(); }, 15_000);
 
 function show(id) {
+  if(id==='trancar'){void lockNow();return;}
   current = id;
   history.replaceState(null, '', `#${id}`);
   render(true);
