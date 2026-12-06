@@ -20,12 +20,37 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm test
-      - run: npm run build
-      - run: npm install --no-save --package-lock=false playwright@1.56.1
-      - run: npx playwright install --with-deps chromium
-      - run: node tests/browser-audio.mjs
-      - run: node tests/visual-offline.mjs
+      - id: syntax
+        run: find src -name '*.js' -not -path 'src/vendor/*' -exec node --check {} \;
+      - id: protocol
+        run: npm test
+      - id: build
+        run: npm run build
+      - id: install
+        run: npm install --no-save --package-lock=false playwright@1.56.1
+      - id: browser_install
+        run: npx playwright install --with-deps chromium
+      - id: media
+        run: node tests/browser-audio.mjs
+      - id: visual_offline
+        run: node tests/visual-offline.mjs
+      - name: Record QA evidence for this exact commit
+        if: always()
+        env:
+          QA_SYNTAX: ${{ steps.syntax.outcome }}
+          QA_PROTOCOL: ${{ steps.protocol.outcome }}
+          QA_BUILD: ${{ steps.build.outcome }}
+          QA_INSTALL: ${{ steps.install.outcome }}
+          QA_BROWSER_INSTALL: ${{ steps.browser_install.outcome }}
+          QA_MEDIA: ${{ steps.media.outcome }}
+          QA_VISUAL_OFFLINE: ${{ steps.visual_offline.outcome }}
+        run: node scripts/qa-report.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-run-report
+          path: qa-report/
+          retention-days: 90
       - uses: actions/upload-artifact@v4
         if: always()
         with:
