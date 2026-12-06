@@ -9,7 +9,7 @@ await mkdir(out,{recursive:true});
 const server=createServer(async(req,res)=>{try{
   let path=new URL(req.url,'http://localhost').pathname;
   if(path==='/qa'){res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/src/styles.css"><button id="start">Enviar</button><button id="receive">Receber</button><main id="out"></main>');return;}
-  if(path==='/')path='/dist/index.html';
+  if(path==='/'||path==='/dist/')path='/dist/index.html';
   const file=resolve(root,'.'+path);
   if(!file.startsWith(root+'/')){res.writeHead(403);res.end();return;}
   res.setHeader('Content-Type',({'.js':'text/javascript','.css':'text/css','.html':'text/html','.webmanifest':'application/manifest+json','.svg':'image/svg+xml'})[extname(file)]||'application/octet-stream');
@@ -28,7 +28,8 @@ const profiles=[
 ];
 try{
  for(const [name,profile] of profiles){
-  const context=await browser.newContext({...profile,permissions:['microphone']});
+  const {defaultBrowserType,...options}=profile;
+  const context=await browser.newContext({...options,permissions:['microphone']});
   const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(url+'/qa');
   await page.evaluate(async()=>{
