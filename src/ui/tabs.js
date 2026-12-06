@@ -631,7 +631,7 @@ export function receiveTab(ctx, refresh, cleanup) {
     const hello=session?.hello || encodeReceiveCode(addrs,locator);
     expectedHint=await pairingHint(hello);
     if(closed||done||token!==receiveEpoch)return;
-    codeTx = makeTransmitter(hello, { filename: 'lumen-endereco', preferredProfile:'normal', onState:(state,error)=>{if(closed||done||token!==receiveEpoch)return;panel.media('sound',state==='sending'?'Som transmitindo':state==='sent'?'Som transmitido':state==='blocked'?'Som bloqueado':'Preparando som',state==='sending'||state==='sent');if(state==='blocked')panel.set('Ative o som',error||'Toque no botão abaixo');}, beforeSound: profile => receiver.startListening(profile) });
+    codeTx = makeTransmitter(hello, { filename: 'lumen-endereco', preferredProfile:'normal', onState:(state,error)=>{if(closed||done||token!==receiveEpoch)return;panel.media('sound',state==='sending'?'Som transmitindo':state==='sent'?'Som transmitido':state==='blocked'?'Som bloqueado':'Preparando som',state==='sending'||state==='sent');if(state==='blocked')panel.set('Ative o som',error||'Toque no botão abaixo');}, beforeSound: () => receiver.isListening() });
     content.replaceChildren(
       session ? h('p', { class: 'conversation-code' }, `Código: ${session.fingerprint}`) : h('p',{class:'whisper'},'Modo compatível · recibo sem autenticação'),
       h('p',{class:'cue'},'Quem paga deve tocar em Enviar.'),
@@ -639,7 +639,7 @@ export function receiveTab(ctx, refresh, cleanup) {
         h('button', { class: 'addr', onclick: () => copyText(text), title: 'copiar endereço' }, shortHex(text, 8)),
         h('button', { class: 'link', onclick: stepOther }, 'usar QR como alternativa'),
         h('button', { class: 'link', onclick: () => stepWait(!!session) }, session ? 'modo compatível antigo' : 'tentar sessão segura'))));
-    const startDiscovery=()=>{if(closed||done||token!==receiveEpoch||paired)return;discovery?.stop();discovery=new Discovery({emit:()=>codeTx.startSound(),busy:()=>receiver.isBusy()||!!processing,status:state=>{if(closed||done)return;if(state==='broadcast')panel.set('Anunciando sua carteira','Aproxime os aparelhos');if(state==='listening')panel.set('Aguardando pagamento','O outro aparelho pode encontrar você');if(state==='exhausted'||state==='blocked')panel.set('Aguardando conexão','Toque em Tentar novamente se necessário');}});discovery.start();};
+    const startDiscovery=()=>{if(closed||done||token!==receiveEpoch||paired)return;discovery?.stop();discovery=new Discovery({emit:()=>codeTx.startSound(),busy:()=>receiver.isBusy()||!!processing,status:state=>{if(closed||done)return;if(state==='broadcast')panel.set('Anunciando sua carteira','Aproxime os aparelhos');if(state==='listening')panel.set('Aguardando pagamento','O outro aparelho pode encontrar você');if(state==='exhausted')panel.set('Aguardando conexão','Toque em Ativar som e microfone se necessário');if(state==='blocked')panel.set('Ative o som','Toque em Ativar som e microfone');}});discovery.start();};
     const retry=h('button',{class:'cta',onclick:async()=>{void unlockSound();if(receiver.isBusy()||processing||codeTx?.isPlaying())return;paired=false;await receiver.startListening('normal');startDiscovery();}},svgIcon('sound',18),'Ativar som e microfone');content.append(retry);
     if(await listening)startDiscovery();else if(!closed&&!done&&token===receiveEpoch){panel.media('mic','Microfone indisponível');startDiscovery();}
   };
