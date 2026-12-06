@@ -151,7 +151,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     g.fillStyle='#080a0d';g.fillRect(0,0,w,hh);
     layer(index,Math.exp(f*step),1-blend,cx,cy);layer(index+1,Math.exp((f-1)*step),blend,cx,cy);
     drawHole(cx+wrap(px*.22+w/2,w)-w/2,cy+wrap(py*.22+hh/2,hh)-hh/2,extent*(.85+.24*Math.sin(f*Math.PI)),-.32+Math.sin(index*.7)*.22);
-    const phase=miner.running&&!reduced()?performance.now()/3200:0;
+    const phase=miner.running&&miner.workers?.length&&!reduced()?performance.now()/3200:0;
     const local=.82+.55*Math.sin(f*Math.PI),ax=wrap(px*.34+w/2,w)-w/2,ay=wrap(py*.34+hh/2,hh)-hh/2;
     let n=0;positions=blocks.slice(0,10).map(b=>{const i=n,z=b.candidate?0:i*.21,x=b.candidate?Math.cos(phase)*.26:Math.cos(i*1.27+.6+phase*.12)*(.45+i*.055),y=b.candidate?Math.sin(phase)*.20:Math.sin(i*1.27+.6+phase*.12)*(.25+i*.018);if(!b.candidate)n++;const rad=extent*.79*local/(1+z*.65);return {block:b,x:cx+x*rad+ax,y:cy+y*rad+ay,size:Math.max(9,Math.min(32,24*local/(1+z*.55)))};});
     for(const p of [...positions].reverse()){
@@ -171,7 +171,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   function tick(t){raf=0;if(disposed||document.hidden)return;
     const moving=Math.abs(target-zoom)>.001||Math.abs(gx-px)>.04||Math.abs(gy-py)>.04;
     if(moving){const f=reduced()?1:1-Math.exp(-Math.min(80,Math.max(16,t-last))/65);zoom+=(target-zoom)*f;px+=(gx-px)*f;py+=(gy-py)*f;dirty=true;}
-    const mining=!!miner.running&&!reduced();if((dirty||mining)&&t-last>=32){last=t;dirty=false;draw();}
+    const mining=!!(miner.running&&miner.workers?.length)&&!reduced();if((dirty||mining)&&t-last>=32){last=t;dirty=false;draw();}
     if(dirty||moving||mining)raf=requestAnimationFrame(tick);
   }
   const pts=new Map();let moved=0,dist=0;
@@ -186,7 +186,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const observer=typeof ResizeObserver==='function'?new ResizeObserver(resize):null;observer?.observe(canvas);
   document.addEventListener('visibilitychange',visibility);window.addEventListener('resize',resize);
   cleanup.add(()=>{disposed=true;observer?.disconnect();clearInterval(timer);off();cancelAnimationFrame(raf);window.removeEventListener('resize',resize);document.removeEventListener('visibilitychange',visibility);tex.onload=ring.onload=tex.onerror=ring.onerror=null;tiles.clear();});
-  miner.h={onTemplate:()=>{refresh();invalidate();},onRate:()=>{refresh();invalidate();},onFound:()=>{refresh();invalidate();},onStop:()=>{refresh();invalidate();}};
+  miner.h={onTemplate:()=>{refresh();invalidate();},onRate:()=>{invalidate();},onFound:()=>{refresh();invalidate();},onStop:()=>{refresh();invalidate();}};
   cleanup.add(()=>{miner.h={};});
   refresh();requestAnimationFrame(()=>{if(!disposed)resize();});
   return root;
