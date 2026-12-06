@@ -7,6 +7,12 @@ function audioContext() {
   return sharedCtx;
 }
 
+// Call during the original click before any crypto or permission await.
+export function unlockSound() {
+  try { const ctx = audioContext(); return ctx.state === 'suspended' ? ctx.resume().then(()=>true,()=>false) : Promise.resolve(true); }
+  catch { return Promise.resolve(false); }
+}
+
 /** Toca um pacote no alto-falante. Retorna { done: Promise, stop(), seconds }. */
 export async function playPacket(bytes, profileId, { volume = 0.7, repeat = 1, onProgress } = {}) {
   const ctx = audioContext();
