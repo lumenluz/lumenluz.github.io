@@ -57,5 +57,25 @@ try{
   await page.click('#start');
   await page.waitForFunction(()=>window.result!==null,{},{timeout:30000});
   const result=await page.evaluate(()=>window.result);
-  assert.ok(result.ok,result.error);console.log('✓ Browser: microphone request on tap, live stream, speaker completion, microphone cleanup, denied permission feedback, speaker independent of microphone');
+  assert.ok(result.ok,result.error);
+  await page.evaluate(async()=>{
+    const {sendTab,receiveTab}=await import('/src/ui/tabs.js');
+    const cleanup=new Set();
+    const ctx={wallet:{ready:true,state:{sent:[]},receiveAddresses:async()=>[new Uint8Array(20).fill(1)],history:()=>[]},chain:{locator:()=>[],onChange:()=>()=>{}}};
+    const original=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    window.requests=0;
+    navigator.mediaDevices.getUserMedia=(opts)=>{window.requests++;return original(opts);};
+    window.openTab=kind=>{
+      for(const fn of cleanup)fn();cleanup.clear();
+      document.querySelector('#out').replaceChildren((kind==='send'?sendTab:receiveTab)(ctx,()=>{},cleanup));
+    };
+    document.querySelector('#start').onclick=()=>window.openTab('send');
+  });
+  await page.click('#start');
+  await page.waitForFunction(()=>window.requests===1&&document.querySelector('#out').textContent.includes('Microfone ativo'),{},{timeout:15000});
+  await page.evaluate(()=>{document.querySelector('#start').onclick=()=>window.openTab('receive');});
+  await page.click('#start');
+  await page.waitForFunction(()=>window.requests===2&&document.querySelector('#out').textContent.includes('Som transmitindo'),{},{timeout:15000});
+  console.log('✓ Send/Receive real UI tap: microphone requested immediately; Receive automatically begins playback.');
+  console.log('✓ Browser: microphone request on tap, live stream, speaker completion, microphone cleanup, denied permission feedback, speaker independent of microphone');
 }finally{await browser.close();await new Promise(r=>server.close(r));}
