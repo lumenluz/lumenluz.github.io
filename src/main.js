@@ -1,7 +1,7 @@
 // LUMEN v0.2 — ponto de entrada (Cadeia de Luz, rede de teste).
 import { h, svgIcon } from './ui/dom.js';
 import { logoSVG, Cosmos, celebrate } from './ui/visual.js';
-import { walletTab, sendTab, receiveTab, mineTab, chainTab, vaultTab, getMiner } from './ui/tabs.js';
+import { walletTab, sendTab, receiveTab, mineTab, chainTab, vaultTab, getMiner, lockScreen, pinSetup } from './ui/tabs.js';
 import { Chain, memoryChainStore } from './core/chain.js';
 import { indexedDbChainStore } from './core/store.js';
 import { KeyWallet, localKeyStore } from './core/keys.js';
@@ -20,7 +20,8 @@ const TABS = [
 const MENU = [
   { id: 'minerar', label: 'mineração', sub: 'velocidade, alvo, blocos achados', icon: 'mine' },
   { id: 'cadeia', label: 'cadeia', sub: 'blocos, sincronizar, internet, passar o app', icon: 'audit' },
-  { id: 'cofre', label: 'cofre', sub: 'suas 9 palavras e backup', icon: 'vault' },
+  { id: 'cofre', label: 'cofre', sub: 'suas 9 palavras, backup, sair', icon: 'vault' },
+  { id: 'trancar', label: 'trancar', sub: 'pede a senha para abrir de novo', icon: 'shield' },
 ];
 
 const fromHash = location.hash.slice(1);
@@ -44,7 +45,7 @@ document.getElementById('app').append(
 function openMenu() {
   const close = () => { sheet.classList.remove('open'); setTimeout(() => sheet.remove(), 250); };
   const sheet = h('div', { class: 'sheet', onclick: (e) => { if (e.target === sheet) close(); } },
-    h('div', { class: 'sheet-in' }, ...MENU.map((it) => h('button', { class: 'sheet-item', onclick: () => { close(); show(it.id); } },
+    h('div', { class: 'sheet-in' }, ...MENU.map((it) => h('button', { class: 'sheet-item', onclick: () => { close(); if (it.id === 'trancar') lockNow(); else show(it.id); } },
       svgIcon(it.icon, 20), h('div', {}, h('b', {}, it.label), h('small', {}, it.sub))))));
   document.body.append(sheet);
   requestAnimationFrame(() => sheet.classList.add('open'));
@@ -53,8 +54,8 @@ function openMenu() {
 function updateHeader() {
   if (!ctx) return;
   const { chain, wallet } = ctx;
-  menuBtn.classList.toggle('hidden', !wallet.ready);
-  heightEl.classList.toggle('hidden', !wallet.ready);
+  menuBtn.classList.toggle('hidden', !(wallet.ready && wallet.protected));
+  heightEl.classList.toggle('hidden', !(wallet.ready && wallet.protected));
   const ns = ctx.netStatus;
   const on = ns?.running;
   heightEl.replaceChildren(h('i'), h('span', { class: 'net-id' }, `${NET.id} · `), `#${chain.height.toLocaleString('pt-BR')}`, h('span', {}, on ? ` · internet ${ns.connected}/${ns.relays.length}` : ' · offline'), getMiner(ctx).auto && getMiner(ctx).running ? h('span', { class: 'confirming' }, ' · confirmando') : '');
@@ -66,10 +67,29 @@ function render(animate = false) {
   for (const fn of cleanup) { try { fn(); } catch { /* ok */ } }
   cleanup.clear();
   brandBtn.classList.toggle('away', current !== 'luz'); // fora do início, a marca vira "voltar"
+  const w = ctx.wallet;
+  // Trancada: só a senha. Carteira sem senha (nova ou antiga): criar a senha antes de tudo.
+  if (w.exists && w.locked) { menuBtn.classList.add('hidden'); heightEl.classList.add('hidden'); main.replaceChildren(h('div', { class: 'enter' }, lockScreen(ctx, () => { current = 'luz'; render(true); }))); return; }
+  if (w.ready && !w.protected) { menuBtn.classList.add('hidden'); main.replaceChildren(h('div', { class: 'enter' }, pinSetup(ctx, () => { current = 'luz'; render(true); }))); return; }
   const tab = TABS.find((t) => t.id === current);
   main.replaceChildren(h('div', { class: animate ? 'enter' : '' }, tab.view(ctx, render, cleanup)));
   updateHeader();
 }
+
+async function lockNow() {
+  if (!ctx?.wallet.protected) return;
+  await ctx.wallet.lock();
+  current = 'luz';
+  render(true);
+}
+// Trava automática: 1 min fora da tela ou 5 min sem toque.
+let hiddenAt = 0, lastTouch = Date.now();
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') hiddenAt = Date.now();
+  else if (hiddenAt && Date.now() - hiddenAt > 60_000) lockNow();
+});
+for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => { lastTouch = Date.now(); }, { passive: true });
+setInterval(() => { if (ctx?.wallet.ready && Date.now() - lastTouch > 5 * 60_000) lockNow(); }, 15_000);
 
 function show(id) {
   current = id;
@@ -129,7 +149,7 @@ addEventListener('lumen:go', (e) => show(e.detail));
   // está na aba Minerar — com ou sem internet.
   let lastMempool = 0;
   setInterval(() => {
-    if (!wallet.ready) return;
+    if (!wallet.exists) return; // trancada também confirma (usa chaves de mineração já preparadas)
     const m = getMiner(ctx);
     const pending = chain.mempool.size;
     if (pending > lastMempool) m.optOut = false; // pagamento novo: volta a ajudar

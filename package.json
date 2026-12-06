@@ -1,6 +1,6 @@
 {
   "name": "lumen",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "LUMEN — Cadeia de Luz (rede de teste): blockchain pós-quântica com pagamentos por som e luz, 100% no navegador.",
   "type": "module",
   "license": "MIT",
@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "node scripts/serve.mjs 5173",
     "build": "node scripts/build-standalone.mjs",
-    "test": "node tests/chain.test.mjs && node tests/nostr.test.mjs && node tests/modem.test.mjs"
+    "test": "node tests/chain.test.mjs && node tests/lock.test.mjs && node tests/nostr.test.mjs && node tests/modem.test.mjs"
   },
   "engines": {
     "node": ">=20"

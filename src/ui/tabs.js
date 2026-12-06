@@ -89,6 +89,91 @@ export async function handlePacket(ctx, bytes, origin) {
   return { kind: p.type === PKT.RECEIVE ? 'code' : p.type === PKT.LOCATOR ? 'locator' : 'other', packet: p, origin };
 }
 
+// ================================================================= SENHA
+
+/**
+ * Teclado de senha: 6 pontos e teclas grandes (também aceita o teclado físico).
+ * onSubmit(pin) → true (ok) ou texto de erro.
+ */
+export function pinPad({ title, sub = '', onSubmit, keyTarget = window }) {
+  let pin = '';
+  let busy = false;
+  const dots = h('div', { class: 'pin-dots' }, ...Array.from({ length: 6 }, () => h('i')));
+  const msg = h('p', { class: 'pin-msg' }, sub);
+  const paint = () => [...dots.children].forEach((d, i) => d.classList.toggle('on', i < pin.length));
+  const press = async (k) => {
+    if (busy) return;
+    if (k === '⌫') pin = pin.slice(0, -1);
+    else if (pin.length < 6) pin += k;
+    paint();
+    if (pin.length === 6) {
+      busy = true; el.classList.add('busy');
+      const r = await onSubmit(pin);
+      busy = false; el.classList.remove('busy');
+      if (r !== true) { msg.textContent = r || 'senha errada'; el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); pin = ''; paint(); }
+    }
+  };
+  const keys = h('div', { class: 'pin-keys' }, ...['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'].map((k) =>
+    k ? h('button', { class: 'pin-key', onclick: () => press(k) }, k) : h('span')));
+  const onKey = (e) => { if (/^\d$/.test(e.key)) press(e.key); else if (e.key === 'Backspace') press('⌫'); };
+  keyTarget.addEventListener('keydown', onKey);
+  const el = h('div', { class: 'pin' }, h('p', { class: 'pin-title' }, title), dots, msg, keys);
+  return { el, destroy: () => keyTarget.removeEventListener('keydown', onKey) };
+}
+
+/** Pede a senha numa folha por cima da tela (para assinar, mostrar a frase, sair). */
+export function askPin(wallet, title) {
+  return new Promise((resolve) => {
+    const close = (ok) => { pad.destroy(); sheet.classList.remove('open'); setTimeout(() => sheet.remove(), 250); resolve(ok); };
+    const pad = pinPad({ title, onSubmit: async (p) => { if (await wallet.checkPin(p)) { close(true); return true; } return 'senha errada'; } });
+    const sheet = h('div', { class: 'sheet', onclick: (e) => { if (e.target === sheet) close(false); } }, h('div', { class: 'sheet-in pin-sheet' }, pad.el,
+      h('button', { class: 'link', onclick: () => close(false) }, 'cancelar')));
+    document.body.append(sheet);
+    requestAnimationFrame(() => sheet.classList.add('open'));
+  });
+}
+
+/** Tela de trancado: só a marca e a senha. */
+export function lockScreen(ctx, onOpen) {
+  const { wallet } = ctx;
+  const KEY = 'lumen.pin.fails';
+  const fails = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{"n":0,"t":0}'); } catch { return { n: 0, t: 0 }; } };
+  const pad = pinPad({
+    title: 'digite sua senha',
+    onSubmit: async (p) => {
+      const f = fails();
+      const wait = f.n >= 5 ? Math.min(3600, 30 * 2 ** (f.n - 5)) * 1000 - (Date.now() - f.t) : 0;
+      if (wait > 0) return `muitas tentativas · espere ${Math.ceil(wait / 1000)} s`;
+      try { await wallet.unlock(p); localStorage.removeItem(KEY); pad.destroy(); onOpen(); return true; }
+      catch { localStorage.setItem(KEY, JSON.stringify({ n: f.n + 1, t: Date.now() })); return f.n + 1 >= 5 ? 'senha errada · próximas tentativas com espera' : 'senha errada'; }
+    },
+  });
+  return h('div', { class: 'screen genesis locked' }, h('div', { class: 'brand-big', html: logoSVG(54) }), pad.el,
+    h('button', { class: 'link', onclick: () => { if (confirm('Esqueceu a senha? Você pode apagar a carteira deste aparelho e restaurar com as 9 palavras. Sem as palavras, as moedas se perdem. Continuar?')) { wallet.wipe(); localStorage.removeItem(KEY); onOpen(); } } }, 'esqueci a senha'));
+}
+
+/** Criar a senha (obrigatória): logo depois de acender, ou na primeira abertura de carteira antiga. */
+export function pinSetup(ctx, onDone) {
+  const { wallet } = ctx;
+  const root = h('div', { class: 'screen genesis' });
+  let first = null, pad = null;
+  const ask = () => {
+    pad?.destroy();
+    pad = pinPad({
+      title: first ? 'repita a senha' : 'crie uma senha de 6 números',
+      sub: first ? '' : 'ela tranca esta carteira neste aparelho · ninguém assina nada sem ela',
+      onSubmit: async (p) => {
+        if (!first) { first = p; ask(); return true; }
+        if (p !== first) { first = null; setTimeout(ask, 700); return 'não bateu · vamos de novo'; }
+        await wallet.setPin(p); pad.destroy(); onDone(); return true;
+      },
+    });
+    root.replaceChildren(h('div', { class: 'brand-big', html: logoSVG(54) }), pad.el);
+  };
+  ask();
+  return root;
+}
+
 // ================================================================= LUZ (início)
 // Uma tela, dois botões, um gesto: o céu é o minerador (toque para minerar), Receber e Enviar
 // abrem fluxos de uma etapa por vez. O resto (cadeia, cofre, passar o app) mora no menu ⋯.
@@ -228,30 +313,34 @@ export function walletTab(ctx, refresh, cleanup) {
 export function vaultTab(ctx, refresh) {
   const { wallet } = ctx;
   if (!wallet.ready) return needWallet();
-  const words = (wallet.state.phrase || '').split(' ').filter(Boolean);
+  const words = (wallet.phrase || '').split(' ').filter(Boolean);
   const phrase = h('div', { class: 'phrase blur' }, ...words.map((w, i) => h('span', {}, h('i', {}, i + 1), w)));
-  const reveal = h('button', { class: 'cta', onclick: () => {
+  const reveal = h('button', { class: 'cta', onclick: async () => {
+    if (!(await askPin(wallet, 'senha para mostrar as palavras'))) return;
     phrase.classList.remove('blur');
     reveal.replaceWith(done);
   } }, svgIcon('eye', 18), 'mostrar minhas 9 palavras');
   const done = h('button', { class: 'cta', onclick: () => { wallet.state.backedUp = true; wallet.save(); toast('frase guardada', 'ok'); go('luz'); } }, svgIcon('check', 18), 'anotei no papel');
   const more = h('div', { class: 'row center wrap hidden' },
-    h('button', { class: 'icon-btn', title: 'Copiar frase', onclick: () => copyText(wallet.state.phrase || '') }, svgIcon('copy', 18)),
+    h('button', { class: 'icon-btn', title: 'Copiar frase', onclick: async () => { if (await askPin(wallet, 'senha para copiar as palavras')) copyText(wallet.phrase || ''); } }, svgIcon('copy', 18)),
     h('button', { class: 'icon-btn', title: 'Exportar chaves (backup)', onclick: () => downloadBlob(new Blob([wallet.exportBackup()], { type: 'application/json' }), `lumen-chaves-${Date.now()}.json`) }, svgIcon('download', 18)),
     h('button', { class: 'icon-btn', title: 'Importar chaves', onclick: async () => {
       const f = await pickFile('.json,application/json'); if (!f) return;
       try { wallet.importBackup(await f.text()); toast('chaves restauradas', 'ok'); refresh(); } catch (e) { toast(e.message, 'err'); }
     } }, svgIcon('upload', 18)),
-    h('button', { class: 'icon-btn danger', title: 'Apagar carteira deste aparelho', onclick: () => {
-      if (confirm('Apagar as chaves deste aparelho? Sem a frase, as moedas ficam inacessíveis.')) { wallet.wipe(); go('luz'); }
-    } }, svgIcon('trash', 18)));
+  );
   return h('div', { class: 'screen vault-page' },
     h('h2', { class: 'title' }, 'cofre'),
     h('p', { class: 'whisper' }, 'estas 9 palavras recuperam todas as suas moedas em qualquer aparelho · escreva no papel · nunca mostre a ninguém'),
     phrase,
     reveal,
     h('button', { class: 'link', onclick: () => more.classList.toggle('hidden') }, 'mais opções'),
-    more);
+    more,
+    h('button', { class: 'leave', onclick: async () => {
+      if (!(await askPin(wallet, 'senha para sair da carteira'))) return;
+      if (!confirm('Sair desta carteira apaga as chaves DESTE aparelho. Para voltar, você vai precisar das 9 palavras. Já guardou as 9 palavras?')) return;
+      wallet.wipe(); toast('carteira removida deste aparelho', 'ok'); go('luz');
+    } }, 'sair desta carteira'));
 }
 
 function onboarding(ctx, refresh) {
@@ -265,7 +354,7 @@ function onboarding(ctx, refresh) {
   ignite.onclick = async () => {
     ignite.classList.add('busy');
     await wallet.createNew();
-    root.classList.add('lit'); // a luz se expande e vira o céu da carteira
+    root.classList.add('lit'); // a luz se expande; em seguida, a senha
     setTimeout(refresh, 900);
   };
   root.append(
@@ -319,6 +408,7 @@ export function sendTab(ctx, refresh, cleanup) {
     sign.onclick = async () => {
       const v = read();
       if (!(v > 0 && v + FEE <= avail)) return;
+      if (!(await askPin(wallet, `assinar ${fmtLMN(v)} LMN`))) return;
       sign.classList.add('busy'); sign.replaceChildren(h('i', { class: 'spinner' }), 'assinando');
       try {
         const { bytes, txidHex } = await wallet.pay(chain, dest, v, FEE);

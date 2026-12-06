@@ -13,6 +13,17 @@ import { encodeTx, txidOf, sighash, outKey } from './tx.js';
 
 const EMPTY = () => ({ v: 2, phrase: null, masterHex: null, nextKey: 0, keys: {}, receive: [], sent: [], createdAt: Date.now() });
 
+// ---- senha (PIN): a frase e a chave-mestra ficam CIFRADAS no aparelho (AES-GCM 256, chave
+// derivada da senha com PBKDF2-SHA256). Sem a senha, quem pega o aparelho não assina nada.
+// Limite honesto: com acesso ao armazenamento do navegador e tempo, uma senha de 6 números
+// pode ser testada por força bruta (horas num computador potente); senha longa resiste mais.
+const PIN_ITER = 310_000;
+const te = new TextEncoder();
+async function pinKey(pin, salt) {
+  const base = await crypto.subtle.importKey('raw', te.encode(pin), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: PIN_ITER }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+
 export function localKeyStore(key = 'lumen.keys.teste-1') {
   return {
     load() { try { const r = localStorage.getItem(key); return r ? JSON.parse(r) : null; } catch { return null; } },
@@ -30,10 +41,56 @@ export class KeyWallet {
   constructor(store) {
     this.store = store;
     this.state = store.load() || EMPTY();
-    this.master = this.state.masterHex ? fromHex(this.state.masterHex) : null;
+    this.master = !this.state.lock && this.state.masterHex ? fromHex(this.state.masterHex) : null;
+    this.secret = null; // frase decifrada, só na memória e só enquanto destrancada
   }
 
   get ready() { return !!this.master; }
+  /** Existe carteira neste aparelho (trancada ou não). */
+  get exists() { return !!(this.state.lock || this.state.masterHex); }
+  get protected() { return !!this.state.lock; }
+  get locked() { return this.protected && !this.master; }
+  get phrase() { return this.secret?.phrase ?? this.state.phrase; }
+
+  /** Define a senha: cifra frase + chave-mestra e apaga as versões abertas do armazenamento. */
+  async setPin(pin) {
+    if (!this.master) throw new Error('Carteira trancada');
+    if (!/^\d{6,}$/.test(pin)) throw new Error('A senha precisa ter pelo menos 6 números');
+    const secret = { phrase: this.phrase, masterHex: toHex(this.master) };
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await pinKey(pin, salt), te.encode(JSON.stringify(secret))));
+    this.state.lock = { v: 1, iter: PIN_ITER, salt: toBase64(salt), iv: toBase64(iv), ct: toBase64(ct) };
+    this.state.phrase = null; this.state.masterHex = null;
+    this.secret = secret;
+    this.save();
+  }
+
+  async _open(pin) {
+    const L = this.state.lock;
+    try {
+      const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromBase64(L.iv) }, await pinKey(pin, fromBase64(L.salt)), fromBase64(L.ct));
+      return JSON.parse(new TextDecoder().decode(pt));
+    } catch { throw new Error('Senha errada'); }
+  }
+
+  /** Destranca com a senha (erro 'Senha errada' se não bater). */
+  async unlock(pin) {
+    const s = await this._open(pin);
+    this.secret = s; this.master = fromHex(s.masterHex);
+  }
+
+  /** Confere a senha sem mudar nada (para assinar e para mostrar a frase). */
+  async checkPin(pin) { if (!this.protected) return true; try { await this._open(pin); return true; } catch { return false; } }
+
+  /** Tranca: tira a chave-mestra da memória. Deixa chaves prontas para a mineração continuar. */
+  async lock() {
+    if (!this.protected || !this.master) return;
+    this.state.minerPool = this.state.minerPool || [];
+    while (this.state.minerPool.length < 40) this.state.minerPool.push(toHex(await this.newAddress('minerar')));
+    this.save();
+    this.master = null; this.secret = null;
+  }
   save() { this.store.save(this.state); }
 
   async createNew() {
@@ -71,7 +128,7 @@ export class KeyWallet {
     return last + 1;
   }
 
-  wipe() { this.store.clear(); this.state = EMPTY(); this.master = null; }
+  wipe() { this.store.clear(); this.state = EMPTY(); this.master = null; this.secret = null; }
 
   async newAddress(label = 'receber') {
     const index = this.state.nextKey++;
@@ -187,7 +244,15 @@ export class KeyWallet {
   }
 
   /** Chave dedicada para receber a recompensa de mineração. */
-  async minerAddress() { return this.newAddress('minerar'); }
+  async minerAddress() {
+    if (!this.master) { // trancada: usa chaves já preparadas
+      const hex = this.state.minerPool?.shift();
+      if (!hex) throw new Error('Carteira trancada');
+      this.save();
+      return fromHex(hex);
+    }
+    return this.newAddress('minerar');
+  }
 
   exportBackup() {
     return JSON.stringify({ lumenKeys: 2, network: 'teste-1', exportedAt: new Date().toISOString(), state: this.state }, null, 2);
@@ -197,7 +262,8 @@ export class KeyWallet {
     const o = JSON.parse(json);
     if (o.lumenKeys !== 2 || !o.state) throw new Error('Arquivo não é um backup de chaves LUMEN v2');
     this.state = o.state;
-    this.master = fromHex(this.state.masterHex);
+    this.master = !this.state.lock && this.state.masterHex ? fromHex(this.state.masterHex) : null;
+    this.secret = null;
     this.save();
   }
 

@@ -409,3 +409,19 @@ textarea.code { font: 12px/1.6 var(--mono); word-break: break-all; resize: verti
 .eye-swap { font-size: 11px; margin-top: 4px; padding: 0; }
 .ack { display: grid; justify-items: center; gap: 6px; margin: 6px 0 10px; }
 .ack-qr { width: 170px; height: 170px; border-radius: 12px; background: #fff; }
+/* v0.4.2 — senha */
+.pin { display: grid; justify-items: center; gap: 16px; width: min(320px, 100%); }
+.pin-title { margin: 0; font-size: 15px; font-weight: 300; letter-spacing: 0.04em; color: var(--ink); }
+.pin-msg { margin: -4px 0 0; min-height: 16px; font: 11px var(--mono); color: var(--dim); text-align: center; max-width: 300px; }
+.pin-dots { display: flex; gap: 16px; padding: 6px 0; }
+.pin-dots i { width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(255, 217, 154, 0.45); transition: 0.15s; }
+.pin-dots i.on { background: var(--amber2); border-color: var(--amber2); box-shadow: 0 0 12px rgba(255, 181, 71, 0.6); }
+.pin-keys { display: grid; grid-template-columns: repeat(3, 76px); gap: 14px; }
+.pin-key { width: 76px; height: 76px; border-radius: 50%; border: 1px solid var(--line); background: var(--glass2); font: 300 26px var(--sans); color: var(--ink); transition: 0.12s; }
+.pin-key:active { background: rgba(255, 181, 71, 0.18); border-color: rgba(255, 181, 71, 0.4); }
+.pin.busy .pin-dots i { animation: breathe 0.6s ease-in-out infinite; }
+.pin.shake .pin-dots { animation: shake 0.4s; }
+@keyframes shake { 20%, 60% { transform: translateX(-8px); } 40%, 80% { transform: translateX(8px); } }
+.pin-sheet { display: grid; justify-items: center; gap: 8px; padding: 26px 8px 14px; }
+.locked .pin { margin-top: 10px; }
+.leave { margin-top: 26px; background: none; border: 0; color: var(--bad); font: 12px var(--mono); letter-spacing: 0.08em; opacity: 0.75; }
