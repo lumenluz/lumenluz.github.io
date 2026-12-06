@@ -31,7 +31,7 @@ export class Cosmos {
     // comprometer a animação. Em segundo plano, não redesenhamos o canvas.
     this.lastFrame = 0;
     const loop = (now) => {
-      if (!document.hidden && now - this.lastFrame >= 1000 / 30) {
+      if (!document.hidden && !document.body.classList.contains('universe-open') && now - this.lastFrame >= 1000 / 30) {
         this._draw();
         this.lastFrame = now;
       }
