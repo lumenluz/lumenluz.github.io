@@ -40,7 +40,7 @@ function pills(options, value, onChange) {
 
 // ------------------------------------------------------------------ TRANSMISSOR
 
-export function makeTransmitter(packet, { filename = 'lumen', beforeSound, preferredProfile } = {}) {
+export function makeTransmitter(packet, { filename = 'lumen', beforeSound, preferredProfile, onProgress, onState } = {}) {
   let mode = 'som';
   let profile = PROFILES[preferredProfile] ? preferredProfile : PROFILES[prefs.profile] ? prefs.profile : 'normal';
   let player = null, qr = null, epoch = 0, active = false, destroyed = false;
@@ -52,10 +52,10 @@ export function makeTransmitter(packet, { filename = 'lumen', beforeSound, prefe
     if (destroyed || active || mode !== 'som') return false;
     if (packet.length > MAX_TRANSFER_BYTES) { toast('Transferência muito grande para som; use QR ou texto', 'err'); return false; }
     const token = ++epoch, p = profile;
-    active = true;
+    active = true; onState?.('sending');
     ring?.classList.add('live'); ring?.querySelector('.emit-core')?.replaceChildren(svgIcon('stop', 22));
     try {
-      if (!indices) await beforeSound?.(p);
+      if (!indices && beforeSound && await beforeSound(p) === false) throw new Error('Permita o microfone para ouvir a resposta');
       if (token !== epoch || destroyed) return false;
       const segmented = !!indices || usesFragments();
       if (segmented && !transfer) transfer = await fragmentPacket(packet);
@@ -65,13 +65,13 @@ export function makeTransmitter(packet, { filename = 'lumen', beforeSound, prefe
       for (let i = 0; i < frames.length; i++) {
         if (token !== epoch || destroyed) return false;
         if (info) info.textContent = frames.length > 1 ? `enviando parte ${i + 1} de ${frames.length}` : 'enviando…';
-        const current = await playPacket(frames[i], p, { volume: 0.8, onProgress: x => { if (token === epoch) ring?.style.setProperty('--p', (i + x) / frames.length); } });
+        const current = await playPacket(frames[i], p, { volume: 0.8, onProgress: x => { if (token === epoch) { const progress = (i + x) / frames.length; ring?.style.setProperty('--p', progress); onProgress?.(progress); } } });
         if (token !== epoch || destroyed) { current.stop(); return false; }
         player = current; await current.done; if (player === current) player = null;
       }
       if (info) info.textContent = 'som enviado · aguardando resposta';
-      return true;
-    } catch (e) { if (token === epoch) toast(e.message, 'err'); return false; }
+      onState?.('sent'); return true;
+    } catch (e) { if (token === epoch) { onState?.('blocked'); toast(e.message, 'err'); } return false; }
     finally { if (token === epoch) { active = false; player = null; ring?.classList.remove('live'); ring?.querySelector('.emit-core')?.replaceChildren(svgIcon('play', 26)); } }
   };
   const repair = async frame => {
@@ -128,12 +128,12 @@ export function makeTransmitter(packet, { filename = 'lumen', beforeSound, prefe
 
 // ------------------------------------------------------------------ RECEPTOR
 
-export function makeReceiver({ onPacket, onRepair, autoRepair = false, ignoreSound }) {
+export function makeReceiver({ onPacket, onRepair, autoRepair = false, ignoreSound, onState, onProgress }) {
   let mode = 'mic';
   let profile = PROFILES[prefs.profile] ? prefs.profile : 'normal';
   const fragments = new FragmentReceiver();
   let destroyed = false, generation = 0, micButton = null, starting = null, repairTimer = null, repairPlayer = null, repairCount = 0, deliverQueue = Promise.resolve();
-  let mic = null, cam = null, spectrum = null, fragmentProgress = null, lastPaint = 0;
+  let mic = null, cam = null, spectrum = null, fragmentProgress = null, lastPaint = 0, busyUntil = 0;
   const body = h('div', { class: 'rx-body' });
   const status = h('div', { class: 'status' });
   const bar = h('div', { class: 'line' }, h('i'));
@@ -150,7 +150,7 @@ export function makeReceiver({ onPacket, onRepair, autoRepair = false, ignoreSou
       if (!request) return;
       repairCount++;
       try {
-        setStatus('recuperando partes faltantes…', 'live');
+        onState?.('repairing'); setStatus('recuperando partes faltantes…', 'live');
         const player = await playPacket(request, profile, { volume: 0.8 });
         if (destroyed || token !== generation) { player.stop(); return; }
         repairPlayer = player; await player.done; if (repairPlayer === player) repairPlayer = null;
@@ -168,7 +168,7 @@ export function makeReceiver({ onPacket, onRepair, autoRepair = false, ignoreSou
         const r = await fragments.push(bytes);
         if (destroyed || token !== generation) return;
         fragmentProgress = r.received / r.count;
-        setProg(fragmentProgress); setStatus(`${r.received} de ${r.count} partes`, 'live');
+        onProgress?.(fragmentProgress); setProg(fragmentProgress); setStatus(`${r.received} de ${r.count} partes`, 'live');
         if (!r.packet) { if (origin === 'som') scheduleRepair(r.key, r.last ? 1200 : 45000); return; }
         clearTimeout(repairTimer); repairCount = 0; fragmentProgress = null;
         bytes = r.packet; setStatus('pacote completo · verificando', 'ok');
@@ -190,9 +190,11 @@ export function makeReceiver({ onPacket, onRepair, autoRepair = false, ignoreSou
         const receiver = new MicReceiver({
           onFrame: (mag, rms, frac, best) => spectrum?.feed(mag, rms, frac, best),
           onStatus: (s) => {
-            if (ignoreSound?.() || repairPlayer || fragmentProgress !== null) return;
+            if (ignoreSound?.() || repairPlayer) return;
+            if (s.state === 'sync' || s.state === 'data') { busyUntil = Date.now() + 2000; onState?.('receiving'); }
+            if (fragmentProgress !== null) return;
             if (s.state === 'sync') setStatus('sincronizado', 'live');
-            if (s.state === 'data' && performance.now() - lastPaint >= 200) { lastPaint = performance.now(); setProg(s.progress); setStatus(`${s.bytes} B · ${(s.progress * 100).toFixed(0)}%`, 'live'); }
+            if (s.state === 'data' && performance.now() - lastPaint >= 200) { lastPaint = performance.now(); onProgress?.(s.progress); setProg(s.progress); setStatus(`${s.bytes} B · ${(s.progress * 100).toFixed(0)}%`, 'live'); }
           },
           onError: (msg) => { if (ignoreSound?.() || repairPlayer) return; if (fragmentProgress === null) setProg(0); setStatus(fragmentProgress === null ? msg.toLowerCase() : 'parte perdida · recuperando', 'warn'); },
           onPacket: (bytes, detectedProfile) => { if (token !== generation || ignoreSound?.() || repairPlayer) return; deliver(bytes, 'som', detectedProfile || profile); },
@@ -203,8 +205,8 @@ export function makeReceiver({ onPacket, onRepair, autoRepair = false, ignoreSou
         if (destroyed || token !== generation) { receiver.stop(); return false; }
         spectrum = new Spectrum(canvas); spectrum.sr = sr;
         btn.classList.add('live');
-        setStatus(`ouvindo · ${(sr / 1000).toFixed(1)} kHz`, 'live'); return true;
-      } catch (e) { if (token === generation) { mic?.stop(); mic = null; setStatus(`microfone indisponível · ${e.message}`, 'err'); } return false; }
+        setStatus(`ouvindo · ${(sr / 1000).toFixed(1)} kHz`, 'live'); onState?.('listening'); return true;
+      } catch (e) { if (token === generation) { mic?.stop(); mic = null; onState?.('blocked'); setStatus(`microfone indisponível · ${e.message}`, 'err'); } return false; }
       finally { if (token === generation) starting = null; } })();
       return starting;
     };
@@ -294,5 +296,5 @@ export function makeReceiver({ onPacket, onRepair, autoRepair = false, ignoreSou
   ], mode, (v) => { mode = v; render(); });
   const el = h('div', { class: 'rx' }, body, bar, status, picker);
   render();
-  return { el, startListening: (requestedProfile) => { if (mode === 'mic' && PROFILES[requestedProfile] && requestedProfile !== profile) { profile = requestedProfile; render(); } return micButton?.startListening?.(); }, isListening: () => !!mic?.running, destroy: () => { destroyed = true; stopAll(); } };
+  return { el, startListening: (requestedProfile) => { if (mode === 'mic' && PROFILES[requestedProfile] && requestedProfile !== profile) { profile = requestedProfile; render(); } return micButton?.startListening?.(); }, isListening: () => !!mic?.running, isBusy: () => Date.now() < busyUntil || fragmentProgress !== null || !!repairPlayer, destroy: () => { destroyed = true; stopAll(); } };
 }
