@@ -646,3 +646,40 @@ body.product-shell .cosmos{visibility:hidden}
 .product-shell .received{padding:18px 8px;min-width:0}
 .product-shell .received>b{font-size:clamp(40px,13vw,82px);overflow-wrap:anywhere;max-width:100%}
 .product-shell .received .r-glow{opacity:.32}
+
+
+/* Material coherence — authentication, navigation and mining share the same matte environment. */
+body.auth-shell #app{max-width:960px;padding:0 clamp(16px,5vw,44px) 24px}
+.auth-shell .top{padding:18px 0}
+.auth-shell .brand{opacity:1;cursor:default}
+.auth-shell .brand.away::before,.auth-shell .brand::before{content:none}
+.auth-shell .genesis{min-height:calc(100svh - 96px);gap:12px;align-content:center;justify-items:center;text-align:center}
+.auth-shell .brand-big{filter:none;animation:none}
+.auth-shell .wordmark{font:350 clamp(38px,10vw,64px)/1.1 var(--sans);letter-spacing:.25em;margin-right:-.25em;color:#e9e6df;background:none}
+.auth-shell .tagline{font-size:11px;color:#c5c1b7;letter-spacing:.15em;margin:0}
+.auth-shell .genesis .ignite{width:min(480px,100%);height:clamp(180px,35vh,310px);margin:6px 0;background:var(--product-accretion) center/contain no-repeat;border-radius:0;isolation:isolate}
+.auth-shell .ignite i,.auth-shell .ignite::before{display:none;content:none}
+.auth-shell .ignite span{align-self:end;margin-bottom:4px;color:#ded5c2;background:#1a1c20e8;padding:13px 28px;border-radius:28px;letter-spacing:.08em;font-size:13px;font-weight:500;box-shadow:0 6px 20px #0008,inset 0 1px 0 #e0d2b32e}
+.auth-shell .genesis.lit .ignite{transform:scale(1.4);opacity:0;transition:transform .9s,opacity .9s}
+.auth-shell .promise{color:#bbb8b0;font-size:11px;letter-spacing:.03em;line-height:1.5;max-width:300px}
+.auth-shell .restore{max-width:420px}
+.auth-shell .genesis .pin{margin:0}
+.auth-shell .genesis:has(.pin){gap:18px}
+.pin{width:min(340px,100%);gap:14px}
+.pin-title{font:400 clamp(17px,4.2vw,21px)/1.35 var(--sans);letter-spacing:0;text-align:center;color:#ece9e2}
+.pin-msg{font:12px/1.5 var(--sans);letter-spacing:0;color:#b6b7b5;min-height:18px}
+.pin-dots{gap:12px;padding:5px 0}
+.pin-dots i{width:9px;height:9px;border:0;background:#4d4c46;box-shadow:inset 0 1px 2px #000b}
+.pin-dots i.on{background:#d6c7a8;border:0;box-shadow:0 0 8px #c6b79a50}
+.pin-keys{width:min(298px,100%);grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.pin-key{width:100%;height:clamp(46px,10svh,64px);border:0;border-radius:16px;background:linear-gradient(155deg,#343538,#1d1f22 65%);box-shadow:inset 0 1px 0 #ffffff15,inset 0 -2px 4px #0004,0 3px 9px #0004;font:350 24px var(--sans);color:#e9e6df}
+.pin-key:active{background:#4a453a;transform:translateY(1px);box-shadow:inset 0 2px 5px #0008}
+.pin-sheet{background:#16191deF;border-radius:24px 24px 0 0}
+.product-shell .brand.away::before{content:'';width:9px;height:9px;border-left:1.7px solid #c6b79a;border-bottom:1.7px solid #c6b79a;transform:rotate(45deg);margin:0 4px 0 2px}
+.product-shell .brand.away{min-height:44px;gap:8px}
+.product-shell .brand:focus-visible,.pin-key:focus-visible{outline:2px solid #c6b79a;outline-offset:3px}
+.product-shell .mine .orb-stage{width:min(100%,620px);height:clamp(160px,35vh,300px);max-height:none;aspect-ratio:auto;justify-self:center}
+.product-shell .mine .orb-stage .orb-canvas{width:100%;height:100%}
+.product-shell .mine .orb-stage .tap{position:absolute;bottom:0;left:50%;transform:translateX(-50%);margin:0;white-space:nowrap;background:#1b1e22d9;padding:9px 16px;border-radius:24px;box-shadow:inset 0 1px 0 #ffffff0f}
+@media(max-height:650px){.auth-shell .genesis{min-height:calc(100svh - 86px);gap:9px}.auth-shell .genesis:has(.pin){gap:10px}.auth-shell .brand-big svg{width:40px;height:40px}.pin{gap:10px}.pin-keys{gap:6px}.pin-key{height:46px}.auth-shell .genesis .ignite{height:clamp(140px,33vh,210px)}}
+@media(prefers-reduced-motion:reduce){.auth-shell .genesis.lit .ignite{transform:none;transition:none}.pin-key{transition:none}}
