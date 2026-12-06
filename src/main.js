@@ -3,7 +3,7 @@ import {shouldLock,transferDeadline,HIDDEN_LIMIT} from './ui/session-lock.js';
 import { h, svgIcon } from './ui/dom.js';
 import { logoSVG, Cosmos, celebrate } from './ui/visual.js';
 import { universeView } from './ui/universe.js';
-import {installProductArt,confirmationsTab} from './ui/product-shell.js';
+import {installProductArt,confirmationsTab,transactionRecordTab} from './ui/product-shell.js';
 import { walletTab, sendTab, receiveTab, chainTab, vaultTab, getMiner, lockScreen, pinSetup } from './ui/tabs.js';
 import { Chain, memoryChainStore } from './core/chain.js';
 import { indexedDbChainStore } from './core/store.js';
@@ -19,7 +19,7 @@ let homeIntent=HOME_ALIASES.has(fromHash)?fromHash:'universo';
 const TABS=[
   {id:'luz',view:walletTab},
   {id:'universo',view:(ctx,refresh,cleanup)=>universeView(ctx,getMiner(ctx),show,cleanup,local=>vaultTab(ctx,refresh,local))},
-  {id:'enviar',view:sendTab},{id:'receber',view:receiveTab},
+  {id:'enviar',view:sendTab},{id:'receber',view:receiveTab},{id:'transacao',view:transactionRecordTab},
   {id:'cadeia',view:(ctx,refresh,cleanup)=>{
     const scan=chainTab(ctx,refresh,cleanup);
     const history=h('details',{class:'scan-history',open:current==='confirmacoes'},h('summary',{},'Confirmações de transferências'),confirmationsTab(ctx,refresh,cleanup));
