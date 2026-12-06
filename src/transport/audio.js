@@ -7,10 +7,30 @@ function audioContext() {
   return sharedCtx;
 }
 
+// Resume in the original click, and fail visibly instead of waiting forever for autoplay.
+async function runningContext(ctx, timeout = 4000) {
+  if (ctx.state === 'running') return;
+  let timer;
+  try { await Promise.race([ctx.resume(), new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Áudio bloqueado pelo navegador. Toque em Ativar som.')),timeout);})]);
+    if(ctx.state!=='running')throw new Error('Áudio interrompido. Toque em Ativar som.');
+  } finally { clearTimeout(timer); }
+}
+export function unlockSound() {
+  try { return runningContext(audioContext()).then(()=>true,()=>false); }
+  catch { return Promise.resolve(false); }
+}
+export function microphoneError(e) {
+  if (!globalThis.isSecureContext || !navigator.mediaDevices?.getUserMedia) return 'Microfone indisponível neste arquivo/navegador. Abra o LUMEN em HTTPS no Chrome ou Safari.';
+  if (e?.name==='NotAllowedError' || e?.name==='PermissionDeniedError') return 'Microfone não autorizado. Permita nas configurações do site e toque em Ativar microfone.';
+  if (e?.name==='NotFoundError') return 'Nenhum microfone encontrado.';
+  if (e?.name==='NotReadableError') return 'Microfone ocupado. Feche outros aplicativos que o utilizam.';
+  return e?.message || 'Não foi possível iniciar o microfone.';
+}
+
 /** Toca um pacote no alto-falante. Retorna { done: Promise, stop(), seconds }. */
 export async function playPacket(bytes, profileId, { volume = 0.7, repeat = 1, onProgress } = {}) {
   const ctx = audioContext();
-  if (ctx.state === 'suspended') await ctx.resume();
+  await runningContext(ctx);
   const samples = modulate(bytes, profileId, ctx.sampleRate, { volume, repeat });
   const buffer = ctx.createBuffer(1, samples.length, ctx.sampleRate);
   buffer.copyToChannel(samples, 0);
@@ -21,10 +41,11 @@ export async function playPacket(bytes, profileId, { volume = 0.7, repeat = 1, o
   const t0 = ctx.currentTime;
   let raf = 0;
   const tick = () => { onProgress?.(Math.min(1, (ctx.currentTime - t0) / seconds)); raf = requestAnimationFrame(tick); };
-  const done = new Promise((resolve) => { src.onended = () => { cancelAnimationFrame(raf); onProgress?.(1); resolve(); }; });
+  let stopped=false;
+  const done = new Promise((resolve) => { src.onended = () => { cancelAnimationFrame(raf); if(!stopped)onProgress?.(1); try{src.disconnect();}catch{} resolve(!stopped); }; });
   src.start();
   tick();
-  return { done, seconds, stop: () => { try { src.stop(); } catch { /* já parou */ } } };
+  return { done, seconds, stop: () => { stopped=true;cancelAnimationFrame(raf);try { src.stop(); } catch { /* já parou */ } } };
 }
 
 /** Gera um WAV PCM 16-bit mono — para gravar em fita, mandar por rádio ou arquivar. */
@@ -58,9 +79,13 @@ export async function decodeAudioFile(file, handlers) {
 // AudioWorklet carregado a partir de um Blob — funciona até num HTML único offline.
 const WORKLET_SRC = `
 class LumenTap extends AudioWorkletProcessor {
+  constructor() { super(); this.buf = new Float32Array(1024); this.pos = 0; }
   process(inputs) {
     const ch = inputs[0] && inputs[0][0];
-    if (ch) this.port.postMessage(ch.slice(0));
+    if (ch) for (let i = 0; i < ch.length; i++) {
+      this.buf[this.pos++] = ch[i];
+      if (this.pos === this.buf.length) { this.port.postMessage(this.buf, [this.buf.buffer]); this.buf = new Float32Array(1024); this.pos = 0; }
+    }
     return true;
   }
 }
@@ -71,53 +96,74 @@ registerProcessor('lumen-tap', LumenTap);
  * Escuta o microfone e entrega pacotes decodificados.
  * Desliga cancelamento de eco, supressão de ruído e ganho automático — eles destroem os tons.
  */
+const workletModules = new WeakMap();
+async function prepareWorklet(ctx) {
+  let pending = workletModules.get(ctx);
+  if (!pending) {
+    const url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'application/javascript' }));
+    pending = ctx.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url));
+    workletModules.set(ctx, pending);
+    pending.catch(() => { if (workletModules.get(ctx) === pending) workletModules.delete(ctx); });
+  }
+  return pending;
+}
 export class MicReceiver {
-  constructor(handlers) { this.h = handlers; this.running = false; }
+  constructor(handlers) { this.h = handlers; this.running = false; this.generation = 0; }
 
   async start(profileId = 'auto') {
-    // iPhone/Safari: o áudio só liga dentro do toque da pessoa. Acordar o contexto ANTES de
-    // pedir o microfone (o pedido de permissão quebra o "dentro do toque").
-    const ctx = audioContext();
-    const woke = ctx.state === 'suspended' ? ctx.resume() : null;
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
-    });
-    await woke;
-    if (ctx.state === 'suspended') await ctx.resume();
-    this.stream = stream;
-    this.source = ctx.createMediaStreamSource(stream);
-    this.demod = profileId === 'auto' ? new AutoDemodulator(ctx.sampleRate, this.h) : new Demodulator(ctx.sampleRate, profileId, this.h);
-    if (this.sensitivity) this.demod.setSensitivity(this.sensitivity);
-    const feed = (samples) => { if (this.running) this.demod.push(samples); };
+    this.stop();
+    const token = this.generation;
+    if(!globalThis.isSecureContext || !navigator.mediaDevices?.getUserMedia) throw new Error(microphoneError());
+    // Request the operating-system microphone immediately, from the original tap.
+    // AudioContext setup must not prevent the permission prompt.
+    const request=navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1}});
+    let ctx, woke;
+    try {ctx=audioContext();woke=runningContext(ctx);woke.catch(()=>{});}catch(e){request.then(s=>s.getTracks().forEach(t=>t.stop()),()=>{});throw e;}
+    let stream;
+    const check = () => { if (token !== this.generation) throw new Error('Escuta cancelada'); };
     try {
-      if (!ctx.audioWorklet) throw new Error('sem AudioWorklet');
-      if (!MicReceiver.workletUrl) {
-        MicReceiver.workletUrl = URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'application/javascript' }));
-        await ctx.audioWorklet.addModule(MicReceiver.workletUrl);
+      stream = await request;
+      check(); this.stream = stream;
+      // Permission dialogs may interrupt the audio session. Resume again after granting.
+      await woke.catch(()=>{}); check();
+      await runningContext(ctx);
+      check();
+      this.source = ctx.createMediaStreamSource(stream);
+      this.demod = profileId === 'auto' ? new AutoDemodulator(ctx.sampleRate, this.h) : new Demodulator(ctx.sampleRate, profileId, this.h);
+      if (this.sensitivity) this.demod.setSensitivity(this.sensitivity);
+      const feed = samples => { if (this.running && token === this.generation) this.demod.push(samples); };
+      try {
+        if (!ctx.audioWorklet) throw new Error('sem AudioWorklet');
+        await prepareWorklet(ctx); check();
+        this.node = new AudioWorkletNode(ctx, 'lumen-tap');
+        this.node.port.onmessage = e => feed(e.data);
+      } catch {
+        check();
+        this.node = ctx.createScriptProcessor(2048, 1, 1);
+        this.node.onaudioprocess = e => feed(e.inputBuffer.getChannelData(0).slice(0));
       }
-      this.node = new AudioWorkletNode(ctx, 'lumen-tap');
-      this.node.port.onmessage = (e) => feed(e.data);
+      check();
       this.source.connect(this.node);
-      // Safari só processa nós ligados à saída: liga num ganho zero (não toca nada).
       this.mute = ctx.createGain(); this.mute.gain.value = 0;
       this.node.connect(this.mute); this.mute.connect(ctx.destination);
-    } catch {
-      // Fallback para navegadores antigos.
-      this.node = ctx.createScriptProcessor(2048, 1, 1);
-      this.node.onaudioprocess = (e) => feed(e.inputBuffer.getChannelData(0).slice(0));
-      this.source.connect(this.node);
-      this.node.connect(ctx.destination);
+      this.running = true;
+      return ctx.sampleRate;
+    } catch (e) {
+      if (token === this.generation) this.stop();
+      else stream?.getTracks().forEach(t => t.stop());
+      throw new Error(microphoneError(e));
     }
-    this.running = true;
-    return ctx.sampleRate;
   }
 
   setSensitivity(v) { this.sensitivity = v; this.demod?.setSensitivity(v); }
 
   stop() {
+    this.generation++;
     this.running = false;
-    try { this.source?.disconnect(); this.node?.disconnect(); this.mute?.disconnect(); } catch { /* ok */ }
-    this.stream?.getTracks().forEach((t) => t.stop());
-    this.stream = null;
+    if (this.node?.port) this.node.port.onmessage = null;
+    if (this.node && 'onaudioprocess' in this.node) this.node.onaudioprocess = null;
+    for (const n of [this.source, this.node, this.mute]) { try { n?.disconnect(); } catch { /* ok */ } }
+    this.stream?.getTracks().forEach(t => t.stop());
+    this.stream = this.source = this.node = this.mute = this.demod = null;
   }
 }
