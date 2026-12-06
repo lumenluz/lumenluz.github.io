@@ -1,6 +1,7 @@
 import {blockTexture as texture} from './block-material.js';
 import { h, svgIcon } from './dom.js';
 import {productCommands} from './product-shell.js';
+import {materialIcon} from './material-icon.js';
 import { NEBULA } from './universe-art.js';
 import {CORE_ART} from './core-art.js';
 import { sceneBlocks, sceneSignature, randomFor, wrap } from './universe-model.js';
@@ -17,34 +18,35 @@ export function universeView(ctx, miner, onNavigate, cleanup){
   const root=h('section',{class:'universe-live','aria-label':'Universo da cadeia LUMEN'});
   const canvas=h('canvas',{class:'universe-canvas',tabindex:'0','aria-label':'Universo interativo: arraste e use mais ou menos para aproximar'});
   const g=canvas.getContext('2d');
-  const back=h('button',{class:'universe-back',onclick:()=>onNavigate('luz')},'‹ Carteira');
+  const back=h('button',{class:'universe-back material-command','aria-label':'Carteira',title:'Carteira',onclick:()=>onNavigate('luz')},materialIcon('wallet',30));
   const brand=document.createElementNS('http://www.w3.org/2000/svg','svg');brand.setAttribute('viewBox','0 0 40 40');brand.setAttribute('aria-hidden','true');brand.innerHTML='<path d="M20 2 23 11 20 8 17 11Z M38 20 29 23 32 20 29 17Z M20 38 17 29 20 32 23 29Z M2 20 11 17 8 20 11 23Z" fill="#c6b79a"/><circle cx="20" cy="20" r="13" fill="none" stroke="#c6b79a" stroke-opacity=".65" stroke-width=".7"/><path d="M20 11 22 18 29 20 22 22 20 29 18 22 11 20 18 18Z" fill="#d4c7ac"/>';
   const title=h('div',{class:'universe-wordmark'},brand,h('span',{},'LUMEN'));
   const network=h('div',{class:'universe-network'},'Rede de teste · LMN sem valor');
   const balance=h('strong',{class:'universe-balance-value'},'—');
   const pending=h('small',{class:'universe-pending'}),backup=h('button',{class:'universe-backup',hidden:true,onclick:()=>onNavigate('cofre')},'Guardar minhas palavras');
-  const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},title,h('small',{class:'universe-eyebrow'},'SALDO DISPONÍVEL'),h('div',{class:'universe-balance'},balance,h('small',{},'LMN')),pending,backup),network);
+  const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},title,h('small',{class:'universe-eyebrow'},'SALDO DISPONÍVEL'),h('div',{class:'universe-balance'},balance,h('small',{},'LMN')),pending,backup),h('div',{class:'universe-top-right'},h('div',{class:'universe-tools'},productCommands(true),back),network));
   const height=h('strong',{},'—'),rate=h('strong',{},'—'),status=h('small',{},'');
   const details=h('div',{class:'universe-detail',role:'status','aria-live':'polite'});
   const markers=h('div',{class:'universe-markers'});
   const scaleLabel=h('span',{class:'universe-scale'},'Escala cósmica');
   const list=h('div',{class:'universe-list',hidden:true});
-  const listButton=h('button',{class:'universe-control',onclick:()=>{list.hidden=!list.hidden;listButton.setAttribute('aria-expanded',String(!list.hidden));}},'Blocos');listButton.setAttribute('aria-expanded','false');
+  const listButton=h('button',{class:'universe-control','aria-label':'Blocos',title:'Blocos',onclick:()=>{list.hidden=!list.hidden;listButton.setAttribute('aria-expanded',String(!list.hidden));}},svgIcon('chain',20));listButton.setAttribute('aria-expanded','false');
   let disposed=false,raf=0,dirty=true,last=0,w=1,hh=1,dpr=1,quality=1,slow=0,fast=0,zoom=0,target=0,px=0,py=0,gx=0,gy=0;
   let blocks=[],signature='',positions=[],selected=null,markerNodes=[],lastStats='';
   const reduced=()=>window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const controls=h('div',{class:'universe-controls'},
-    h('button',{class:'universe-control','aria-label':'Aproximar',onclick:()=>change(.65)},'+'),
-    h('button',{class:'universe-control','aria-label':'Afastar',onclick:()=>change(-.65)},'−'),
-    h('button',{class:'universe-control','aria-label':'Centralizar',onclick:()=>{target=zoom=px=py=gx=gy=0;invalidate();}},'⌾'),listButton);
-  const foot=h('div',{class:'universe-footer'},h('div',{},h('small',{},'MINERAÇÃO LOCAL'),rate,status),h('div',{},h('small',{},'ALTURA LOCAL'),height),h('button',{class:'universe-miner',onclick:()=>onNavigate('minerar')},'Mineração ›'));
+    h('button',{class:'universe-control','aria-label':'Aproximar',title:'Aproximar',onclick:()=>change(.65)},'+'),
+    h('button',{class:'universe-control','aria-label':'Afastar',title:'Afastar',onclick:()=>change(-.65)},'−'),
+    h('button',{class:'universe-control','aria-label':'Centralizar',title:'Centralizar',onclick:()=>{target=zoom=px=py=gx=gy=0;invalidate();}},'⌾'),listButton);
+  const exploration=h('details',{class:'universe-exploration',ontoggle:()=>{if(!exploration.open){list.hidden=true;listButton.setAttribute('aria-expanded','false');}}},
+    h('summary',{'aria-label':'Explorar universo',title:'Explorar universo',class:'material-command'},materialIcon('explore',25)),controls);
+  const foot=h('details',{class:'universe-footer'},
+    h('summary',{'aria-label':'Indicadores da rede',title:'Indicadores da rede',class:'material-command'},materialIcon('stats',24)),
+    h('div',{class:'universe-stat-panel'},h('div',{},h('small',{},'MINERAÇÃO LOCAL'),rate,status),h('div',{},h('small',{},'ALTURA LOCAL'),height),scaleLabel));
+  const primary=(route,name,glyph)=>h('button',{class:'material-command main-'+glyph,'aria-label':name,title:name,onclick:()=>onNavigate(route)},materialIcon(glyph,glyph==='mine'?38:45));
   const dock=h('nav',{class:'universe-dock','aria-label':'Navegação do LUMEN'},
-    h('button',{onclick:()=>onNavigate('enviar')},svgIcon('send',22),'Transferir'),
-    h('button',{onclick:()=>onNavigate('receber')},svgIcon('receive',22),'Receber'),
-    back,productCommands());
-
-  top.querySelector('.universe-brand-area').append(scaleLabel);
-  root.append(canvas,top,markers,controls,details,list,foot,dock);
+    primary('enviar','Transferir','send'),primary('minerar','Mineração','mine'),primary('receber','Receber','receive'));
+  root.append(canvas,top,markers,exploration,details,list,foot,dock);
   if(!g){details.textContent='Visualização indisponível. Use Carteira ou Operações.';return root;}
   const tiles=new Map(),tex=new Image(),ring=new Image();
   tex.onload=ring.onload=()=>invalidate();tex.onerror=ring.onerror=()=>{details.textContent='Textura cósmica indisponível. A carteira e os blocos continuam acessíveis.';invalidate();};
@@ -63,7 +65,7 @@ export function universeView(ctx, miner, onNavigate, cleanup){
     const held=bal.immature+bal.incoming;pending.textContent=held?number(held/100000000)+' LMN pendentes ou em maturação':'';backup.hidden=!(val+held>0&&!wallet.state.backedUp);
     if(sig!==signature){blocks=next;signature=sig;
       if(selected){const b=blocks.find(x=>x.id===selected);if(b)show(b);else{selected=null;details.replaceChildren();}}
-      markers.replaceChildren();markerNodes=blocks.slice(0,3).map(b=>{const el=h('button',{class:'universe-marker'+(b.candidate?' candidate':''),onclick:()=>show(b)},'#'+number(b.height),h('small',{},b.candidate?'Minerando':'Validado'));markers.append(el);return el;});
+      markers.replaceChildren();markerNodes=blocks.slice(0,3).map(b=>{const el=h('button',{class:'universe-marker'+(b.candidate?' candidate':''),'aria-label':'Bloco #'+number(b.height),title:'Bloco #'+number(b.height),onclick:()=>show(b)},'#'+number(b.height));markers.append(el);return el;});
       list.replaceChildren(...blocks.map(b=>h('button',{onclick:()=>show(b)},'#'+number(b.height),h('span',{},b.candidate?'Candidato local':'Validado'))));
       invalidate();
     }
