@@ -1,7 +1,8 @@
 import {blockTexture as texture} from './block-material.js';
 import { h, svgIcon } from './dom.js';
 import {productCommands} from './product-shell.js';
-import { NEBULA, ACCRETION } from './universe-art.js';
+import { NEBULA } from './universe-art.js';
+import {CORE_ART} from './core-art.js';
 import { sceneBlocks, sceneSignature, randomFor, wrap } from './universe-model.js';
 
 const TAU=Math.PI*2;
@@ -46,7 +47,7 @@ export function universeView(ctx, miner, onNavigate, cleanup){
   if(!g){details.textContent='Visualização indisponível. Use Carteira ou Operações.';return root;}
   const tiles=new Map(),tex=new Image(),ring=new Image();
   tex.onload=ring.onload=()=>invalidate();tex.onerror=ring.onerror=()=>{details.textContent='Textura cósmica indisponível. A carteira e os blocos continuam acessíveis.';invalidate();};
-  tex.src=NEBULA;ring.src=ACCRETION;
+  tex.src=NEBULA;ring.src=CORE_ART;
   const cached=(map,key,create,max)=>{if(map.has(key))return map.get(key);const v=create(key);map.set(key,v);if(map.size>max)map.delete(map.keys().next().value);return v;};
   const show=b=>{
     selected=b.id;
@@ -94,10 +95,8 @@ export function universeView(ctx, miner, onNavigate, cleanup){
     g.restore();
   }
   function drawHole(cx,cy,size,angle){
-    if(size<2)return;g.save();g.translate(cx,cy);g.rotate(angle);const hole=size*.115;
-    const glow=g.createRadialGradient(0,0,hole*.75,0,0,hole*2.3);glow.addColorStop(0,'#020304');glow.addColorStop(.45,'#050608');glow.addColorStop(1,'#05060800');g.fillStyle=glow;g.fillRect(-hole*2.4,-hole*2.4,hole*4.8,hole*4.8);
-    if(ring.complete&&ring.naturalWidth){g.globalAlpha=.87;g.drawImage(ring,-size/2,-size/2,size,size);}
-    g.globalAlpha=1;g.beginPath();g.arc(0,-hole*.05,hole*.9,Math.PI,TAU);g.lineTo(hole*.9,0);g.bezierCurveTo(hole*.6,hole*.65,-hole*.6,hole*.65,-hole*.9,0);g.closePath();g.fillStyle='#030405';g.fill();g.restore();
+    if(size<2||!ring.complete||!ring.naturalWidth)return;
+    g.save();g.translate(cx,cy);g.rotate(angle*.45);g.drawImage(ring,-size*.67,-size*.67,size*1.34,size*1.34);g.restore();
   }
   function draw(){
     if(w<16||hh<16)return;
