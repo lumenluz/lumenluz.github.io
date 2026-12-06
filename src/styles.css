@@ -728,3 +728,10 @@ body.auth-shell #app{max-width:960px;padding:0 clamp(16px,5vw,44px) 24px}
 @media(max-height:480px) and (orientation:landscape){.universe-live .universe-dock{left:auto;right:12px;transform:none;width:234px;bottom:10px}.universe-live .universe-dock>.material-command{width:65px;height:65px;min-height:65px;border-radius:20px}.universe-live .universe-dock>.main-mine{width:56px;height:56px;min-height:56px}.universe-live .universe-exploration{top:98px}.universe-live .universe-list{top:100px;bottom:86px}.universe-live .universe-footer{bottom:15px;left:14px}.universe-live .universe-detail{bottom:68px}}
 @media(max-width:359px){.universe-tools{gap:5px}.universe-tools .universe-back,.universe-tools .product-trigger{width:44px;height:44px}.universe-live .universe-dock{width:calc(100% - 44px);gap:8px}}
 @media(prefers-reduced-motion:reduce){.material-command{transition:none!important}}
+
+/* Keep the sculpted surface above the old dock's transparent button rule. */
+.universe-live .universe-dock>.main-send,.universe-live .universe-dock>.main-receive{background:linear-gradient(145deg,#3b3c3ce8,#24272af5 44%,#15181bea)}
+.universe-live .universe-tools>.universe-back,.universe-live .universe-tools .product-trigger{background:linear-gradient(145deg,#333638e8,#181b1fe8)}
+.universe-live .universe-tools .product-command-menu[open] .product-trigger{background:#37352e}
+.universe-live .universe-top{z-index:6}
+.universe-live .universe-tools .product-command-panel{pointer-events:auto}
