@@ -15,12 +15,12 @@ try{
    await ctx.route('**/*',r=>r.request().url().startsWith(url)?r.continue():r.abort());
    await ctx.addInitScript(()=>{
       localStorage.setItem('lumen.net.v','2');localStorage.setItem('lumen.net.on','0');
-      let wire,output;
+      let wire,output;window.qaCaptureTracks=[];
       const Native=window.AudioContext||window.webkitAudioContext,original=AudioBufferSourceNode.prototype.start;
       const init=async()=>{if(!wire){wire=new Native();output=wire.createMediaStreamDestination();}await wire.resume();return output;};
       // This is a deliberately virtual microphone, not a native device test. PCM goes through
       // a real MediaStream, createMediaStreamSource, AudioWorklet/ScriptProcessor and demodulator.
-      navigator.mediaDevices.getUserMedia=async opts=>{if(!opts.audio)throw Error('camera not wired');const o=await init();return new MediaStream(o.stream.getAudioTracks().map(t=>t.clone()));};
+      navigator.mediaDevices.getUserMedia=async opts=>{if(!opts.audio)throw Error('camera not wired');const o=await init();const tracks=o.stream.getAudioTracks().map(t=>t.clone());window.qaCaptureTracks.push(...tracks);return new MediaStream(tracks);};
       window.qaReceiveWave=async({rate,pcm})=>{const o=await init();const bin=atob(pcm),samples=new Float32Array(bin.length/2);for(let i=0;i<samples.length;i++){let v=bin.charCodeAt(i*2)|(bin.charCodeAt(i*2+1)<<8);if(v&32768)v-=65536;samples[i]=v/32768*.65;}
         const buffer=wire.createBuffer(1,samples.length,rate);buffer.copyToChannel(samples,0);const node=wire.createBufferSource();node.buffer=buffer;node.connect(o);original.call(node);node.onended=()=>node.disconnect();};
       AudioBufferSourceNode.prototype.start=function(...args){
@@ -71,7 +71,7 @@ try{
  await a.p.locator('input.amount').fill('5');await a.p.getByRole('button',{name:'assinar',exact:true}).click();
  await a.p.locator('.pin-sheet').waitFor();for(const digit of '123456')await a.p.locator('.pin-sheet').getByRole('button',{name:digit,exact:true}).click();
  await a.p.waitForFunction(()=>['send','choice'].includes(document.querySelector('.product-send')?.dataset.phase),{},{timeout:20000});
- if(await a.p.locator('.product-send').getAttribute('data-phase')==='choice')await a.p.getByRole('button',{name:'Enviar por som (mais lento)',exact:true}).click();
+ if(await a.p.locator('.product-send').getAttribute('data-phase')==='choice'){const frames=traces.length;await new Promise(r=>setTimeout(r,1500));assert.equal(traces.length,frames,'large proof must not start sound without explicit consent');await a.p.getByRole('button',{name:'Enviar por som (mais lento)',exact:true}).click();}
  await a.p.waitForFunction(()=>document.querySelector('.product-send')?.dataset.phase==='send',{},{timeout:20000});
  assert.equal(await a.p.locator('.conversation-content>.tx:visible').count(),1);
  assert.equal(await a.p.locator('.conversation-content>.rx:visible').count(),0);
@@ -85,7 +85,7 @@ try{
  assert.match(await a.p.locator('.transaction-record-state').innerText(),/não autenticado/);
  const framesAtEnd=traces.length;await new Promise(r=>setTimeout(r,8000));
  assert.equal(traces.length,framesAtEnd,'no sound after terminal records');
- for(const d of [a,b])assert.equal(await d.p.locator('.conversation-flow,.rx,.tx').count(),0,'no communication UI remains');
+ for(const d of [a,b]){assert.equal(await d.p.locator('.conversation-flow,.rx,.tx').count(),0,'no communication UI remains');assert.ok(await d.p.evaluate(()=>window.qaCaptureTracks.length>0&&window.qaCaptureTracks.every(t=>t.readyState==='ended')),'all captured microphone tracks must end');}
  assert.equal(traces.filter(x=>x.phase==='ack').length,1,'exactly one receipt');
  assert.ok(lost.has('announce')&&lost.has('accept')&&lost.has('ready'),'lost initial probe, acceptance and readiness must recover');
  assert.ok(lost.has('payment'),'payment fragment lost');
