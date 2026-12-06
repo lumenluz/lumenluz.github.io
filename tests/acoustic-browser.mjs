@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright';
+import {createServer} from 'node:http';
+import {readFile,mkdir,writeFile} from 'node:fs/promises';
+import {resolve,extname} from 'node:path';
+const dist=resolve('dist'),out=resolve('qa-acoustic');await mkdir(out,{recursive:true});
+const server=createServer(async(req,res)=>{try{const p=new URL(req.url,'http://localhost').pathname,file=resolve(dist,'.'+(p==='/'?'/index.html':p));if(!file.startsWith(dist+'/'))throw Error('path');res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.webmanifest':'application/manifest+json','.svg':'image/svg+xml'})[extname(file)]||'application/octet-stream');res.end(await readFile(file));}catch{res.writeHead(404);res.end();}});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port;
+const browser=await chromium.launch({headless:true,args:['--autoplay-policy=no-user-gesture-required','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
+const deadline=setTimeout(()=>{console.error('acoustic browser deadline');process.exit(1);},720000);
+const traces=[],errors=[];let a,b;
+try{
+ const setup=async name=>{
+   const ctx=await browser.newContext({viewport:{width:390,height:844},permissions:['microphone']});
+   await ctx.route('**/*',r=>r.request().url().startsWith(url)?r.continue():r.abort());
+   await ctx.addInitScript(()=>{
+      localStorage.setItem('lumen.net.v','2');localStorage.setItem('lumen.net.on','0');
+      let wire,output;
+      const Native=window.AudioContext||window.webkitAudioContext,original=AudioBufferSourceNode.prototype.start;
+      const init=async()=>{if(!wire){wire=new Native();output=wire.createMediaStreamDestination();}await wire.resume();return output;};
+      // This is a deliberately virtual microphone, not a native device test. PCM goes through
+      // a real MediaStream, createMediaStreamSource, AudioWorklet/ScriptProcessor and demodulator.
+      navigator.mediaDevices.getUserMedia=async opts=>{if(!opts.audio)throw Error('camera not wired');const o=await init();return new MediaStream(o.stream.getAudioTracks().map(t=>t.clone()));};
+      window.qaReceiveWave=async({rate,pcm})=>{const o=await init();const bin=atob(pcm),samples=new Float32Array(bin.length/2);for(let i=0;i<samples.length;i++){let v=bin.charCodeAt(i*2)|(bin.charCodeAt(i*2+1)<<8);if(v&32768)v-=65536;samples[i]=v/32768*.65;}
+        const buffer=wire.createBuffer(1,samples.length,rate);buffer.copyToChannel(samples,0);const node=wire.createBufferSource();node.buffer=buffer;node.connect(o);original.call(node);node.onended=()=>node.disconnect();};
+      AudioBufferSourceNode.prototype.start=function(...args){
+        const buf=this.buffer;if(this.context!==wire&&buf&&buf.duration>1&&buf.numberOfChannels){
+          const ch=buf.getChannelData(0),u=new Uint8Array(ch.length*2),v=new DataView(u.buffer);for(let i=0;i<ch.length;i++)v.setInt16(i*2,Math.round(Math.max(-1,Math.min(1,ch[i]))*32767),true);
+          let str='';for(let i=0;i<u.length;i+=16384)str+=String.fromCharCode(...u.subarray(i,i+16384));
+          void window.qaForwardWave({rate:buf.sampleRate,seconds:buf.duration,pcm:btoa(str)}).catch(e=>console.error('WIRE',e));
+        }return original.apply(this,args);
+      };
+   });
+   const p=await ctx.newPage();p.on('pageerror',e=>errors.push(name+': '+e.message));p.on('console',m=>{if(m.type()==='error')console.log(name,m.text().slice(0,240));});
+   return{ctx,p,name,frames:0};
+ };
+ a=await setup('A');b=await setup('B');
+ for(const [from,to] of [[a,b],[b,a]])await from.p.exposeFunction('qaForwardWave',async frame=>{
+   const n=++from.frames,drop=from.name==='B'&&n===1||from.name==='A'&&n===3;
+   traces.push({from:from.name,n,seconds:frame.seconds,drop});console.log('WIRE',JSON.stringify(traces.at(-1)));
+   if(!drop)await to.p.evaluate(f=>window.qaReceiveWave(f),frame);
+ });
+ for(const d of [a,b]){
+   await d.p.goto(url);await d.p.getByRole('button',{name:'acender',exact:true}).click();
+   for(let i=0;i<2;i++){await d.p.getByText(i?'repita a senha':'crie uma senha de 6 números',{exact:true}).waitFor();for(const digit of '123456')await d.p.getByRole('button',{name:digit,exact:true}).click();}
+   await d.p.locator('.universe-live').waitFor();
+ }
+ // Independent real wallet states. No balance injected, no direct decoder call.
+ await a.p.locator('.universe-dock').getByRole('button',{name:'Mineração',exact:true}).click();
+ await a.p.locator('.orb-stage').click();
+ await a.p.waitForFunction(()=>document.querySelector('.diff-val b')?.textContent.replace(/\D/g,'')>=12,{},{timeout:150000});
+ await a.p.locator('.orb-stage').click();await a.p.locator('.product-dock').getByRole('button',{name:'Universo',exact:true}).click();
+ await a.p.locator('.universe-dock').getByRole('button',{name:'Transferir',exact:true}).click();
+ await a.p.waitForFunction(()=>document.querySelector('.rx-body')?.dataset.micState==='active');
+ await b.p.locator('.universe-dock').getByRole('button',{name:'Receber',exact:true}).click();
+ await b.p.waitForFunction(()=>document.querySelector('.rx-body')?.dataset.micState==='active');
+ await a.p.locator('input.amount').waitFor({timeout:65000});
+ await b.p.waitForFunction(()=>document.querySelector('.product-receive')?.dataset.peerDetected==='true',{},{timeout:25000});
+ await a.p.screenshot({path:out+'/browser-destination-detected.png'});await b.p.screenshot({path:out+'/browser-peer-detected.png'});
+ // The amount and PIN use the exact production UI, not a core testing shortcut.
+ await a.p.locator('input.amount').fill('5');await a.p.getByRole('button',{name:'assinar',exact:true}).click();
+ await a.p.locator('.pin-sheet').waitFor();for(const digit of '123456')await a.p.locator('.pin-sheet').getByRole('button',{name:digit,exact:true}).click();
+ await a.p.locator('.pay-state').waitFor({timeout:20000});
+ await b.p.locator('.received').waitFor({timeout:420000});
+ assert.match(await b.p.locator('.received b').innerText(),/\+5/);
+ await a.p.getByText('sinal de recebimento não autenticado',{exact:true}).waitFor({timeout:35000});
+ assert.ok(traces.some(x=>x.from==='B'&&x.n===1&&x.drop),'first discovery lost');
+ assert.ok(traces.some(x=>x.from==='A'&&x.n===3&&x.drop),'payment fragment lost');
+ assert.ok(traces.filter(x=>x.from==='B'&&!x.drop).length>=3,'repeat discovery, repair, ACK');
+ await a.p.screenshot({path:out+'/browser-sent-receipt.png',fullPage:true});
+ await b.p.screenshot({path:out+'/browser-payment-received.png',fullPage:true});
+ assert.deepEqual(errors,[]);
+ console.log('BROWSER LINK SUCCESS: real independent compiled applications, PCM bridge, lost announcement and fragment, signature/PIN, accepted value, unauthenticated receipt');
+ await writeFile(out+'/browser-link.json',JSON.stringify({passed:true,traces},null,2));
+}catch(e){
+ console.error('BROWSER LINK FAILED',e.message,JSON.stringify(traces),errors);
+ for(const d of [a,b].filter(Boolean)){try{await d.p.screenshot({path:out+'/FAILED-'+d.name+'.png',fullPage:true});console.error(d.name,await d.p.locator('body').innerText());}catch{}}
+ await writeFile(out+'/browser-link.json',JSON.stringify({passed:false,error:e.message,traces,errors},null,2));throw e;
+}finally{clearTimeout(deadline);await browser.close();await new Promise(r=>server.close(r));}

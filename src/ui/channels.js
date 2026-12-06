@@ -1,3 +1,4 @@
+import {fragmentPacket, FragmentReceiver, isFragmentFrame, isRepairFrame, decodeRepair, FRAGMENT_BYTES, MAX_TRANSFER_BYTES} from '../transport/fragments.js';
 import {materialIcon} from './material-icon.js';
 // LUMEN — transmissor e receptor (Som · Luz · Texto). Mínimo de palavras: o gesto explica.
 import { h, svgIcon, toast, copyText, downloadBlob, pickFile, fmtDuration } from './dom.js';
@@ -13,11 +14,11 @@ const prefs = (() => { try { return JSON.parse(localStorage.getItem('lumen.prefs
 // v0.4.4: o QR é SEMPRE o primeiro. 'outro jeito' vale só para aquela vez (antes ficava salvo e um
 // teste com Som deixava o aparelho tocando som em vez de mostrar o QR para sempre).
 if (prefs.v !== 4) { prefs.v = 4; delete prefs.txMode; delete prefs.rxMode; try { localStorage.setItem('lumen.prefs', JSON.stringify(prefs)); } catch { /* ok */ } }
-const SOUND_MAX_SECONDS = 40; // acima disso o som falha demais entre aparelhos diferentes
+const SOUND_MAX_SECONDS = 40; // threshold for individual frames, not a limit on the payment
 const savePrefs = () => { try { localStorage.setItem('lumen.prefs', JSON.stringify(prefs)); } catch { /* ok */ } };
 
 const PROFILE_NAMES = { rapido: 'Perto', normal: 'Sala', robusto: 'Rádio · K7' };
-const profilesPanel=(children)=>h('details',{class:'audio-options'},h('summary',{'aria-label':'Configurar áudio',title:'Configurar áudio'},materialIcon('stats',22)),children,h('small',{},'Use o mesmo perfil nos dois aparelhos.'));
+const profilesPanel=(children)=>h('details',{class:'audio-options'},h('summary',{'aria-label':'Configurar áudio',title:'Configurar áudio'},materialIcon('stats',22)),children,h('small',{},'O receptor detecta automaticamente o perfil do emissor.'));
 
 /** Seletor de modos com ícones grandes. */
 function modes(options, value, onChange) {
@@ -43,54 +44,64 @@ function pills(options, value, onChange) {
 
 export function makeTransmitter(packet, { filename = 'lumen' } = {}) {
   let mode = 'som';
-  let profile = prefs.profile || 'normal';
-  let player = null, qr = null, epoch=0, playing=false, startSound=null;
+  let profile = PROFILES[prefs.profile] ? prefs.profile : 'normal';
+  let player = null, qr = null, epoch=0, playing=false, startSound=null, destroyed=false, transfer=null, repairRounds=0;
+  const segmented=()=>packet.length>360||estimateSeconds(packet.length,profile)>SOUND_MAX_SECONDS;
+  const duration=()=>segmented()?Math.ceil(packet.length/FRAGMENT_BYTES)*estimateSeconds(FRAGMENT_BYTES+42,profile):estimateSeconds(packet.length,profile);
+  const repair=async frame=>{if(destroyed||playing||!transfer||repairRounds>=4)return false;const missing=decodeRepair(frame,transfer);if(!missing?.length)return false;repairRounds++;return startSound(missing);};
   const body = h('div', { class: 'tx-body' });
   const stopAll = () => { epoch++;playing=false;player?.stop();player=null;qr?.stop();qr=null; };
 
   const renderSom = () => {
     const info = h('div', { class: 'meta' });
     const upd = () => {
-      const sec = estimateSeconds(packet.length, profile);
-      const big = sec > SOUND_MAX_SECONDS;
-      info.textContent = big ? `${packet.length} B · grande demais para som (${fmtDuration(sec)}) · use Luz` : `${packet.length} B · ${fmtDuration(sec)}`;
+      const sec=duration();
+      const big=packet.length>MAX_TRANSFER_BYTES;
+      info.textContent=big?'Limite de áudio · use QR ou texto':segmented()?`${Math.ceil(packet.length/FRAGMENT_BYTES)} partes · até ${fmtDuration(sec)}`:fmtDuration(sec);
       info.classList.toggle('warn', big);
     };
     upd();
     const ring = h('button', { class: 'emit', title: 'Tocar' }, h('i', { class: 'emit-ring' }), h('i', { class: 'emit-core' }, svgIcon('play', 26)));
-    const mark = () => ring.classList.toggle('off', estimateSeconds(packet.length, profile) > SOUND_MAX_SECONDS);
+    const mark = () => ring.classList.toggle('off', packet.length>MAX_TRANSFER_BYTES);
     mark();
-    startSound=async()=>{
-      if(playing||mode!=='som')return false;
-      if(estimateSeconds(packet.length,profile)>SOUND_MAX_SECONDS){info.textContent='Use QR ou texto para este pagamento';info.classList.add('warn');return false;}
+    startSound=async(indices=null)=>{
+      if(destroyed||playing||mode!=='som')return false;
+      if(packet.length>MAX_TRANSFER_BYTES){info.textContent='Limite de áudio · use QR ou texto';info.classList.add('warn');return false;}
+      if(!indices)repairRounds=0;
       const token=++epoch;playing=true;
       try{
         const ready=unlockSound();
         info.textContent='Preparando som…';
         if(!await ready){if(token===epoch)info.textContent='Som bloqueado · toque para ativar';return false;}if(token!==epoch)return false;
-        const p=await playPacket(packet,profile,{volume:.8,onProgress:v=>{if(token===epoch){ring.style.setProperty('--p',v);info.textContent='Transmitindo · '+Math.round(v*100)+'%';}}});
-        if(token!==epoch){p.stop();return false;}
-        player=p;ring.classList.add('live');ring.querySelector('.emit-core').replaceChildren(svgIcon('stop',22));
-        const ok=await p.done;
-        if(token!==epoch)return false;
-        info.textContent=ok?'Som transmitido':'Transmissão interrompida';
-        return !!ok;
+        if((segmented()||indices)&&!transfer)transfer=await fragmentPacket(packet);
+        if(token!==epoch||destroyed)return false;
+        const frames=transfer?(indices||transfer.frames.map((_,i)=>i)).map(i=>transfer.frames[i]):[packet];
+        ring.classList.add('live');ring.querySelector('.emit-core').replaceChildren(svgIcon('stop',22));
+        for(let i=0;i<frames.length;i++){
+          if(token!==epoch||destroyed)return false;
+          const p=await playPacket(frames[i],profile,{volume:.8,onProgress:v=>{if(token===epoch){const progress=(i+v)/frames.length;ring.style.setProperty('--p',progress);info.textContent='Transmitindo · '+Math.round(progress*100)+'%';}}});
+          if(token!==epoch||destroyed){p.stop();return false;}
+          player=p;const ok=await p.done;if(token!==epoch||!ok)return false;
+          if(player===p)player=null;
+        }
+        info.textContent='Som transmitido · aguardando resposta';
+        return true;
       }catch(e){if(token===epoch){info.textContent=e.message;toast(e.message,'err');}return false;}
       finally{if(token===epoch){playing=false;player=null;ring.classList.remove('live');ring.querySelector('.emit-core').replaceChildren(svgIcon('play',26));}}
     };
     ring.onclick=()=>{if(playing){stopAll();ring.classList.remove('live');ring.querySelector('.emit-core').replaceChildren(svgIcon('play',26));info.textContent='Transmissão interrompida';}else void startSound();};
     return h('div', { class: 'tx-sound' },
       ring,
-      profilesPanel(pills(Object.keys(PROFILES).map((id) => ({ value: id, label: PROFILE_NAMES[id] })), profile, (v) => { profile = v; prefs.profile = v; savePrefs(); upd(); mark(); })),
+      profilesPanel(pills(Object.keys(PROFILES).map((id) => ({ value: id, label: PROFILE_NAMES[id] })), profile, (v) => { stopAll();profile = v; prefs.profile = v; savePrefs(); upd(); mark(); })),
       h('div', { class: 'row center' }, info,
-        h('button', { class: 'icon-btn', title: 'Baixar áudio .wav (fita, rádio, arquivo)', onclick: () => downloadBlob(packetToWav(packet, profile, { volume: 0.8, repeat: 2 }), `${filename}-${profile}.wav`) }, svgIcon('download', 18))));
+        h('button', { class: 'icon-btn', title: 'Baixar áudio .wav (fita, rádio, arquivo)', onclick: () => {if(segmented()){toast('Para arquivos grandes use texto ou QR','info');return;}downloadBlob(packetToWav(packet, profile, { volume: 0.8, repeat: 2 }), `${filename}-${profile}.wav`);} }, svgIcon('download', 18))));
   };
 
   const renderLuz = () => {
     const canvas = h('canvas', { class: 'qr' });
     const counter = h('span', { class: 'meta' });
     const stage = h('div', { class: 'qr-stage' }, canvas);
-    requestAnimationFrame(() => { qr = animateQR(canvas, packet, { fps: 5, onFrame: (i, n) => { counter.textContent = n > 1 ? `${i + 1} / ${n}` : ''; } }); });
+    requestAnimationFrame(() => { if(destroyed||mode!=='luz'||!canvas.isConnected)return;qr = animateQR(canvas, packet, { fps: 5, onFrame: (i, n) => { counter.textContent = n > 1 ? `${i + 1} / ${n}` : ''; } }); });
     return h('div', { class: 'tx-light' }, stage,
       h('div', { class: 'row center' }, counter, h('button', { class: 'icon-btn', title: 'Tela cheia', onclick: () => stage.requestFullscreen?.() }, svgIcon('expand', 18))));
   };
@@ -108,43 +119,71 @@ export function makeTransmitter(packet, { filename = 'lumen' } = {}) {
     (v) => { mode = v; render(); });
   const el = h('div', { class: 'tx' }, body, picker);
   render();
-  return { el, destroy: stopAll, startSound:()=>mode==='som'&&startSound?startSound():Promise.resolve(false), isPlaying:()=>playing };
+  return { el, repair, destroy:()=>{destroyed=true;stopAll();}, startSound:()=>mode==='som'&&startSound?startSound():Promise.resolve(false), isPlaying:()=>playing };
 }
 
 // ------------------------------------------------------------------ RECEPTOR
 
-export function makeReceiver({ onPacket }) {
+export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,onSignal }) {
   let mode = 'mic';
-  let profile = prefs.profile || 'normal';
+  let profile = PROFILES[prefs.profile] ? prefs.profile : 'normal';
+  const fragments=new FragmentReceiver();let repairTimer=null,repairPlayer=null,repairCount=0,destroyed=false,queue=Promise.resolve(),starting=null;
   let mic = null, cam = null, spectrum = null, startListening=null, generation=0;
   const body = h('div', { class: 'rx-body' });
   const status = h('div', { class: 'status' });
   const bar = h('div', { class: 'line' }, h('i'));
-  const setStatus = (msg, kind = '') => { status.className = `status ${kind}`; status.textContent = msg; };
+  const setStatus = (msg, kind = '') => { const c=`status ${kind}`;if(status.className!==c)status.className=c;if(status.textContent!==msg)status.textContent=msg; };
   const setProg = (p) => { bar.firstChild.style.width = `${(p * 100).toFixed(1)}%`; };
   const setMicState=value=>{body.dataset.micState=value;};
-  const stopAll = () => { generation++;mic?.stop();mic=null;cam?.stop();cam=null;spectrum?.destroy();spectrum=null;setMicState('off'); };
-  const deliver = (bytes, origin) => {
-    Promise.resolve().then(() => onPacket(bytes, origin)).catch((e) => { setStatus(e.message.toLowerCase(), 'err'); toast(e.message, 'err'); });
+  const stopAll = () => { generation++;clearTimeout(repairTimer);repairPlayer?.stop();repairPlayer=null;starting=null;mic?.stop();mic=null;cam?.stop();cam=null;spectrum?.destroy();spectrum=null;setMicState('off'); };
+  const scheduleRepair=(key,delay)=>{
+    clearTimeout(repairTimer);if(!autoRepair||!mic?.running||repairCount>=4)return;
+    const token=generation;
+    repairTimer=setTimeout(async()=>{
+      if(destroyed||token!==generation||!mic?.running||repairCount>=4)return;
+      const request=fragments.repair(key);if(!request)return;
+      if(ignoreSound?.()){scheduleRepair(key,3000);return;}
+      repairCount++;
+      try{setStatus('Recuperando partes…','live');const p=await playPacket(request,profile,{volume:.8});
+        if(destroyed||token!==generation){p.stop();return;}repairPlayer=p;await p.done;if(repairPlayer===p)repairPlayer=null;
+        if(token===generation)scheduleRepair(key,45000);
+      }catch(e){if(token===generation)setStatus('Reenvie o pagamento','warn');}
+    },delay);
+  };
+  const deliver=(bytes,origin,receivedProfile)=>{
+    if(destroyed||(origin==='som'&&(ignoreSound?.()||repairPlayer)))return;
+    const token=generation;
+    queue=queue.then(async()=>{
+      if(destroyed||token!==generation)return;
+      if(isRepairFrame(bytes)){await onRepair?.(bytes,origin);return;}
+      if(isFragmentFrame(bytes)){
+        const r=await fragments.push(bytes);if(destroyed||token!==generation||r.duplicate)return;
+        setProg(r.received/r.count);setStatus(r.received+' / '+r.count+' partes','live');
+        if(!r.packet){if(origin==='som')scheduleRepair(r.key,r.last?1600:45000);return;}
+        clearTimeout(repairTimer);repairCount=0;bytes=r.packet;
+      }
+      await onPacket(bytes,origin,receivedProfile);
+    }).catch(e=>{if(!destroyed&&token===generation){setStatus(e.message,'err');toast(e.message,'err');}});
   };
 
   const renderMic = () => {
     const canvas = h('canvas', { class: 'spectrum' });
     const btn = h('button', { class: 'listen', title: 'Ouvir', 'aria-label':'Ouvir' }, materialIcon('mic', 30));
     startListening=async()=>{
-      if(mode!=='mic')return false;
+      if(destroyed||mode!=='mic')return false;
       if(mic)return !!mic.running;
       const token=generation;
       setMicState('requesting');setStatus('Permita o microfone','live');
       const receiver=new MicReceiver({
+        onCapture:({samples,sampleRate,rms})=>{if(token===generation){body.dataset.samples=String(samples);body.dataset.sampleRate=String(sampleRate);body.dataset.rms=rms.toFixed(5);}},
         onFrame:(mag,rms,frac,best)=>{if(token===generation)spectrum?.feed(mag,rms,frac,best);},
-        onStatus:s=>{if(token!==generation)return;if(s.state==='sync')setStatus('Sinal detectado','live');if(s.state==='data'){setProg(s.progress);setStatus('Recebendo · '+Math.round(s.progress*100)+'%','live');}},
+        onStatus:s=>{if(token!==generation)return;if(ignoreSound?.()||repairPlayer)return;if(s.state==='sync'){onSignal?.();setStatus('Sinal detectado','live');}if(s.state==='data'){setProg(s.progress);setStatus('Recebendo · '+Math.round(s.progress*100)+'%','live');}},
         onError:msg=>{if(token===generation){setProg(0);setStatus(msg,'warn');}},
-        onPacket:bytes=>{if(token===generation){setProg(1);setStatus('Dados recebidos · verificando','live');deliver(bytes,'som');}},
+        onPacket:(bytes,p)=>{if(token===generation&&!ignoreSound?.()&&!repairPlayer){setProg(1);setStatus('Dados recebidos · verificando','live');deliver(bytes,'som',p);}},
       });
       mic=receiver;receiver.setSensitivity(.0004);
       try{
-        const sr=await receiver.start(profile);
+        const sr=await receiver.start('auto');
         if(token!==generation||mic!==receiver){receiver.stop();return false;}
         spectrum=new Spectrum(canvas);spectrum.sr=sr;
         btn.classList.add('live');btn.setAttribute('aria-label','Parar escuta');setMicState('active');setStatus('Microfone ativo','live');return true;
@@ -153,11 +192,7 @@ export function makeReceiver({ onPacket }) {
     btn.onclick=()=>{if(mic){stopAll();btn.classList.remove('live');btn.setAttribute('aria-label','Ouvir');setStatus('Microfone desligado');setProg(0);}else void startListening();};
     return h('div', { class: 'rx-mic' },
       h('div', { class: 'spectrum-wrap' }, canvas, btn),
-      profilesPanel(pills(Object.keys(PROFILES).map((id) => ({ value: id, label: PROFILE_NAMES[id] })), profile, (v) => {
-        if (mic) { stopAll();btn.classList.remove('live'); }
-        profile = v; prefs.profile = v; savePrefs();
-        setStatus(`perfil ${PROFILE_NAMES[v]} · use o mesmo perfil nos dois aparelhos e toque no microfone`, '');
-      })));
+      h('small',{class:'whisper'},'Detecção automática'));
   };
 
   const renderCam = () => {
@@ -234,5 +269,5 @@ export function makeReceiver({ onPacket }) {
   ], mode, (v) => { mode = v; render(); });
   const el = h('div', { class: 'rx' }, body, bar, status, picker);
   render();
-  return { el, destroy: stopAll, startListening:()=>mode==='mic'&&startListening?startListening():Promise.resolve(false), isListening:()=>!!mic?.running };
+  return { el, destroy:()=>{destroyed=true;stopAll();}, startListening:()=>mode==='mic'&&startListening?startListening():Promise.resolve(false), isListening:()=>!!mic?.running };
 }

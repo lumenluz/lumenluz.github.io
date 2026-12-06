@@ -2,6 +2,8 @@
 import { modulate, AutoDemodulator, Demodulator } from './modem.js';
 
 let sharedCtx = null;
+// Safari/iOS can change audio routing when the microphone opens. This is a hint, not a guarantee.
+function duplexSession(){try{if(navigator.audioSession)navigator.audioSession.type='play-and-record';}catch{/* unsupported */}}
 function audioContext() {
   if (!sharedCtx || sharedCtx.state === 'closed') sharedCtx = new (window.AudioContext || window.webkitAudioContext)();
   return sharedCtx;
@@ -118,6 +120,7 @@ export class MicReceiver {
     if(!globalThis.isSecureContext || !navigator.mediaDevices?.getUserMedia) throw new Error(microphoneError());
     // Request the operating-system microphone immediately, from the original tap.
     // AudioContext setup must not prevent the permission prompt.
+    duplexSession();
     const request=navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1}});
     let ctx, woke;
     try {ctx=audioContext();woke=runningContext(ctx);woke.catch(()=>{});}catch(e){request.then(s=>s.getTracks().forEach(t=>t.stop()),()=>{});throw e;}
@@ -133,7 +136,8 @@ export class MicReceiver {
       this.source = ctx.createMediaStreamSource(stream);
       this.demod = profileId === 'auto' ? new AutoDemodulator(ctx.sampleRate, this.h) : new Demodulator(ctx.sampleRate, profileId, this.h);
       if (this.sensitivity) this.demod.setSensitivity(this.sensitivity);
-      const feed = samples => { if (this.running && token === this.generation) this.demod.push(samples); };
+      let total=0,lastReport=0,energy=0,count=0;
+      const feed=samples=>{if(!this.running||token!==this.generation)return;total+=samples.length;for(const x of samples){energy+=x*x;count++;}if(total-lastReport>=ctx.sampleRate/4){this.h.onCapture?.({samples:total,sampleRate:ctx.sampleRate,rms:Math.sqrt(energy/Math.max(1,count))});lastReport=total;energy=count=0;}this.demod.push(samples);};
       try {
         if (!ctx.audioWorklet) throw new Error('sem AudioWorklet');
         await prepareWorklet(ctx); check();
