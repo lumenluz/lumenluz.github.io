@@ -252,7 +252,7 @@ export function sendTab(ctx, refresh, cleanup) {
     const rx=makeReceiver({guided:true,discovery:experimentalDiscovery(),ignoreSound:()=>playing,onMode:v=>{if(v!=='mic'){link.stop();player?.stop();stage.show('manual','Ler destino','',rx.el);}else if(link.closed&&live())stepDest();},
       onPacket:async(bytes,origin,profile)=>{
         if(!live())return;
-        if(origin==='som'&&link.receive(bytes,profile))return;
+        if(origin==='som'&&link.receive(bytes,profile)){if(profile==='ggwave')root.dataset.ggReceived='true';return;}
         if(readLink(bytes))return;
         const p=decodePacket(bytes);if(p.type!==PKT.RECEIVE)return;
         // QR/text and legacy audio remain usable. The new acoustic path requires READY.
@@ -388,7 +388,7 @@ export function receiveTab(ctx, refresh, cleanup) {
 
   const accept = async (bytes, origin, profile) => {
     if(done||closed||(origin==='som'&&(codeTx?.isPlaying()||linkPlaying)))return;
-    if(origin==='som'&&link?.receive(bytes,profile))return;
+    if(origin==='som'&&link?.receive(bytes,profile)){if(profile==='ggwave')root.dataset.ggReceived='true';return;}
     if(readLink(bytes))return;
     if(origin==='som'){
       const p=decodePacket(bytes);

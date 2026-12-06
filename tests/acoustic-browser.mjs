@@ -62,7 +62,7 @@ try{
  assert.equal(await b.p.locator('.conversation-content>.rx:visible').count(),0,'announce must not show the microphone at the same time');
  await a.p.locator('input.amount').waitFor({timeout:150000});
  await b.p.waitForFunction(()=>{const e=document.querySelector('.product-receive');return e?.dataset.peerDetected==='true'&&e.dataset.phase==='payment'&&e.dataset.linkPhase==='connected';},{},{timeout:25000});
- if(gg)assert.ok(traces.some(x=>x.linkPhase==='reply'&&x.seconds<2.58),'experimental GGWave must actually be used, not silently fall back');
+ if(gg)for(const d of [a,b])assert.equal(await d.p.locator('.conversation-flow').getAttribute('data-gg-received'),'true','each peer must actually decode GGWave, not silently fall back');
  assert.equal(await a.p.locator('.product-send').getAttribute('data-phase'),'amount');
  assert.equal(await b.p.locator('.product-receive').getAttribute('data-phase'),'payment');
  assert.equal(await b.p.locator('.conversation-content>.tx:visible').count(),0);
