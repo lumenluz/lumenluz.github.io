@@ -9,7 +9,9 @@ import { addressFromText } from '../core/address.js';
 
 const prefs = (() => { try { return JSON.parse(localStorage.getItem('lumen.prefs') || '{}'); } catch { return {}; } })();
 // v0.3.1: Luz (QR) é o canal principal; o som fica para códigos curtos. Migra uma vez.
-if (prefs.v !== 3) { prefs.v = 3; prefs.txMode = 'luz'; prefs.rxMode = 'cam'; try { localStorage.setItem('lumen.prefs', JSON.stringify(prefs)); } catch { /* ok */ } }
+// v0.4.4: o QR é SEMPRE o primeiro. 'outro jeito' vale só para aquela vez (antes ficava salvo e um
+// teste com Som deixava o aparelho tocando som em vez de mostrar o QR para sempre).
+if (prefs.v !== 4) { prefs.v = 4; delete prefs.txMode; delete prefs.rxMode; try { localStorage.setItem('lumen.prefs', JSON.stringify(prefs)); } catch { /* ok */ } }
 const SOUND_MAX_SECONDS = 40; // acima disso o som falha demais entre aparelhos diferentes
 const savePrefs = () => { try { localStorage.setItem('lumen.prefs', JSON.stringify(prefs)); } catch { /* ok */ } };
 
@@ -38,7 +40,7 @@ function pills(options, value, onChange) {
 // ------------------------------------------------------------------ TRANSMISSOR
 
 export function makeTransmitter(packet, { filename = 'lumen' } = {}) {
-  let mode = prefs.txMode || 'luz';
+  let mode = 'luz';
   let profile = prefs.profile || 'rapido';
   let player = null, qr = null;
   const body = h('div', { class: 'tx-body' });
@@ -95,7 +97,7 @@ export function makeTransmitter(packet, { filename = 'lumen' } = {}) {
   const render = () => { stopAll(); body.replaceChildren(mode === 'som' ? renderSom() : mode === 'luz' ? renderLuz() : renderTexto()); };
   // Um canal na tela (o escolhido); os outros só aparecem em "outro jeito".
   const picker = modes([{ value: 'luz', label: 'QR', icon: 'light' }, { value: 'som', label: 'Som', icon: 'sound' }, { value: 'texto', label: 'Texto', icon: 'text' }], mode,
-    (v) => { mode = v; prefs.txMode = v; savePrefs(); render(); });
+    (v) => { mode = v; render(); });
   picker.classList.add('hidden');
   const other = h('button', { class: 'link other-way', onclick: () => { picker.classList.toggle('hidden'); other.classList.add('hidden'); } }, 'outro jeito');
   const el = h('div', { class: 'tx' }, body, picker, other);
@@ -106,7 +108,7 @@ export function makeTransmitter(packet, { filename = 'lumen' } = {}) {
 // ------------------------------------------------------------------ RECEPTOR
 
 export function makeReceiver({ onPacket }) {
-  let mode = prefs.rxMode || 'cam';
+  let mode = 'cam';
   let mic = null, cam = null, spectrum = null;
   const body = h('div', { class: 'rx-body' });
   const status = h('div', { class: 'status' });
@@ -214,7 +216,7 @@ export function makeReceiver({ onPacket }) {
     { value: 'mic', label: 'Som', icon: 'mic' },
     { value: 'file', label: 'Gravação', icon: 'file' },
     { value: 'text', label: 'Texto', icon: 'text' },
-  ], mode, (v) => { mode = v; prefs.rxMode = v; savePrefs(); render(); });
+  ], mode, (v) => { mode = v; render(); });
   picker.classList.add('hidden');
   const other = h('button', { class: 'link other-way', onclick: () => { picker.classList.toggle('hidden'); other.classList.add('hidden'); } }, 'outro jeito');
   const el = h('div', { class: 'rx' }, body, bar, status, picker, other);
