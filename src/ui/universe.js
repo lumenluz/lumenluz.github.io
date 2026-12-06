@@ -1,3 +1,4 @@
+import {blockTexture as texture} from './block-material.js';
 import { h, svgIcon } from './dom.js';
 import {productCommands} from './product-shell.js';
 import { NEBULA, ACCRETION } from './universe-art.js';
@@ -6,25 +7,6 @@ import { sceneBlocks, sceneSignature, randomFor, wrap } from './universe-model.j
 const TAU=Math.PI*2;
 const number=v=>Number(v).toLocaleString('pt-BR');
 function surface(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;return c;}
-function texture(seed,active){
-  const c=surface(192,192),g=c.getContext('2d'),r=randomFor(seed);
-  const face=(points,a,b)=>{
-    g.save();g.beginPath();points.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.closePath();g.clip();
-    const grad=g.createLinearGradient(25,18,170,174);grad.addColorStop(0,a);grad.addColorStop(1,b);g.fillStyle=grad;g.fillRect(0,0,192,192);
-    // Fine brushed grain and irregular mineral inclusions, no outline mesh.
-    for(let i=0;i<760;i++){const x=r()*192,y=r()*192;g.fillStyle=r()>.53?'rgba(220,219,207,.09)':'rgba(5,8,12,.13)';g.fillRect(x,y,1+r()*7,.45+r()*.9);}
-    for(let i=0;i<30;i++){g.fillStyle='rgba(12,15,19,.10)';g.fillRect(r()*192,r()*192,2+r()*10,1);}
-    g.restore();
-  };
-  const shadow=g.createRadialGradient(99,151,8,99,151,54);shadow.addColorStop(0,'#0008');shadow.addColorStop(1,'#0000');g.fillStyle=shadow;g.fillRect(20,105,160,85);
-  face([[96,20],[166,58],[96,95],[26,58]],active?'#a69b82':'#a2a6a6',active?'#625d51':'#54595c');
-  face([[26,58],[96,95],[96,169],[26,132]],active?'#6f6756':'#63696b','#25292d');
-  face([[96,95],[166,58],[166,132],[96,169]],active?'#857a62':'#797f81','#34393d');
-  // A restrained bevel is a material highlight, not a drawn outline.
-  g.fillStyle='#d1d0c52e';g.beginPath();g.moveTo(96,20);g.lineTo(166,58);g.lineTo(96,92);g.lineTo(162,58);g.closePath();g.fill();
-  if(active){g.fillStyle='#c9bb92';g.fillRect(111,116,4,13);}
-  return c;
-}
 function rng(seed){return()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}}
 const layers=new Map();function artLayer(i){if(layers.has(i))return layers.get(i);const r=rng((Math.imul(i|0,2654435761)^0x85ebca6b)>>>0);const v={angle:r()*TAU,offsetX:(r()-.5)*.28,offsetY:(r()-.5)*.2,stars:Array.from({length:310},()=>({x:r(),y:r(),z:r(),r:.22+r()*.95,a:.09+r()*.55})),sat:Array.from({length:3},()=>({x:r(),y:r(),a:r()*TAU,s:.12+r()*.22}))};layers.set(i,v);while(layers.size>6)layers.delete(layers.keys().next().value);return v}
 export function universeView(ctx, miner, onNavigate, cleanup){
