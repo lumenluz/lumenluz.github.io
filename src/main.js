@@ -18,7 +18,7 @@ let current=['enviar','receber','cadeia','confirmacoes'].includes(fromHash)?from
 let homeIntent=HOME_ALIASES.has(fromHash)?fromHash:'universo';
 const TABS=[
   {id:'luz',view:walletTab},
-  {id:'universo',view:(ctx,refresh,cleanup)=>universeView(ctx,getMiner(ctx),show,cleanup,local=>vaultTab(ctx,refresh,local))},
+  {id:'universo',view:(ctx,refresh,cleanup)=>universeView(ctx,getMiner(ctx),show,cleanup,local=>activeTransfer?h('p',{class:'whisper'},'Encerre a transferência antes de alterar as chaves da carteira.'):vaultTab(ctx,refresh,local))},
   {id:'enviar',view:sendTab},{id:'receber',view:receiveTab},{id:'transacao',view:transactionRecordTab},
   {id:'cadeia',view:(ctx,refresh,cleanup)=>{
     const scan=chainTab(ctx,refresh,cleanup);
@@ -27,6 +27,10 @@ const TABS=[
   }}
 ];
 const cleanup = new Set();
+let activeTransfer=null;
+const transferHost=h('div',{class:'transfer-background',hidden:true,inert:true,'aria-hidden':'true'});
+function endTransfer(){if(!activeTransfer)return;const old=activeTransfer;activeTransfer=null;for(const fn of old.cleanup){try{fn();}catch{}}old.view?.remove();transferHost.replaceChildren();}
+function transferNotice(){const t=activeTransfer;if(!t)return null;const status=h('span',{});const update=()=>{status.textContent=t.view.querySelector('.conversation-title')?.textContent||'Transferência aberta';};update();const observer=new MutationObserver(update);observer.observe(t.view,{childList:true,subtree:true,characterData:true});cleanup.add(()=>observer.disconnect());return h('aside',{class:'transfer-notice'},h('span',{role:'status','aria-live':'polite'},status),h('button',{class:'link',onclick:()=>show(t.id)},'Retomar'),h('button',{class:'link',onclick:()=>{if(window.confirm('Encerrar a comunicação? Uma transação já assinada continua no histórico.')){endTransfer();deadline=0;render();}}},'Encerrar'));}
 const sky = h('canvas', { class: 'cosmos', 'aria-hidden': 'true' });
 const cosmos = new Cosmos(sky);
 const navHost = h('div',{class:'product-nav-host',hidden:true});
@@ -42,7 +46,7 @@ document.getElementById('app').append(
   h('header', { class: 'top' },
     brandBtn,
     h('div', { class: 'top-r' }, heightEl, menuBtn)),
-  main,navHost);
+  main,navHost,transferHost);
 
 
 function updateHeader() {
@@ -65,6 +69,7 @@ function render(animate = false) {
   navHost.hidden=true;navHost.replaceChildren();
   const w = ctx.wallet;
   const authorized=w.ready&&w.protected&&!w.locked;
+  if(!authorized)endTransfer();
   brandBtn.disabled=!authorized;
   brandBtn.classList.toggle('away',authorized&&current!=='universo');
   if(!authorized)document.body.classList.add('product-shell','auth-shell');
@@ -75,7 +80,12 @@ function render(animate = false) {
   if(w.ready&&authorized&&HOME_ALIASES.has(current)){homeIntent=current==='universo'?homeIntent:current;current='universo';}
   const tab = TABS.find((t) => t.id === (current==='confirmacoes'?'cadeia':current));
   if(current==='universo')document.body.classList.add('universe-open');
-  const view=tab.view(ctx,render,cleanup);
+  let view;
+  if(current==='enviar'||current==='receber'){
+    if(activeTransfer?.id===current)view=activeTransfer.view;
+    else{endTransfer();const own=new Set();view=tab.view(ctx,render,own);activeTransfer={id:current,view,cleanup:own};}
+  }else{if(activeTransfer)transferHost.append(activeTransfer.view);view=tab.view(ctx,render,cleanup);}
+  if(current==='universo'){const notice=transferNotice();if(notice)view.append(notice);}
   main.replaceChildren(h('div',{class:animate&&current!=='universo'?'enter':''},view));
   if(current==='universo'){view.lumenOpen?.(homeIntent);homeIntent='universo';}
   else if(w.ready&&w.protected)document.body.classList.add('product-shell','single-return');
@@ -84,7 +94,7 @@ function render(animate = false) {
 
 async function lockNow() {
   if (!ctx?.wallet.protected) return;
-  deadline=0;await ctx.wallet.lock();
+  deadline=0;endTransfer();ctx.transferRecord=null;await ctx.wallet.lock();
   current = 'luz';homeIntent='universo';
   render(true);
 }
@@ -92,7 +102,7 @@ async function lockNow() {
 let hiddenAt=0,lastTouch=Date.now(),deadline=0,locking=false;
 function checkLock(){
   if(locking||!ctx?.wallet.ready||!ctx.wallet.protected||ctx.wallet.locked)return;
-  if(shouldLock({now:Date.now(),lastTouch,hiddenAt,deadline,route:current,visible:!document.hidden})){
+  if(shouldLock({now:Date.now(),lastTouch,hiddenAt,deadline,route:activeTransfer?.id||current,visible:!document.hidden})){
     locking=true;deadline=0;void lockNow().finally(()=>{locking=false;});
   }
 }
@@ -105,7 +115,12 @@ setInterval(checkLock,5000);
 
 function show(id) {
   if(id==='trancar'){deadline=0;void lockNow();return;}
-  if(id!==current)deadline=transferDeadline(id,Date.now(),!!navigator.userActivation?.isActive&&!document.hidden);
+  if(activeTransfer&&id!==activeTransfer.id){
+    if(id==='transacao'&&ctx.transferRecord?.receipt!=='history')endTransfer();
+    else if(!activeTransfer.view.dataset.keepTransfer)endTransfer();
+    else if(!HOME_ALIASES.has(id)){show(activeTransfer.id);return;}
+  }
+  if(id!==current&&!activeTransfer)deadline=transferDeadline(id,Date.now(),!!navigator.userActivation?.isActive&&!document.hidden);
   if(ctx?.wallet.ready&&ctx.wallet.protected&&!ctx.wallet.locked&&HOME_ALIASES.has(id)){
     const existing=main.querySelector('.universe-live');current='universo';history.replaceState(null,'','#universo');
     if(existing?.lumenOpen){existing.lumenOpen(id);return;}

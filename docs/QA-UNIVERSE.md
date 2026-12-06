@@ -101,3 +101,13 @@ A revisão de UI não integra o protocolo experimental de pagamento; confirmaç�
 - Retira o desenho mineral; buraco negro original permanece estável, pequenos recortes da textura do bloco são absorvidos em espiral apenas durante trabalho real, sem percentual fictício. Blocos realmente minerados continuam na órbita.
 - Perfil rápido de pagamento no fluxo guiado; estimativa inclui fragmentos. Se exceder 45 s não iniciar automaticamente: apresentar QR ou áudio prolongado explícito, sem descartar prova da cadeia. Uma rodada de recuperação automática; descoberta/espera limitadas e possibilidade de reenvio sem nova assinatura. Um ACK curto emitido no receptor, sem escutar novamente; ambos seguem ao registro do txid e encerram mídia. Sem ACK, remetente não pode afirmar entrega. Recibo permanece não autenticado; não é finalidade global.
 - Browser E2E precisa validar perdas, registros do mesmo txid, apenas um ACK, ausência de som após término. Testes físicos e avaliação da experiência real continuam pendentes. Não declarar velocidade instantânea; medir separadamente descoberta, pagamento e retorno.
+
+### UX-FIN 01 — experimental, revisão pendente
+- Setas sem carcaças; fluxo visual de blocos inteiros durante mineração, sem representar blocos recém-validados.
+- Transferência conectada preservada em memória ao retornar ao universo; retomar ou encerrar explicitamente. Descoberta não conectada é encerrada ao sair. Tranca encerra a mídia; sem promessa de continuidade após recarregar, fechar ou suspender o app. Sem operações concorrentes.
+- Registro mostra saldo disponível, pendente e maturação; sinal acústico não é autenticação. Retry de descoberta tenta manter a sessão enquanto válida. Testes de browser devem verificar navegação, saldo e encerramento de canais. Hardware real ainda não validado. Não lançar mainnet.
+- Protege opções de segurança enquanto uma sessão está aberta; a câmera QR não permanece ativa quando a tela é abandonada. A trajetória visual tem teste independente de surgimento, aproximação, desaparecimento e reinício.
+
+### Discovery research — GGWave, test only
+- Compare the official MIT binding against normal/robust LUMEN with identical ASCII payloads (12/46 bytes), clean PCM, low volume, reverberation, clipping and voice-band filtering. These are simulated scenarios, not phone or radio certification; no silent switch of codecs and no consensus/key/packet change. Measure time, complete payload and wrong decoding. Candidate must first pass clean round-trip and physical tests. Preserve archival radio/K7 modem.
+- PR 17 browser run 47717153122 failed because the fixed universe intercepted clicks on Retomar. Move notice inside universe stacking context; rerun actual click, not a forced click.

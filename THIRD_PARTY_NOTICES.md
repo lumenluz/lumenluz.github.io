@@ -9,3 +9,6 @@ O LUMEN embute (vendoriza) duas bibliotecas, sem buscá-las na internet:
 | `src/vendor/noble-schnorr.js` | [noble-curves](https://github.com/paulmillr/noble-curves) 2.4.0 (só Schnorr secp256k1, BIP-340) — © Paul Miller | MIT (`src/vendor/LICENSE-noble.txt`) | assinar eventos de transporte Nostr |
 
 "QR Code" é marca registrada da DENSO WAVE INCORPORATED.
+
+## GGWave (experimental test-only dependency)
+Georgi Gerganov, MIT License. Upstream: https://github.com/ggerganov/ggwave ; upstream JavaScript binding blob `b9ca22672b85ebe916ec7baa344bde983421751c`. Unmodified copy under `tests/vendor/ggwave.cjs` with full license in `tests/vendor/ggwave.LICENSE`. Not included in the LUMEN application build.
