@@ -395,7 +395,10 @@ export function sendTab(ctx, refresh, cleanup) {
   let pairPlayer = null, pairTimer = null, pairRelease = null, pairTask = Promise.resolve(), destRx = null, inTransfer = false, pairEpoch=0;
   const cancelPair=()=>{pairEpoch++;clearTimeout(pairTimer);pairRelease?.();pairRelease=null;pairPlayer?.stop();pairPlayer=null;pairTask=Promise.resolve();};
   cleanup.add(cancelPair);
-  let dest = null, destLoc = null, destProfile = null, destSession = null, sendClosed = false;
+  let dest = null, destLoc = null, destProfile = null, destSession = null, sendClosed = false, resuming=false;
+  let sendingAudio=()=>false;
+  ctx.audioBusy=()=>!!(destRx?.isListening()||pairPlayer||sendingAudio());
+  cleanup.add(()=>{ctx.audioBusy=null;});
   cleanup.add(() => { sendClosed = true; });
   const root = h('div', { class: 'screen flow' });
   const panel = conversationPanel('Enviar');
@@ -476,11 +479,12 @@ export function sendTab(ctx, refresh, cleanup) {
   };
 
   const resumeSigned = async (bytes,value,txidHex,session=null,automatic=false) => {
+    if(resuming||sendClosed)return;resuming=true;
     inTransfer=true;destRx?.destroy();
     if(!sendClosed)panel.set('Verificando pagamento assinado','Nenhuma nova assinatura será criada');
     try { const result=await chain.addTx(bytes);if(!['aceita','duplicada','confirmada'].includes(result.status))throw new Error(result.reason||'Pagamento ainda não validado');
       if(!sendClosed)transmit(bytes,value,txidHex,session,automatic);
-    }catch(e){if(!sendClosed){panel.set('Pagamento assinado','Não foi possível validar: '+e.message);content.replaceChildren(h('button',{class:'cta',onclick:()=>void resumeSigned(bytes,value,txidHex,session,automatic)},'Tentar validar novamente'),h('button',{class:'link',onclick:()=>go('luz')},'Voltar à carteira'));}}
+    }catch(e){if(!sendClosed){panel.set('Pagamento assinado','Não foi possível validar: '+e.message);content.replaceChildren(h('button',{class:'cta',onclick:()=>void resumeSigned(bytes,value,txidHex,session,automatic)},'Tentar validar novamente'),h('button',{class:'link',onclick:()=>go('luz')},'Voltar à carteira'));}} finally {resuming=false;}
   };
   const transmit = (bytes, value, txidHex, receiptSession = null, automatic = false) => {
     destRx?.destroy(); inTransfer=true;
@@ -512,6 +516,7 @@ export function sendTab(ctx, refresh, cleanup) {
       } catch { /* pacote não é uma confirmação */ }
     } });
     cleanup.add(ackRx.destroy);
+    sendingAudio=()=>!verified&&(tx.isPlaying()||ackRx.isBusy());
     const paint = () => {
       const height = txidHex ? chain.txLoc.get(txidHex) : undefined;
       const st = ctx.netStatus;
@@ -564,7 +569,8 @@ export function receiveTab(ctx, refresh, cleanup) {
   cleanup.add(()=>{discovery?.stop();clearTimeout(ackTimer);});
   const seen = new Set();
   let codeTx = null, rx = null, eye = null, ackTx = null, done = false, processing = 0, closed = false, receiveEpoch = 0, receiptSession = null;
-  cleanup.add(() => { closed = true; receiveEpoch++; });
+  ctx.audioBusy=()=>!!(rx?.isListening()||codeTx?.isPlaying()||ackTx?.isPlaying());
+  cleanup.add(() => { closed = true; receiveEpoch++;ctx.audioBusy=null; });
   const stopAll = () => { discovery?.stop(); discovery=null; expectedHint=null; codeTx?.destroy(); codeTx = null; rx?.destroy(); rx = null; eye?.stop(); eye = null; ackTx?.destroy(); ackTx = null; };
   cleanup.add(stopAll);
 
