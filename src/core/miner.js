@@ -5,6 +5,7 @@
 // por HTTP ou dentro do HTML único offline.
 // Quando chega um bloco novo de outra pessoa (sincronização), a rodada recomeça em cima dele.
 
+import { toHex } from './bytes.js';
 import { encodeBlock, targetBytes } from './block.js';
 
 function workerMain() {
@@ -20,7 +21,7 @@ function workerMain() {
     const hi = m.hi >>> 0;
     base[73] = hi >>> 24; base[74] = (hi >>> 16) & 255; base[75] = (hi >>> 8) & 255; base[76] = hi & 255;
     let lo = 0, count = 0, last = performance.now();
-    const BATCH = 512;
+    const BATCH = m.eco ? 64 : 512;
     while (running) {
       const bufs = new Array(BATCH), proms = new Array(BATCH);
       for (let i = 0; i < BATCH; i++) {
@@ -41,6 +42,7 @@ function workerMain() {
         count = 0; last = now;
       }
       if (lo === 0) { running = false; self.postMessage({ type: 'exhausted' }); }
+      if (m.eco && running) await new Promise(resolve => setTimeout(resolve, 25));
     }
   };
 }
@@ -63,18 +65,33 @@ export class Miner {
     if (this.running) return;
     this.running = true; this.threads = threads;
     await this._round();
+    if (!this.running) return;
+    clearInterval(this.refresh);
     this.refresh = setInterval(() => { if (this.running) this._round(); }, 30_000); // atualiza tempo e mempool
   }
 
   async _round() {
-    this._kill();
-    if (!this.running) return;
-    const addr = this.addr || (this.addr = await this.wallet.minerAddress());
-    const tpl = await this.chain.template(addr, 'LUMEN · minerado na luz');
-    this.template = tpl; this.templateTip = this.chain.tipHex;
-    this.h.onTemplate?.(tpl);
     const id = Symbol('round');
     this.roundId = id;
+    this._kill();
+    if (!this.running) return;
+    let tpl;
+    try {
+      if (!this.addr) {
+        this.addrPromise ||= this.wallet.minerAddress().finally(() => { this.addrPromise = null; });
+        const addr = await this.addrPromise;
+        if (!this.running || this.roundId !== id) return;
+        this.addr = addr;
+      }
+      tpl = await this.chain.template(this.addr, 'LUMEN · minerado na luz');
+      if (!this.running || this.roundId !== id) return;
+      if (toHex(tpl.header.prev) !== this.chain.tipHex) return this._round();
+    } catch (e) {
+      if (this.roundId === id) { this.stop(); this.h.onError?.(e); }
+      return;
+    }
+    this.template = tpl; this.templateTip = toHex(tpl.header.prev);
+    this.h.onTemplate?.(tpl);
     for (let t = 0; t < this.threads; t++) {
       const w = new Worker(WORKER_URL);
       w.onmessage = async (e) => {
@@ -93,7 +110,7 @@ export class Miner {
         if (m.type === 'exhausted') this._round();
       };
       const hi = (crypto.getRandomValues(new Uint32Array(1))[0] & 0xffffff00) | t;
-      w.postMessage({ cmd: 'start', header: tpl.headerBytes, target: targetBytes(tpl.target), hi });
+      w.postMessage({ cmd: 'start', header: tpl.headerBytes, target: targetBytes(tpl.target), hi, eco: !!this.auto });
       this.workers.push(w);
     }
   }
