@@ -325,5 +325,36 @@ await test('isolamento prolongado: três ilhas com blocos concorrentes reconcili
   assert.equal(fingerprint(P.chain),fingerprint(Q.chain));assert.equal(fingerprint(Q.chain),fingerprint(R.chain));
   for(const d of [P,Q,R])assert.ok([...d.chain.utxo.values()].reduce((sum,u)=>sum+u.value,0)<=d.chain.supplyAt(d.chain.height));
 });
+await test('chaves de uso único: pagamentos concorrentes não assinam a mesma saída',async()=>{
+  const P=await device('parallel-pay'),Q=await device('parallel-peer');await mine(P,4);
+  const addr=await Q.wallet.newAddress(),amount=P.wallet.balance(P.chain).spendable-1000;
+  const results=await Promise.allSettled([P.wallet.pay(P.chain,addr,amount,1000),P.wallet.pay(P.chain,addr,amount,1000)]);
+  assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+  const tx=results.find(x=>x.status==='fulfilled').value;
+  assert.equal((await P.chain.addTx(tx.bytes)).status,'aceita');
+  assert.equal(P.wallet.state.sent.length,1);
+});
+
+await test('frase restaurada: reconhece endereços históricos e nunca reutiliza chave observada',async()=>{
+  const P=await device('restore-history'),Q=await device('restore-history-peer');await mine(P,5);
+  const coin=P.wallet.coins(P.chain).spendable[0],key=P.wallet.state.keys[coin.addrHex];
+  const tx=await P.wallet.pay(P.chain,await Q.wallet.newAddress(),coin.value-1000,1000);
+  assert.equal((await P.chain.addTx(tx.bytes)).status,'aceita');await mine(P,1);
+  const R=new KeyWallet(memoryKeyStore());await R.restore(P.wallet.phrase,P.chain);
+  assert.equal(R.state.keys[coin.addrHex].used,tx.txidHex);
+  assert.equal(R.state.keys[coin.addrHex].index,key.index);
+  assert.ok(R.state.nextKey>key.index);
+  assert.notEqual(toHex(await R.newAddress()),coin.addrHex);
+});
+
+await test('rescan preserva reserva local de chave mesmo sem assinatura visível na cadeia',async()=>{
+  const P=await device('burned-reservation'),Q=await device('burned-peer');await mine(P,5);
+  const coin=P.wallet.coins(P.chain).spendable[0];
+  const tx=await P.wallet.pay(P.chain,await Q.wallet.newAddress(),coin.value-1000,1000);
+  assert.ok(!P.chain.mempool.has(tx.txidHex));
+  await P.wallet.rescan(P.chain);
+  assert.equal(P.wallet.state.keys[coin.addrHex].used,tx.txidHex);
+  assert.ok(!P.wallet.coins(P.chain).spendable.some(x=>x.addrHex===coin.addrHex));
+});
 console.log(`\n${passed} testes passaram.`);
 
