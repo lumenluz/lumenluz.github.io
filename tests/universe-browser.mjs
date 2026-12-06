@@ -19,9 +19,18 @@ try{
  await ctx.addInitScript(()=>{localStorage.setItem('lumen.net.v','2');localStorage.setItem('lumen.net.on','0');});
  await ctx.route('**/*',r=>r.request().url().startsWith(url)?r.continue():r.abort());
  const p=await ctx.newPage();const errors=[];p.on('pageerror',e=>errors.push(e.message));
- await p.goto(url,{timeout:15000});await p.getByRole('button',{name:'acender',exact:true}).click();
+ await p.goto(url,{timeout:15000});
+ await p.getByRole('button',{name:'acender',exact:true}).waitFor();
+ assert.ok(await p.locator('body').evaluate(e=>e.classList.contains('auth-shell')));
+ assert.ok(await p.locator('.brand').isDisabled());
+ await p.setViewportSize({width:390,height:844});
+ await p.screenshot({path:out+'/material-opening-mobile.png',fullPage:true});
+ await p.getByRole('button',{name:'acender',exact:true}).click();
  for(let round=0;round<2;round++){
    await p.getByText(round?'repita a senha':'crie uma senha de 6 números',{exact:true}).waitFor({timeout:20000});
+   assert.ok(await p.locator('.brand').isDisabled());
+   assert.equal(await p.locator('.top .net:visible,.product-dock:visible').count(),0);
+   await p.screenshot({path:out+'/material-pin-'+round+'-mobile.png',fullPage:true});
    for(const digit of '123456')await p.getByRole('button',{name:digit,exact:true}).click();
  }
  // Unlock/setup now lands directly in the immersive home, not a separate preview.
@@ -48,6 +57,7 @@ try{
    assert.ok(stats.dy>.025&&stats.dx>.025&&stats.dy/stats.dx>.08,name+' blank or vertically stretched render '+JSON.stringify(stats));
    assert.ok(stats.bright>20,name+' no discernible stars or blocks');
  }
+ await p.setViewportSize({width:1902,height:857});
  await assertScene('first-entry-desktop-no-resize');
  assert.equal(await p.locator('.universe-live .product-command-menu').evaluate(e=>e.open),false);
  assert.match(await p.locator('.universe-eyebrow').innerText(),/SALDO DISPONÍVEL/);
@@ -102,6 +112,9 @@ try{
  await assertScene('live-mining-desktop');
  await p.setViewportSize({width:390,height:844});
  await assertScene('live-mining-mobile');
+ const headerRects=await p.evaluate(()=>{const b=document.querySelector('.universe-backup'),s=document.querySelector('.universe-scale');return {backupVisible:!b.hidden,backupBottom:b.getBoundingClientRect().bottom,scaleTop:s.getBoundingClientRect().top};});
+ assert.ok(headerRects.backupVisible&&headerRects.scaleTop>=headerRects.backupBottom,'backup notice must not overlap cosmic scale: '+JSON.stringify(headerRects));
+
  await p.getByRole('button',{name:'Mineração ›',exact:true}).click();
  await p.locator('.orb-stage').click(); // stop manual mining
  // Preserve wallet and mining controls; exercise the connected navigation in the actual compiled app.
@@ -146,6 +159,9 @@ try{
  await p.locator('.product-dock').getByRole('button',{name:'Carteira',exact:true}).click();
  await openCommand('Trancar');
  await p.locator('.genesis.locked').waitFor();
+ await p.setViewportSize({width:390,height:844});
+ assert.ok(await p.locator('body').evaluate(e=>e.classList.contains('auth-shell')));
+ await p.screenshot({path:out+'/material-locked-mobile.png',fullPage:true});
  assert.equal(await p.locator('.product-dock:visible,.universe-live').count(),0,'locked wallet must not expose commands');
  assert.deepEqual(errors,[]);
  await ctx.close();

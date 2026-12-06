@@ -42,7 +42,7 @@ installProductArt();
 const main = h('main', { class: 'view' }, h('div', { class: 'loading' }, h('i'), 'acendendo a cadeia…'));
 const heightEl = h('span', { class: 'net' });
 const menuBtn = h('button', { class: 'menu-btn hidden', title: 'mais', onclick: () => openMenu() }, h('i'), h('i'), h('i'));
-const brandBtn = h('button', { class: 'brand', onclick: () => show('universo'), html: `${logoSVG(26)}<b>LUMEN</b>` });
+const brandBtn = h('button', { class: 'brand', 'aria-label':'Voltar ao universo', onclick: () => show('universo'), html: `${logoSVG(28)}<b>LUMEN</b>` });
 let ctx = null;
 
 document.body.prepend(sky);
@@ -70,16 +70,20 @@ function updateHeader() {
   const on = ns?.running;
   heightEl.replaceChildren(h('i'), h('span', { class: 'net-id' }, `${NET.id} · `), `#${chain.height.toLocaleString('pt-BR')}`, h('span', {}, on ? ` · internet ${ns.connected}/${ns.relays.length}` : ' · offline'), getMiner(ctx).auto && getMiner(ctx).running ? h('span', { class: 'confirming' }, ' · confirmando') : '');
   heightEl.className = `net ${on && ns.connected ? 'live' : on ? '' : 'off'}`;
+  heightEl.classList.toggle('hidden',!(wallet.ready&&wallet.protected));
   heightEl.title = on ? 'Sincronizando pela internet (relays Nostr). Tudo o que chega é validado neste aparelho.' : 'Internet desligada no LUMEN — sincronize por som, luz, texto ou arquivo';
 }
 
 function render(animate = false) {
   for (const fn of cleanup) { try { fn(); } catch { /* ok */ } }
   cleanup.clear();
-  document.body.classList.remove('universe-open','product-shell');
+  document.body.classList.remove('universe-open','product-shell','auth-shell');
   navHost.hidden=true;navHost.replaceChildren();
-  brandBtn.classList.toggle('away', current !== 'luz'); // fora do início, a marca vira "voltar"
   const w = ctx.wallet;
+  const authorized=w.ready&&w.protected&&!w.locked;
+  brandBtn.disabled=!authorized;
+  brandBtn.classList.toggle('away',authorized&&current!=='universo');
+  if(!authorized)document.body.classList.add('product-shell','auth-shell');
   // Trancada: só a senha. Carteira sem senha (nova ou antiga): criar a senha antes de tudo.
   if (w.exists && w.locked) { menuBtn.classList.add('hidden'); heightEl.classList.add('hidden'); main.replaceChildren(h('div', { class: 'enter' }, lockScreen(ctx, () => { current = 'universo'; render(true); }))); return; }
   if (w.ready && !w.protected) { menuBtn.classList.add('hidden'); main.replaceChildren(h('div', { class: 'enter' }, pinSetup(ctx, () => { current = 'universo'; render(true); }))); return; }

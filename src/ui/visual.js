@@ -1,5 +1,5 @@
 import {blockTexture} from './block-material.js';
-import {ACCRETION} from './universe-art.js';
+import {CORE_ART} from './core-art.js';
 // LUMEN — visuais gerados no próprio aparelho (canvas). Nenhuma imagem externa.
 import { TONES, NUM_TONES } from '../transport/modem.js';
 import { fromHex } from '../core/bytes.js';
@@ -167,7 +167,7 @@ export class Constellation {
 export class MinerOrb {
   constructor(canvas) {
     this.c=canvas;this.g=canvas.getContext('2d');this.target=0;this.energy=0;this.last=0;this.t=0;this.sats=[];this.dead=false;
-    this.art=new Image();this.art.src=ACCRETION;this._raf=requestAnimationFrame(t=>this._draw(t));
+    this.art=new Image();this.art.src=CORE_ART;this._raf=requestAnimationFrame(t=>this._draw(t));
   }
   set running(v){this.target=v?1:0;}
   found(seedHex=''){
@@ -186,10 +186,10 @@ export class MinerOrb {
     const g=this.g;g.setTransform(bw/w,0,0,bh/h,0,0);g.clearRect(0,0,w,h);
     this.energy+= (this.target-this.energy)*.12;
     const R=Math.min(w,h)*.47,cx=w/2,cy=h/2;
-    g.save();g.translate(cx,cy);g.rotate(-.12);
-    const size=R*2.12;
-    if(this.art.complete&&this.art.naturalWidth){g.globalAlpha=.62+.25*this.energy;g.drawImage(this.art,-size/2,-size/2,size,size);}
-    g.globalAlpha=1;g.beginPath();g.arc(0,-R*.04,R*.22,0,Math.PI*2);g.fillStyle='#080a0d';g.fill();g.restore();
+    g.save();g.translate(cx,cy);
+    const size=Math.min(w*1.08,h*1.65);
+    if(this.art.complete&&this.art.naturalWidth){g.globalAlpha=.82+.18*this.energy;g.drawImage(this.art,-size/2,-size/2,size,size);}
+    g.restore();
     this.sats.forEach((b,i)=>{
       const phase=i*2.399963+(REDUCED()?0:this.t*.14*this.energy);
       const age=REDUCED()?1:Math.min(1,(this.t-b.born)*2.5),r=R*(.69+.035*i),scale=Math.max(.1,age)*R*.49;
@@ -270,11 +270,8 @@ export class Spectrum {
 
 /** Marca LUMEN: ponto de luz + ondas (som) + raio (luz). */
 export function logoSVG(size = 28) {
-  return `<svg width="${size}" height="${size}" viewBox="0 0 40 40" fill="none" aria-hidden="true">
-    <defs><radialGradient id="lg" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#fff6dc"/><stop offset=".45" stop-color="#ffb547"/><stop offset="1" stop-color="#ffb547" stop-opacity="0"/></radialGradient></defs>
-    <circle cx="20" cy="20" r="11" fill="url(#lg)"/><circle cx="20" cy="20" r="3.2" fill="#fff8e6"/>
-    <path d="M8.5 13a14 14 0 000 14M31.5 13a14 14 0 010 14" stroke="#ffb547" stroke-width="1.4" stroke-linecap="round"/>
-    <path d="M20 3v4M20 33v4" stroke="#7ef0ff" stroke-width="1.4" stroke-linecap="round"/></svg>`;
+  // The same compact LUMEN signature used in the universe; brand, not celestial illustration.
+  return `<svg width="${size}" height="${size}" viewBox="0 0 40 40" fill="none" aria-hidden="true"><path d="M20 2 23 11 20 8 17 11Z M38 20 29 23 32 20 29 17Z M20 38 17 29 20 32 23 29Z M2 20 11 17 8 20 11 23Z" fill="#c6b79a"/><circle cx="20" cy="20" r="13" stroke="#c6b79a" stroke-opacity=".65" stroke-width=".7"/><path d="M20 11 22 18 29 20 22 22 20 29 18 22 11 20 18 18Z" fill="#d4c7ac"/></svg>`;
 }
 
 
