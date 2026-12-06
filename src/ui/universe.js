@@ -97,7 +97,17 @@ export function universeView(ctx, miner, onNavigate, cleanup){
     const s=chain.height+'|'+currentRate+'|'+active+'|'+!!miner.running;
     if(s!==lastStats){lastStats=s;height.textContent='#'+number(chain.height);rate.textContent=number(currentRate)+' H/s';status.textContent=active?'Em atividade neste aparelho':miner.running?'Preparando bloco local':'Mineração parada';}
   }
-  function resize(){if(disposed)return;const r=root.getBoundingClientRect();w=Math.max(1,r.width);hh=Math.max(1,r.height);dpr=Math.min(window.devicePixelRatio||1,1.6*quality,Math.sqrt(1250000/(w*hh)));canvas.width=Math.max(1,Math.round(w*dpr));canvas.height=Math.max(1,Math.round(hh*dpr));g.setTransform(dpr,0,0,dpr,0,0);invalidate();}
+  function resize(){
+    if(disposed)return;
+    // Never allocate a one-pixel canvas from a detached or transitional element.
+    const rect=canvas.getBoundingClientRect();
+    if(rect.width<16||rect.height<16)return;
+    w=rect.width;hh=rect.height;
+    dpr=Math.min(window.devicePixelRatio||1,1.6*quality,Math.sqrt(1250000/(w*hh)));
+    const bw=Math.max(1,Math.round(w*dpr)),bh=Math.max(1,Math.round(hh*dpr));
+    if(canvas.width!==bw||canvas.height!==bh){canvas.width=bw;canvas.height=bh;}
+    g.setTransform(bw/w,0,0,bh/hh,0,0);invalidate();
+  }
   function change(v){if(!Number.isFinite(v))return;target=Math.max(-1e9,Math.min(1e9,target+v));invalidate();}
   function invalidate(){dirty=true;if(!raf&&!disposed&&!document.hidden)raf=requestAnimationFrame(tick);}
   function layer(index,scale,alpha,cx,cy){
@@ -110,6 +120,7 @@ export function universeView(ctx, miner, onNavigate, cleanup){
     }g.restore();
   }
   function draw(){
+    if(w<16||hh<16)return;
     const start=performance.now(),z=zoomParts(zoom),cx=w*.5,cy=hh*.48,extent=Math.min(w,hh);
     g.fillStyle='#080a0d';g.fillRect(0,0,w,hh);
     layer(z.index,z.scale,1-z.blend,cx,cy);layer(z.index+1,z.scale/3,z.blend,cx,cy);
@@ -144,9 +155,10 @@ export function universeView(ctx, miner, onNavigate, cleanup){
   canvas.addEventListener('wheel',e=>{e.preventDefault();change(Math.max(-1.2,Math.min(1.2,-e.deltaY*.002)));},{passive:false});
   canvas.addEventListener('keydown',e=>{if(['+','=','-'].includes(e.key)){e.preventDefault();change(e.key==='-'?-.65:.65);}else if(e.key.startsWith('Arrow')){e.preventDefault();gx+=e.key==='ArrowLeft'?45:e.key==='ArrowRight'?-45:0;gy+=e.key==='ArrowUp'?45:e.key==='ArrowDown'?-45:0;invalidate();}});
   const visibility=()=>{if(document.hidden){cancelAnimationFrame(raf);raf=0;}else{refresh();invalidate();}};
-  const timer=setInterval(refresh,1000),off=chain.onChange(refresh);
+  const timer=setInterval(()=>{refresh();const r=canvas.getBoundingClientRect();if(Math.abs(r.width-w)>1||Math.abs(r.height-hh)>1)resize();},1000),off=chain.onChange(refresh);
+  const observer=typeof ResizeObserver==='function'?new ResizeObserver(resize):null;observer?.observe(canvas);
   document.addEventListener('visibilitychange',visibility);window.addEventListener('resize',resize);
-  cleanup.add(()=>{disposed=true;clearInterval(timer);off();cancelAnimationFrame(raf);window.removeEventListener('resize',resize);document.removeEventListener('visibilitychange',visibility);dust.clear();tiles.clear();});
+  cleanup.add(()=>{disposed=true;observer?.disconnect();clearInterval(timer);off();cancelAnimationFrame(raf);window.removeEventListener('resize',resize);document.removeEventListener('visibilitychange',visibility);dust.clear();tiles.clear();});
   refresh();requestAnimationFrame(()=>{if(!disposed)resize();});
   return root;
 }
