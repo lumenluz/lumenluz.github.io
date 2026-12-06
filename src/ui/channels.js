@@ -40,9 +40,9 @@ function pills(options, value, onChange) {
 
 // ------------------------------------------------------------------ TRANSMISSOR
 
-export function makeTransmitter(packet, { filename = 'lumen', beforeSound } = {}) {
+export function makeTransmitter(packet, { filename = 'lumen', beforeSound, preferredProfile } = {}) {
   let mode = 'som';
-  let profile = PROFILES[prefs.profile] ? prefs.profile : 'normal';
+  let profile = PROFILES[preferredProfile] ? preferredProfile : PROFILES[prefs.profile] ? prefs.profile : 'normal';
   let player = null, qr = null, epoch = 0, active = false, destroyed = false;
   let transfer = null, repairRounds = 0, started = false, ring = null, info = null;
   const usesFragments = () => packet.length > 360 || estimateSeconds(packet.length, profile) > SOUND_MAX_SECONDS;
@@ -55,7 +55,7 @@ export function makeTransmitter(packet, { filename = 'lumen', beforeSound } = {}
     active = true;
     ring?.classList.add('live'); ring?.querySelector('.emit-core')?.replaceChildren(svgIcon('stop', 22));
     try {
-      if (!indices) await beforeSound?.();
+      if (!indices) await beforeSound?.(p);
       if (token !== epoch || destroyed) return false;
       const segmented = !!indices || usesFragments();
       if (segmented && !transfer) transfer = await fragmentPacket(packet);
@@ -158,7 +158,7 @@ export function makeReceiver({ onPacket, onRepair, autoRepair = false, ignoreSou
       } catch (e) { if (token === generation) setStatus('toque no outro aparelho para reenviar', 'warn'); }
     }, delay);
   };
-  const deliver = (bytes, origin) => {
+  const deliver = (bytes, origin, receivedProfile) => {
     if (origin === 'som' && (ignoreSound?.() || repairPlayer)) return;
     const token = generation;
     deliverQueue = deliverQueue.then(async () => {
@@ -172,7 +172,7 @@ export function makeReceiver({ onPacket, onRepair, autoRepair = false, ignoreSou
         clearTimeout(repairTimer); repairCount = 0;
         bytes = r.packet; setStatus('pacote completo · verificando', 'ok');
       }
-      await onPacket(bytes, origin);
+      await onPacket(bytes, origin, receivedProfile);
     }).catch(e => { if (!destroyed && token === generation) { setStatus(e.message.toLowerCase(), 'err'); toast(e.message, 'err'); } });
   };
 
@@ -193,7 +193,7 @@ export function makeReceiver({ onPacket, onRepair, autoRepair = false, ignoreSou
             if (s.state === 'data') { setProg(s.progress); setStatus(`${s.bytes} B · ${(s.progress * 100).toFixed(0)}%`, 'live'); }
           },
           onError: (msg) => { setProg(0); setStatus(msg.toLowerCase(), 'warn'); },
-          onPacket: (bytes) => { if (token !== generation || ignoreSound?.() || repairPlayer) return; deliver(bytes, 'som'); },
+          onPacket: (bytes, detectedProfile) => { if (token !== generation || ignoreSound?.() || repairPlayer) return; deliver(bytes, 'som', detectedProfile || profile); },
         });
         mic = receiver;
         receiver.setSensitivity(0.0004);
@@ -292,5 +292,5 @@ export function makeReceiver({ onPacket, onRepair, autoRepair = false, ignoreSou
   ], mode, (v) => { mode = v; render(); });
   const el = h('div', { class: 'rx' }, body, bar, status, picker);
   render();
-  return { el, startListening: () => micButton?.startListening?.(), isListening: () => !!mic?.running, destroy: () => { destroyed = true; stopAll(); } };
+  return { el, startListening: (requestedProfile) => { if (mode === 'mic' && PROFILES[requestedProfile] && requestedProfile !== profile) { profile = requestedProfile; render(); } return micButton?.startListening?.(); }, isListening: () => !!mic?.running, destroy: () => { destroyed = true; stopAll(); } };
 }
