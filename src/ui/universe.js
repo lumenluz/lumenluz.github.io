@@ -187,7 +187,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
         g.save();g.translate(x,y);g.rotate(angle+u*1.6);
         g.globalAlpha=miningBlend*Math.sin(Math.PI*u)**.7*(.65+j%3*.12);
         // Crop a different tiny region of the established block texture.
-        const sx=(j*47)%Math.max(1,chip.width-24),sy=(j*83)%Math.max(1,chip.height-24);
+        const sx=55+(j*47)%48,sy=54+(j*83)%58;
         g.drawImage(chip,sx,sy,24,24,-size/2,-size/2,size,size);g.restore();
       }
       g.restore();
