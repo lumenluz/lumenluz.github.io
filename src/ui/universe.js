@@ -43,7 +43,8 @@ export function universeView(ctx, miner, onNavigate, cleanup){
     h('button',{onclick:()=>onNavigate('receber')},svgIcon('receive',22),'Receber'),
     back,productCommands());
 
-  root.append(canvas,top,markers,scaleLabel,controls,details,list,foot,dock);
+  top.querySelector('.universe-brand-area').append(scaleLabel);
+  root.append(canvas,top,markers,controls,details,list,foot,dock);
   if(!g){details.textContent='Visualização indisponível. Use Carteira ou Operações.';return root;}
   const tiles=new Map(),tex=new Image(),ring=new Image();
   tex.onload=ring.onload=()=>invalidate();tex.onerror=ring.onerror=()=>{details.textContent='Textura cósmica indisponível. A carteira e os blocos continuam acessíveis.';invalidate();};
