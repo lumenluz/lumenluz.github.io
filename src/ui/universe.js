@@ -88,8 +88,9 @@ export function universeView(ctx, miner, onNavigate, cleanup){
       list.replaceChildren(...blocks.map(b=>h('button',{onclick:()=>show(b)},'#'+number(b.height),h('span',{},b.candidate?'Candidato local':'Validado'))));
       invalidate();
     }
-    const s=chain.height+'|'+Math.round(miner.hashrate||0)+'|'+!!miner.running;
-    if(s!==lastStats){lastStats=s;height.textContent='#'+number(chain.height);rate.textContent=number(Math.round(miner.hashrate||0))+' H/s';status.textContent=miner.running?'Em atividade neste aparelho':'Mineração parada';}
+    const active=!!(miner.running&&miner.workers?.length);const currentRate=active?Math.round(miner.hashrate||0):0;
+    const s=chain.height+'|'+currentRate+'|'+active+'|'+!!miner.running;
+    if(s!==lastStats){lastStats=s;height.textContent='#'+number(chain.height);rate.textContent=number(currentRate)+' H/s';status.textContent=active?'Em atividade neste aparelho':miner.running?'Preparando bloco local':'Mineração parada';}
   }
   function resize(){if(disposed)return;const r=root.getBoundingClientRect();w=Math.max(1,r.width);hh=Math.max(1,r.height);dpr=Math.min(window.devicePixelRatio||1,1.6*quality,Math.sqrt(1250000/(w*hh)));canvas.width=Math.max(1,Math.round(w*dpr));canvas.height=Math.max(1,Math.round(hh*dpr));g.setTransform(dpr,0,0,dpr,0,0);invalidate();}
   function change(v){if(!Number.isFinite(v))return;target=Math.max(-1e9,Math.min(1e9,target+v));invalidate();}
