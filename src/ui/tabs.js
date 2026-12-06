@@ -321,7 +321,7 @@ export function sendTab(ctx, refresh, cleanup) {
     const packet=encodePayment(pkg.length?pkg:[bytes],proof.blocks),amount=fmtLMN(value)+' LMN';
     const stage=conversationStage(root);
     let ended=false,arrived=false,waitTimer=null,absoluteTimer=null,starting=false,tx,ackRx,allowLong=false;
-    const endMedia=()=>{clearTimeout(waitTimer);clearTimeout(absoluteTimer);tx?.pause();ackRx?.pause();};
+    const endMedia=()=>{clearTimeout(waitTimer);clearTimeout(absoluteTimer);waitTimer=null;absoluteTimer=null;tx?.pause();ackRx?.pause();};
     const record=(receipt)=>{if(ended||closed)return;ended=true;endMedia();tx.destroy();ackRx.destroy();ctx.transferRecord={txid:txidHex,value,kind:'enviado',receipt};go('transacao');};
     const retry=h('button',{class:'cta',hidden:true,onclick:()=>void start(allowLong)},'Reenviar mesmo pagamento');
     const qr=h('button',{class:'link',onclick:()=>{endMedia();tx.selectQR();stage.show('manual','Mostre o QR','O outro aparelho deve escolher Receber por QR.',tx.el);long.hidden=true;retry.hidden=true;}},'Enviar por QR');
@@ -329,10 +329,10 @@ export function sendTab(ctx, refresh, cleanup) {
     const view=h('button',{class:'link',onclick:()=>record(arrived?'signal':'unknown')},'Ver registro');
     const failure=(why)=>{if(ended||closed)return;endMedia();stage.show('retry','Entrega não confirmada',why,tx.el);retry.hidden=false;qr.hidden=false;view.hidden=false;long.hidden=tx.duration()<=45;};
     const wait=()=>{if(ended||closed||arrived)return;stage.show('listen','Aguardando resposta',amount,ackRx.el);clearTimeout(waitTimer);waitTimer=setTimeout(()=>failure('Nenhuma resposta válida. Você pode reenviar a mesma transação.'),30000);};
-    tx=makeTransmitter(packet,{filename:'lumen-pagamento',guided:true,initialProfile:'rapido',maxRepairs:1,
+    tx=makeTransmitter(packet,{filename:'lumen-pagamento',guided:true,initialProfile:'rapido',maxRepairs:1,onRequestSound:()=>void start(allowLong),
       onState:event=>{if(ended||closed||arrived)return;if(event==='sending'){clearTimeout(waitTimer);stage.show('send','Enviando pagamento',amount,tx.el);}if(event==='sent')wait();if(event==='interrupted')failure('O som foi interrompido.');},
       onMode:mode=>{endMedia();stage.show('manual','Entregar pagamento',mode==='luz'?'Mostre o QR ao destinatário.':amount,tx.el);}});
-    ackRx=makeReceiver({guided:true,ignoreSound:()=>tx.isPlaying(),onRepair:frame=>tx.repair(frame),onPacket:ackBytes=>{
+    ackRx=makeReceiver({guided:true,ignoreSound:()=>tx.isPlaying(),onRepair:async frame=>{await new Promise(r=>setTimeout(r,1100));if(!ended&&!closed&&absoluteTimer)await tx.repair(frame);},onPacket:ackBytes=>{
       if(ended||closed||arrived)return;
       try{const p=decodePacket(ackBytes);if(p.type!==PKT.ACK||toHex(p.txid)!==txidHex)return;
         arrived=true;record('signal');
@@ -379,9 +379,9 @@ export function receiveTab(ctx, refresh, cleanup) {
   let stage=null;
   const seen = new Set();
   void unlockSound();
-  let codeTx = null, rx = null, eye = null, ackTx = null, done = false, closed=false, generation=0, processing=0,announceTimer=null,announceAddress=null,paired=false,quietUntil=0,link=null,linkPlayer=null,linkPlaying=false,receiveTimer=null;
+  let codeTx = null, rx = null, eye = null, ackTx = null, done = false, closed=false, generation=0, processing=0,announceTimer=null,announceAddress=null,paired=false,quietUntil=0,link=null,linkPlayer=null,linkPlaying=false,receiveTimer=null,receiveAbsolute=null;
   cleanup.add(()=>{closed=true;generation++;});
-  const stopAll = () => { clearTimeout(receiveTimer);link?.stop();link=null;linkPlayer?.stop();linkPlayer=null;linkPlaying=false;clearTimeout(announceTimer);announceTimer=null;announceAddress=null;paired=false;root.dataset.peerDetected='false';codeTx?.destroy(); codeTx = null; rx?.destroy(); rx = null; eye?.stop(); eye = null; ackTx?.destroy(); ackTx = null; };
+  const stopAll = () => { clearTimeout(receiveTimer);clearTimeout(receiveAbsolute);link?.stop();link=null;linkPlayer?.stop();linkPlayer=null;linkPlaying=false;clearTimeout(announceTimer);announceTimer=null;announceAddress=null;paired=false;root.dataset.peerDetected='false';codeTx?.destroy(); codeTx = null; rx?.destroy(); rx = null; eye?.stop(); eye = null; ackTx?.destroy(); ackTx = null; };
   cleanup.add(stopAll);
 
   const accept = async (bytes, origin, profile) => {
@@ -417,7 +417,8 @@ export function receiveTab(ctx, refresh, cleanup) {
     stopAll();const token=++generation;stage=conversationStage(root);
     const live=()=>!closed&&!done&&token===generation;
     const signal=h('div',{class:'link-pulse'},materialIcon('sound',76)),retry=h('button',{class:'cta',hidden:true},'Tentar novamente');
-    const arm=(ms)=>{clearTimeout(receiveTimer);receiveTimer=setTimeout(()=>{if(!live())return;link?.stop();linkPlayer?.stop();rx?.pause();retry.hidden=false;stage.show('retry','Recebimento interrompido','Não chegou um pagamento válido. Tente novamente.',rx.el);},ms);};
+    const expire=()=>{if(!live())return;clearTimeout(receiveTimer);clearTimeout(receiveAbsolute);link?.stop();linkPlayer?.stop();rx?.pause();retry.hidden=false;stage.show('retry','Recebimento interrompido','Não chegou um pagamento válido. Tente novamente.',rx.el);};
+    const arm=(ms)=>{clearTimeout(receiveTimer);receiveTimer=setTimeout(expire,ms);};
     rx=makeReceiver({guided:true,onPacket:accept,autoRepair:true,maxRepairs:1,ignoreSound:()=>linkPlaying||!!codeTx?.isPlaying(),
       onMode:v=>{if(v!=='mic'){link?.stop();linkPlayer?.stop();codeTx?.destroy();stage.show('manual','Receber pagamento','',rx.el);}else if(link?.closed&&live()&&!paired)void stepWait();},
       onState:(event,progress)=>{if(!live()||!paired)return;if(event==='repair')stage.show('repair','Recuperando sinal','',rx.el);if(event==='fragment'){link?.stop();arm(90000);stage.show('payment','Recebendo pagamento',Math.round(progress*100)+'%',rx.el);}}});
@@ -436,7 +437,7 @@ export function receiveTab(ctx, refresh, cleanup) {
       h('button',{class:'material-command channel-shortcut',onclick:stepOther,title:'Receber por QR','aria-label':'Receber por QR'},materialIcon('light',26)),
       h('button',{class:'link',onclick:()=>{link?.stop();linkPlayer?.stop();codeTx?.destroy();rx.selectFile();stage.show('manual','Receber gravação','Selecione o áudio do pagamento.',rx.el);}},'Receber gravação'),
       h('button',{class:'link',onclick:()=>{link.stop();linkPlayer?.stop();stage.show('manual','Compartilhar endereço','Atualize os dois aparelhos para conexão automática.',codeTx.el);}},'Mostrar meu código'))));
-    const ready=await listening;if(live()){if(ready){arm(120000);link.start();}else{stage.show('prepare','Ative o microfone','',rx.el);retry.hidden=false;}}
+    const ready=await listening;if(live()){if(ready){arm(120000);receiveAbsolute=setTimeout(expire,600000);link.start();}else{stage.show('prepare','Ative o microfone','',rx.el);retry.hidden=false;}}
   };
 
   const stepOther = () => {
