@@ -307,6 +307,7 @@ export function walletTab(ctx, refresh, cleanup) {
     h('div', { class: 'actions' },
       h('button', { class: 'act', onclick: () => go('receber') }, svgIcon('receive', 22), h('span', {}, 'receber')),
       h('button', { class: 'act', onclick: () => go('enviar') }, svgIcon('send', 22), h('span', {}, 'enviar'))),
+    h('button',{class:'universe-entry',onclick:()=>go('universo')},svgIcon('chain',20),h('span',{},'Explorar universo'),h('small',{},'Blocos ao vivo ›')),
     hist,
     h('div', { class: 'net-badge' }, h('i'), `rede de teste · moedas sem valor`));
 }

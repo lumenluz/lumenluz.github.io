@@ -1,6 +1,7 @@
 // LUMEN v0.2 — ponto de entrada (Cadeia de Luz, rede de teste).
 import { h, svgIcon } from './ui/dom.js';
 import { logoSVG, Cosmos, celebrate } from './ui/visual.js';
+import { universeView } from './ui/universe.js';
 import { walletTab, sendTab, receiveTab, mineTab, chainTab, vaultTab, getMiner, lockScreen, pinSetup } from './ui/tabs.js';
 import { Chain, memoryChainStore } from './core/chain.js';
 import { indexedDbChainStore } from './core/store.js';
@@ -10,6 +11,7 @@ import { NostrSync } from './transport/nostr.js';
 
 const TABS = [
   { id: 'luz', label: 'Luz', icon: 'wallet', view: walletTab },
+  { id: 'universo', label: 'Universo', icon: 'chain', view: (ctx,refresh,cleanup)=>universeView(ctx,getMiner(ctx),show,cleanup) },
   { id: 'enviar', label: 'Enviar', icon: 'send', view: sendTab },
   { id: 'receber', label: 'Receber', icon: 'receive', view: receiveTab },
   { id: 'minerar', label: 'Minerar', icon: 'mine', view: mineTab },
@@ -18,6 +20,7 @@ const TABS = [
 ];
 // Menu ⋯ — o que não é do dia a dia aparece só quando pedido.
 const MENU = [
+  { id: 'universo', label: 'universo', sub: 'explorar blocos reais da cadeia', icon: 'chain' },
   { id: 'minerar', label: 'mineração', sub: 'velocidade, alvo, blocos achados', icon: 'mine' },
   { id: 'cadeia', label: 'cadeia', sub: 'blocos, sincronizar, internet, passar o app', icon: 'audit' },
   { id: 'cofre', label: 'cofre', sub: 'suas 9 palavras, backup, sair', icon: 'vault' },
@@ -66,12 +69,15 @@ function updateHeader() {
 function render(animate = false) {
   for (const fn of cleanup) { try { fn(); } catch { /* ok */ } }
   cleanup.clear();
+  document.body.classList.remove('universe-open');
   brandBtn.classList.toggle('away', current !== 'luz'); // fora do início, a marca vira "voltar"
   const w = ctx.wallet;
   // Trancada: só a senha. Carteira sem senha (nova ou antiga): criar a senha antes de tudo.
   if (w.exists && w.locked) { menuBtn.classList.add('hidden'); heightEl.classList.add('hidden'); main.replaceChildren(h('div', { class: 'enter' }, lockScreen(ctx, () => { current = 'luz'; render(true); }))); return; }
   if (w.ready && !w.protected) { menuBtn.classList.add('hidden'); main.replaceChildren(h('div', { class: 'enter' }, pinSetup(ctx, () => { current = 'luz'; render(true); }))); return; }
+  if(current==='universo'&&!w.ready)current='luz';
   const tab = TABS.find((t) => t.id === current);
+  if(current==='universo')document.body.classList.add('universe-open');
   main.replaceChildren(h('div', { class: animate ? 'enter' : '' }, tab.view(ctx, render, cleanup)));
   updateHeader();
 }

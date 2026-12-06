@@ -432,3 +432,51 @@ textarea.code { font: 12px/1.6 var(--mono); word-break: break-all; resize: verti
 .eye-guide { position: absolute; left: 50%; top: 50%; height: 80%; aspect-ratio: 1; transform: translate(-50%, -50%); border: 2px solid rgba(126, 240, 255, 0.75); border-radius: 10px; box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.35); pointer-events: none; }
 .eye-txt { display: grid; justify-items: center; gap: 2px; text-align: center; }
 .eye-txt small { font-size: 11px; color: var(--faint); }
+
+
+/* Live universe is an optional read-only view: no frame, no payment control changes. */
+.universe-entry{display:flex;align-items:center;justify-content:center;gap:10px;width:min(360px,100%);margin:10px auto;padding:13px 16px;border:1px solid var(--line2);border-radius:14px;background:#14171b;color:#d4c8b3;text-align:left}
+.universe-entry small{margin-left:auto;color:var(--dim);font-size:11px}
+body.universe-open{overflow:hidden}
+body.universe-open #app{max-width:none;padding:0;margin:0}
+body.universe-open #app>.top{visibility:hidden;pointer-events:none;height:0;padding:0;overflow:hidden}
+body.universe-open .cosmos{visibility:hidden}
+.universe-live{position:fixed;inset:0;z-index:20;isolation:isolate;overflow:hidden;background:#080a0d;color:#e6e5df;font-family:var(--sans)}
+.universe-live *{box-sizing:border-box}
+.universe-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab;outline-offset:-4px}
+.universe-canvas:active{cursor:grabbing}
+.universe-top{position:absolute;inset:max(16px,env(safe-area-inset-top)) 0 auto;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px;padding:0 clamp(12px,3vw,36px);pointer-events:none}
+.universe-wordmark{text-align:center;letter-spacing:.28em;font-weight:500;font-size:15px;line-height:1.4;text-shadow:0 2px 12px #000}
+.universe-wordmark small{display:block;letter-spacing:.12em;font-size:9px;color:#a0a3a5}
+.universe-network{justify-self:end;font-size:10px;color:#adb3ae;text-align:right;max-width:130px}
+.universe-back,.universe-control,.universe-miner,.universe-link,.universe-detail-close,.universe-list button,.universe-marker{font:inherit;color:inherit;cursor:pointer;pointer-events:auto;border:0;background:#14171ce8;border-radius:10px}
+.universe-back{justify-self:start;padding:11px 13px;font-size:12px;color:#c8c3b7}
+.universe-controls{position:absolute;right:clamp(12px,3vw,36px);top:max(92px,calc(env(safe-area-inset-top) + 76px));display:grid;gap:8px}
+.universe-control{min-width:44px;height:44px;font-size:21px;box-shadow:0 4px 15px #0004}
+.universe-control:last-child{font-size:11px}
+.universe-scale{position:absolute;left:clamp(14px,3vw,36px);top:max(91px,calc(env(safe-area-inset-top) + 75px));font-size:11px;letter-spacing:.07em;color:#b4b4ae;pointer-events:none;text-shadow:0 2px 8px #000}
+.universe-markers{position:absolute;inset:0;pointer-events:none}
+.universe-marker{position:absolute;transform:translate(-50%,-50%);text-align:center;padding:7px 10px;white-space:nowrap;font:500 12px var(--sans);background:#111419e8;color:#d2d4d0}
+.universe-marker small{display:block;font-size:9px;color:#a3aba5;margin-top:3px}
+.universe-marker.candidate{color:#cfbd98}
+.universe-marker[hidden],.universe-list[hidden]{display:none!important}
+.universe-footer{position:absolute;bottom:max(14px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:min(620px,calc(100% - 28px));display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 18px;background:#111419eb;border-radius:18px;box-shadow:0 10px 40px #0006;pointer-events:none}
+.universe-footer small{display:block;font-size:9px;letter-spacing:.10em;color:#9da2a4;line-height:1.5}
+.universe-footer strong{display:block;font:400 clamp(17px,4vw,25px) var(--sans);font-variant-numeric:tabular-nums}
+.universe-miner{padding:12px 10px;background:#252622;color:#d4c8b3;font-size:12px;white-space:nowrap}
+.universe-detail{position:absolute;left:50%;transform:translateX(-50%);bottom:max(126px,calc(env(safe-area-inset-bottom) + 112px));width:min(450px,calc(100% - 28px));padding:16px;background:#171a1eee;border-radius:16px;display:grid;gap:5px;box-shadow:0 8px 30px #0006;overflow-wrap:anywhere}
+.universe-detail:empty{display:none}
+.universe-detail b{font-size:18px;font-weight:500}.universe-detail span,.universe-detail small{font-size:12px;color:#adb2b0}
+.universe-detail-close{position:absolute;right:9px;top:8px;width:34px;height:34px;font-size:20px}
+.universe-link{justify-self:start;padding:8px 0;font-size:12px;color:#d1c5ab;background:none}
+.universe-list{position:absolute;right:clamp(12px,3vw,36px);top:285px;bottom:120px;width:min(245px,calc(100% - 28px));overflow:auto;padding:10px;background:#15181ded;border-radius:15px;z-index:5}
+.universe-list button{display:flex;justify-content:space-between;width:100%;padding:11px 8px;font-size:12px;text-align:left;background:transparent}
+.universe-list button span{color:#a4aba6;font-size:10px}
+.universe-live button:focus-visible{outline:2px solid #c6b79a;outline-offset:2px}
+@media(max-width:370px){.universe-top{grid-template-columns:auto 1fr auto}.universe-wordmark{font-size:12px}.universe-network{font-size:9px;max-width:84px}.universe-footer{padding:12px 10px;gap:7px}.universe-footer small{font-size:8px;letter-spacing:0}.universe-miner{padding:10px 7px;font-size:10px}}
+@media(max-height:480px) and (orientation:landscape){.universe-footer{width:240px;left:auto;right:12px;transform:none;flex-wrap:wrap;bottom:12px;padding:10px}.universe-controls{top:70px;grid-template-columns:repeat(4,44px)}.universe-list{top:122px;bottom:125px}.universe-detail{left:14px;transform:none;width:min(350px,45vw);bottom:12px}.universe-scale{top:70px}}
+
+.universe-detail:not(:empty){grid-template-columns:112px minmax(0,1fr);align-items:center;gap:12px;padding-right:42px}.universe-material{width:100%;height:auto;display:block}.universe-detail-copy{display:grid;gap:5px;min-width:0}.universe-detail-copy code{font:10px/1.45 var(--mono);color:#9fa5a5;overflow-wrap:anywhere}.universe-detail-copy .universe-link{font-size:11px}.universe-detail-copy b{font-size:18px}@media(max-width:370px){.universe-detail:not(:empty){grid-template-columns:78px minmax(0,1fr);gap:9px;padding:12px 35px 12px 10px}}
+
+/* Keep the detail close action above the block list on small screens. */
+.universe-detail{z-index:6}
