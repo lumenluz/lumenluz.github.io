@@ -76,9 +76,28 @@ writeFileSync(join(ROOT, 'dist', 'index.html'), html);
 writeFileSync(join(ROOT, 'dist', 'sw.js'), `// LUMEN service worker — guarda o app no aparelho para uso offline.
 const CACHE = 'lumen-${sha.slice(0, 12)}';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
-self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))); });
+// cache: 'reload' — buscar do servidor, nunca do cache HTTP do navegador (o GitHub Pages manda
+// guardar por 10 min; sem isso a versão nova guardava a página VELHA).
+self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' }))))); });
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
-self.addEventListener('fetch', (e) => e.respondWith(caches.match(e.request, { ignoreSearch: true }).then((r) => r || fetch(e.request))));
+// A página: com internet, sempre a mais nova (e guarda); sem internet (ou rede lenta), a guardada.
+// O resto: guardado primeiro.
+self.addEventListener('fetch', (e) => {
+  const req = e.request;
+  const path = new URL(req.url).pathname;
+  if (req.mode === 'navigate' || path.endsWith('/') || path.endsWith('/index.html')) {
+    e.respondWith((async () => {
+      const cached = await caches.match('./index.html');
+      try {
+        const net = await Promise.race([fetch(req.url, { cache: 'no-store' }), new Promise((_, no) => setTimeout(() => no(new Error('lento')), cached ? 3500 : 15000))]);
+        if (net.ok) { const c = await caches.open(CACHE); await c.put('./index.html', net.clone()); return net; }
+      } catch { /* offline: usa a guardada */ }
+      return cached || fetch(req);
+    })());
+    return;
+  }
+  e.respondWith(caches.match(req, { ignoreSearch: true }).then((r) => r || fetch(req)));
+});
 `);
 writeFileSync(join(ROOT, 'dist', 'icon.svg'), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#07080a"/><circle cx="256" cy="256" r="120" fill="#ffb547" opacity=".35"/><circle cx="256" cy="256" r="70" fill="#ffb547"/><circle cx="256" cy="256" r="30" fill="#fff8e6"/><path d="M120 170a170 170 0 000 172M392 170a170 170 0 010 172" stroke="#ffb547" stroke-width="18" fill="none" stroke-linecap="round"/><path d="M256 40v50M256 422v50" stroke="#7ef0ff" stroke-width="18" stroke-linecap="round"/></svg>`);
 writeFileSync(join(ROOT, 'dist', 'manifest.webmanifest'), JSON.stringify({

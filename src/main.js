@@ -166,7 +166,7 @@ addEventListener('lumen:go', (e) => show(e.detail));
 })();
 
 // PWA: servido por HTTPS (GitHub Pages), guarda o app no aparelho para abrir em modo avião.
-if ('serviceWorker' in navigator && location.protocol === 'https:') {
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   const link = document.createElement('link');
   link.rel = 'manifest'; link.href = 'manifest.webmanifest';
   document.head.append(link);
