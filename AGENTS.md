@@ -25,3 +25,6 @@ Escopo: rede de teste, sem fundos reais. Este arquivo instrui agentes de desenvo
 
 ## Ambientes
 Chromium com mídia virtual testa chamadas reais de navegador; WebKit/Firefox e perfis de viewport testam compatibilidade visual. Emulação não reproduz hardware, permissões de OS, roteamento Bluetooth, microfones reais, aquecimento, bateria ou resistência a interferência física. Testes físicos de aceitação continuam necessários. Matriz deve crescer conforme bugs encontrados, sem apagar casos anteriores.
+
+## Registro vivo
+Antes de começar, consultar `docs/QA-CHECKLIST.md`. Para cada bug novo, incluir ID e teste reproduzível; atualizar a evidência somente após verificar o resultado no SHA exato. Cada CI registra `qa-run-report` e capturas disponíveis; nenhum resultado histórico vale como aprovação de uma revisão posterior. Não marcar como aprovado um cenário físico não realizado.
