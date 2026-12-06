@@ -92,28 +92,40 @@ try{
  // Preserve wallet and mining controls; exercise the connected navigation in the actual compiled app.
  await p.locator('.product-dock').getByRole('button',{name:'Carteira',exact:true}).click();
  await p.locator('.product-actions').waitFor();
+ const openCommand=async label=>{
+   const menu=p.locator('.product-command-menu');
+   assert.equal(await menu.evaluate(e=>e.open),false,'commands must be collapsed by default');
+   await menu.locator('summary').click();
+   await menu.locator('.product-command').getByText(label,{exact:true}).click();
+ };
+ assert.equal(await p.locator('.product-actions button').count(),2,'only payment actions at rest');
+ await p.locator('.product-command-menu summary').click();
+ await p.keyboard.press('Escape');
+ assert.equal(await p.locator('.product-command-menu').evaluate(e=>e.open),false);
+
  for(const [width,height] of [[320,568],[390,844],[844,390],[1440,900]]){
    await p.setViewportSize({width,height});
    for(const [tile,selector] of [['Conectar','.product-connect'],['Transferir','.product-send'],['Receber','.product-receive'],['Mineração','.screen.mine'],['Confirmações','.product-confirmations'],['Cadeia','.screen.chain']]){
-     await p.locator('.product-actions').getByRole('button',{name:new RegExp('^'+tile)}).click();
+     if(tile==='Transferir'||tile==='Receber')await p.locator('.product-actions').getByRole('button',{name:tile,exact:true}).click();else await openCommand(tile);
      await p.locator(selector).waitFor({state:'visible'});
      if(tile==='Receber')await p.locator('.product-receive .tx').waitFor();
      if(tile==='Confirmações')assert.match(await p.locator(selector).innerText(),/Ainda não há transferências/);
-     assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),tile+' '+width+' horizontal overflow');
      await p.screenshot({path:out+'/product-'+tile+'-'+width+'x'+height+'.png',fullPage:true});
+     const overflow=await p.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth,items:[...document.querySelectorAll('main *')].filter(e=>e.getBoundingClientRect().right>innerWidth+1).slice(0,12).map(e=>({tag:e.tagName,cls:e.className,right:e.getBoundingClientRect().right}))}));
+     assert.ok(overflow.scroll<=overflow.width+1,tile+' '+width+' horizontal overflow '+JSON.stringify(overflow));
      await p.locator('.product-dock').getByRole('button',{name:'Carteira',exact:true}).click();
    }
    await p.screenshot({path:out+'/product-wallet-'+width+'x'+height+'.png',fullPage:true});
  }
- await p.locator('.product-actions').getByRole('button',{name:/^Conectar/}).click();
+ await openCommand('Conectar');
  await p.getByRole('button',{name:/Quero enviar/}).click();
  await p.locator('.product-send .rx').waitFor();
  await p.locator('.product-dock').getByRole('button',{name:'Carteira',exact:true}).click();
- await p.locator('.product-actions').getByRole('button',{name:/^Conectar/}).click();
+ await openCommand('Conectar');
  await p.getByRole('button',{name:/Quero receber/}).click();
  await p.locator('.product-receive .tx').waitFor();
  await p.locator('.product-dock').getByRole('button',{name:'Carteira',exact:true}).click();
- await p.locator('.product-dock').getByRole('button',{name:'Cofre',exact:true}).click();
+ await openCommand('Cofre');
  await p.locator('.vault-page').waitFor();
  assert.ok(await p.locator('.phrase').evaluate(e=>e.classList.contains('blur')),'seed must remain hidden');
  await p.locator('.product-dock').getByRole('button',{name:'Carteira',exact:true}).click();
