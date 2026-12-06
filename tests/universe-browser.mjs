@@ -112,6 +112,9 @@ try{
  await assertScene('live-mining-desktop');
  await p.setViewportSize({width:390,height:844});
  await assertScene('live-mining-mobile');
+ const headerRects=await p.evaluate(()=>{const b=document.querySelector('.universe-backup'),s=document.querySelector('.universe-scale');return {backupVisible:!b.hidden,backupBottom:b.getBoundingClientRect().bottom,scaleTop:s.getBoundingClientRect().top};});
+ assert.ok(headerRects.backupVisible&&headerRects.scaleTop>=headerRects.backupBottom,'backup notice must not overlap cosmic scale: '+JSON.stringify(headerRects));
+
  await p.getByRole('button',{name:'Mineração ›',exact:true}).click();
  await p.locator('.orb-stage').click(); // stop manual mining
  // Preserve wallet and mining controls; exercise the connected navigation in the actual compiled app.
