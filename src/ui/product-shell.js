@@ -1,10 +1,11 @@
 import {h,svgIcon} from './dom.js';
 import {fmtLMN} from '../core/params.js';
-import {NEBULA,ACCRETION} from './universe-art.js';
+import {NEBULA} from './universe-art.js';
+import {CORE_ART} from './core-art.js';
 
 export function installProductArt(){
   document.documentElement.style.setProperty('--product-nebula','url("'+NEBULA+'")');
-  document.documentElement.style.setProperty('--product-accretion','url("'+ACCRETION+'")');
+  document.documentElement.style.setProperty('--product-accretion','url("'+CORE_ART+'")');
 }
 const go=id=>dispatchEvent(new CustomEvent('lumen:go',{detail:id}));
 export function productNav(active){
