@@ -628,3 +628,21 @@ body.product-shell .cosmos{visibility:hidden}
 @media(max-width:780px){.product-shell .screen.duo{grid-template-columns:minmax(0,1fr)}}
 @media(max-height:480px) and (orientation:landscape){.universe-live .universe-dock{width:min(350px,calc(100% - 24px))}.universe-live .universe-footer{width:220px}.universe-live .product-command-panel{max-height:calc(100dvh - 90px)}}
 @media(max-width:359px){.universe-live .universe-dock>button,.universe-live .product-trigger{font-size:10px}.universe-pending{font-size:10px}}
+
+
+/* Physical signal, not decorative neon: material surfaces and measured waves. */
+.product-shell .spectrum-wrap{background:transparent;border:0;border-radius:0;height:clamp(128px,25vh,216px);overflow:hidden}
+.product-shell .tx,.product-shell .rx{background:transparent;border:0;box-shadow:none;gap:10px}
+.product-shell .emit{width:148px;height:148px;box-shadow:none}
+.product-shell .emit-ring{background:conic-gradient(#bcb095 calc(var(--p)*360deg),#d7c7a815 0);opacity:.65}
+.product-shell .emit-core{background:radial-gradient(circle at 34% 27%,#716c60,#24272b 48%,#111317 80%);box-shadow:inset 0 1px 2px #ddd2b744,0 9px 24px #0006;color:#d8cfbd}
+.product-shell .emit.live .emit-core{animation:none}
+.product-shell .listen{background:#15191de8;backdrop-filter:none;box-shadow:none}
+.product-shell .listen.live{color:#b3c5ba;border-color:#95b9a63b}
+.product-shell .mine .orb-stage{background:none;max-height:245px;width:min(340px,80vw,45vh)}
+.product-shell .mine .orb-stage .orb-canvas{opacity:1;max-height:none;width:100%;height:100%}
+.product-shell .mine .stream-wrap{max-width:100%;min-width:0;overflow:hidden}
+.product-shell .mine .stream{overflow-wrap:anywhere}
+.product-shell .received{padding:18px 8px;min-width:0}
+.product-shell .received>b{font-size:clamp(40px,13vw,82px);overflow-wrap:anywhere;max-width:100%}
+.product-shell .received .r-glow{opacity:.32}
