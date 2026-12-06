@@ -6,6 +6,8 @@ import { addressToText, shortHex } from '../core/address.js';
 import { decodePacket, encodeReceiveCode, encodePayment, encodeLocator, encodeBlocks, encodeAck, PKT } from '../core/packets.js';
 import { decodeTx } from '../core/tx.js';
 import { createReceiptSession, readReceiptSession, isSessionHello, isSessionReceipt } from '../transport/session.js';
+import { unlockSound, playPacket } from '../transport/audio.js';
+import { Discovery, pairingHint, matchesPairingHint, isPairingHint } from '../transport/conversation.js';
 import { toHex, fromBase64, textDecoder } from '../core/bytes.js';
 import { COIN, fmtLMN, parseLMN, blockReward } from '../core/params.js';
 import { targetZeroBits, compactToTarget } from '../core/block.js';
@@ -374,18 +376,37 @@ function onboarding(ctx, refresh) {
 
 // ================================================================= ENVIAR
 
+// The main conversation has a stable status surface. Transport controls stay accessible.
+function conversationPanel(title) {
+  const icon=h('div',{class:'conversation-orb'},svgIcon('sound',32));
+  const headline=h('strong',{role:'status','aria-live':'polite'},'Preparando…');
+  const detail=h('p',{class:'whisper'},'Aproxime os aparelhos');
+  const bar=h('progress',{max:'1',value:'0','aria-label':'Progresso da comunicação'});
+  const el=h('section',{class:'conversation-panel'},h('small',{class:'conversation-title'},title),icon,headline,detail,bar);
+  let previous='';
+  return {el,set(state,desc='',success=false){const key=state+'|'+desc+'|'+success;if(key===previous)return;previous=key;headline.textContent=state;detail.textContent=desc;el.classList.toggle('success',success);icon.replaceChildren(svgIcon(success?'check':'sound',32));},progress(p){bar.value=Math.max(0,Math.min(1,p));}};
+}
+function channelOptions(...children){return h('details',{class:'conversation-options'},h('summary',{},'Mais opções · QR, texto e áudio manual'),...children);}
+
 export function sendTab(ctx, refresh, cleanup) {
   const { chain, wallet } = ctx;
   if (!wallet.ready) return needWallet();
+  void unlockSound();
+  let pairPlayer = null, pairTimer = null, pairTask = Promise.resolve(), destRx = null, inTransfer = false;
+  cleanup.add(()=>{clearTimeout(pairTimer);pairPlayer?.stop();});
   let dest = null, destLoc = null, destProfile = null, destSession = null, sendClosed = false;
   cleanup.add(() => { sendClosed = true; });
   const root = h('div', { class: 'screen flow' });
-  const labels = ['para quem', 'quanto', 'entregar'];
+  const panel = conversationPanel('Enviar');
+  const content = h('div',{class:'conversation-content'});
+  root.append(panel.el,content);
 
   const stepDest = () => {
-    destSession = null;
+    destRx?.destroy(); destSession = null; dest = null; destLoc = null; destProfile = null;
+    panel.set('Procurando destinatário','Aproxime os aparelhos'); panel.progress(0);
     let paired = false;
     const rx = makeReceiver({
+      onState: state => { if(!paired && !sendClosed) panel.set(state==='blocked'?'Permita o microfone':state==='receiving'?'Conectando…':'Procurando destinatário',state==='blocked'?'Abra Mais opções para tentar novamente':'Aproxime os aparelhos'); },
       onPacket: async (bytes, origin, profile) => {
         if (paired || sendClosed) return;
         const session = isSessionHello(bytes) ? await readReceiptSession(bytes) : null;
@@ -393,11 +414,15 @@ export function sendTab(ctx, refresh, cleanup) {
         if (paired || sendClosed) return;
         if (p.type !== PKT.RECEIVE) { toast('isso não é um código de receber', 'err'); return; }
         paired = true; destSession = session;
-        dest = p.addrs[0]; destLoc = p.locator?.length ? p.locator : null; destProfile = origin === 'som' ? profile : null; rx.destroy(); stepValue();
+        dest = p.addrs[0]; destLoc = p.locator?.length ? p.locator : null; destProfile = origin === 'som' ? profile : null; rx.destroy();
+        panel.set('Destinatário encontrado','Confira o código antes de pagar',true);panel.progress(1);
+        if(origin==='som') pairTask=(async()=>{try{const hint=await pairingHint(bytes);await new Promise(resolve=>{pairTimer=setTimeout(resolve,1600);});if(sendClosed||destSession!==session||!dest)return;const player=await playPacket(hint,profile||'normal',{volume:0.8});if(sendClosed){player.stop();return;}pairPlayer=player;await player.done;if(pairPlayer===player)pairPlayer=null;}catch{}})();
+        stepValue();
       },
     });
-    cleanup.add(rx.destroy);
-    root.replaceChildren(steps(0, labels), h('p', { class: 'cue big' }, 'tela com tela com quem vai receber'), rx.el, pendingSends());
+    destRx=rx; cleanup.add(rx.destroy);
+    content.replaceChildren(h('p',{class:'cue'},'A outra pessoa só precisa tocar em Receber.'),channelOptions(rx.el),pendingSends());
+    void rx.startListening('normal').then(ok=>{if(!ok&&!sendClosed&&!paired)panel.set('Permita o microfone','Abra Mais opções para tentar novamente');});
   };
 
   const stepValue = async () => {
@@ -405,7 +430,7 @@ export function sendTab(ctx, refresh, cleanup) {
     const avail = bal.spendable + bal.incoming;
     const destText = await addressToText(dest);
     const input = h('input', { class: 'amount', inputmode: 'decimal', placeholder: '0', autocomplete: 'off' });
-    const sign = h('button', { class: 'cta reveal' }, svgIcon('shield', 18), 'assinar');
+    const sign = h('button', { class: 'cta reveal' }, svgIcon('shield', 18), 'assinar e enviar');
     const after = h('div', { class: 'meta' });
     const read = () => { try { return parseLMN(input.value || '0'); } catch { return -1; } };
     const upd = () => {
@@ -418,39 +443,43 @@ export function sendTab(ctx, refresh, cleanup) {
     const quick = (v, label) => h('button', { class: 'pill-b', onclick: () => { input.value = fmtLMN(v).replace(/\./g, ''); upd(); } }, label || fmtLMN(v));
     let authorizing = false;
     sign.onclick = async () => {
-      if (authorizing) return;
+      if (authorizing || inTransfer || sendClosed) return;
       const v = read();
       if (!(v > 0 && v + FEE <= avail)) return;
       authorizing = true; sign.disabled = true;
       try {
-        if (!(await askPin(wallet, `assinar ${fmtLMN(v)} LMN`))) return;
+        if (!(await askPin(wallet, `assinar ${fmtLMN(v)} LMN`)) || sendClosed) return;
+        await pairTask; if(sendClosed)return;
+        panel.set('Preparando pagamento','Aguarde a assinatura');panel.progress(0);
         sign.classList.add('busy'); sign.replaceChildren(h('i', { class: 'spinner' }), 'assinando');
         const { bytes, txidHex } = await wallet.pay(chain, dest, v, FEE);
         const result = await chain.addTx(bytes);
         if (!['aceita', 'duplicada', 'confirmada'].includes(result.status)) throw new Error(result.reason || 'Pagamento ainda não validado');
-        if (!sendClosed) transmit(bytes, v, txidHex, destSession);
+        if (!sendClosed) { inTransfer=true; transmit(bytes, v, txidHex, destSession, true); }
       } catch (e) { toast(e.message, 'err'); } finally {
-        authorizing = false; sign.disabled = false; sign.classList.remove('busy'); sign.replaceChildren(svgIcon('shield', 18), 'assinar');
+        authorizing = false; sign.disabled = false; sign.classList.remove('busy'); sign.replaceChildren(svgIcon('shield', 18), 'assinar e enviar');
       }
     };
     upd();
-    root.replaceChildren(steps(1, labels),
+    content.replaceChildren(
       h('div', { class: 'center-panel' },
         h('div', { class: 'amount-wrap' }, input, h('span', {}, 'LMN')),
         h('div', { class: 'pills' }, ...[5, 10].map((x) => x * COIN).filter((x) => x + FEE <= avail).map((x) => quick(x)), avail > FEE ? quick(avail - FEE, 'tudo') : null),
         after,
         sign,
         destSession ? h('p', { class: 'whisper' }, `confira o código no outro aparelho: ${destSession.fingerprint}`) : '',
-        h('div', { class: 'dest' }, 'para ', h('code', { title: destText }, shortHex(destText, 6)), h('button', { class: 'link', onclick: () => { dest = null; stepDest(); } }, 'trocar'))));
+        h('div', { class: 'dest' }, 'para ', h('code', { title: destText }, shortHex(destText, 6)), h('button', { class: 'link', onclick: () => { if(authorizing||pairPlayer)return;dest = null; stepDest(); } }, 'trocar'))));
     input.focus();
   };
 
-  const transmit = (bytes, value, txidHex, receiptSession = null) => {
+  const transmit = (bytes, value, txidHex, receiptSession = null, automatic = false) => {
+    destRx?.destroy(); inTransfer=true;
+    panel.set('Enviando pagamento','Mantenha os aparelhos próximos');panel.progress(0);
     const pkg = txidHex ? chain.packageFor(txidHex) : [];
     // Sem internet, quem recebe pode não ter os blocos das moedas que você gasta: o pagamento
     // leva junto os blocos que faltam a ele (sabemos quais pelo ponto que veio no código de receber).
     const proof = destLoc ? chain.blocksAfterLocator(destLoc, 24_000) : { blocks: [], complete: true };
-    const tx = makeTransmitter(encodePayment(pkg.length ? pkg : [bytes], proof.blocks), { filename: 'lumen-pagamento', preferredProfile: destProfile, beforeSound: profile => ackRx.startListening(profile) });
+    const tx = makeTransmitter(encodePayment(pkg.length ? pkg : [bytes], proof.blocks), { filename: 'lumen-pagamento', preferredProfile: destProfile || 'normal', beforeSound: profile => ackRx.startListening(profile), onProgress:p=>panel.progress(p), onState:s=>{if(verified||sendClosed)return;panel.set(s==='sent'?'Aguardando recibo':s==='blocked'?'Pagamento assinado':'Enviando pagamento',s==='blocked'?'Abra Mais opções para reenviar o mesmo pagamento':'Mantenha os aparelhos próximos');} });
     cleanup.add(tx.destroy);
     const state = h('div', { class: 'pay-state' });
     let arrived = false, verified = false;
@@ -458,14 +487,14 @@ export function sendTab(ctx, refresh, cleanup) {
       try {
         if (isSessionReceipt(ackBytes)) {
           if (receiptSession && !verified && await receiptSession.verify(ackBytes, fromHexStr(txidHex)) && !sendClosed) {
-            verified = true; arrived = true; paint();
+            verified = true; arrived = true; panel.progress(1);panel.set('Recebimento verificado','Recibo da sessão recebido · liquidação separada',true);paint(); ackRx.destroy();
             toast('Recibo da sessão verificado · liquidação depende da cadeia', 'ok');
           }
           return;
         }
         const p = decodePacket(ackBytes);
         if (p.type === PKT.ACK && toHex(p.txid) === txidHex && !arrived) {
-          arrived = true; paint();
+          arrived = true; panel.set('Sinal de recebimento','Recibo sem autenticação · aguarde a cadeia');paint();
           toast('Sinal de recebimento detectado. Aguardando validação da rede.', 'info');
         }
       } catch { /* pacote não é uma confirmação */ }
@@ -486,10 +515,11 @@ export function sendTab(ctx, refresh, cleanup) {
     paint();
     const iv = setInterval(paint, 1500);
     cleanup.add(() => clearInterval(iv));
-    root.replaceChildren(steps(2, labels),
-      h('p', { class: 'cue big' }, `tela com tela · ${fmtLMN(value)} LMN`),
-      tx.el, ackRx.el, state,
-      h('button', { class: 'link', onclick: () => { tx.destroy(); ackRx.destroy(); go('luz'); } }, 'pronto'));
+    content.replaceChildren(
+      h('p', { class: 'conversation-amount' }, `${fmtLMN(value)} LMN`),
+      state, channelOptions(tx.el, ackRx.el),
+      h('button', { class: 'link', onclick: () => { tx.destroy(); ackRx.destroy(); go('luz'); } }, 'voltar à carteira'));
+    if(automatic) void tx.startSound().then(ok=>{if(!ok&&!sendClosed&&!verified)panel.set('Pagamento assinado','Abra Mais opções para reenviar; não assine novamente');});
   };
 
   // pagamentos assinados que ainda não confirmaram: dá para entregar de novo
@@ -498,7 +528,7 @@ export function sendTab(ctx, refresh, cleanup) {
     if (!sent.length) return '';
     return h('div', { class: 'ledger-mini' }, h('p', { class: 'whisper' }, 'esperando entrega'), ...sent.map((s) =>
       h('div', { class: 'lm-row' }, h('b', {}, `−${fmtLMN(s.amount)}`), h('span', {}, fmtTime(s.t)),
-        h('button', { class: 'link', onclick: () => transmit(fromBase64(s.bytes), s.amount, s.txidHex) }, 'entregar de novo'))));
+        h('button', { class: 'link', onclick: () => { if(!inTransfer)transmit(fromBase64(s.bytes), s.amount, s.txidHex); } }, 'entregar de novo'))));
   };
 
   stepDest();
