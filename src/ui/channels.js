@@ -1,3 +1,4 @@
+import {materialIcon} from './material-icon.js';
 // LUMEN — transmissor e receptor (Som · Luz · Texto). Mínimo de palavras: o gesto explica.
 import { h, svgIcon, toast, copyText, downloadBlob, pickFile, fmtDuration } from './dom.js';
 import { PROFILES, estimateSeconds, bitrate } from '../transport/modem.js';
@@ -16,14 +17,15 @@ const SOUND_MAX_SECONDS = 40; // acima disso o som falha demais entre aparelhos 
 const savePrefs = () => { try { localStorage.setItem('lumen.prefs', JSON.stringify(prefs)); } catch { /* ok */ } };
 
 const PROFILE_NAMES = { rapido: 'Perto', normal: 'Sala', robusto: 'Rádio · K7' };
+const profilesPanel=(children)=>h('details',{class:'audio-options'},h('summary',{'aria-label':'Configurar áudio',title:'Configurar áudio'},materialIcon('stats',22)),children,h('small',{},'Use o mesmo perfil nos dois aparelhos.'));
 
 /** Seletor de modos com ícones grandes. */
 function modes(options, value, onChange) {
   const wrap = h('div', { class: 'modes' });
   const render = (v) => wrap.replaceChildren(...options.map((o) => h('button', {
-    class: `mode ${o.value === v ? 'on' : ''}`, title: o.label,
+    class: `mode material-command ${o.value === v ? 'on' : ''}`, title: o.label, 'aria-label':o.label,'aria-pressed':String(o.value===v),
     onclick: () => { if (o.value !== v) { render(o.value); onChange(o.value); } },
-  }, svgIcon(o.icon, 22), h('span', {}, o.label))));
+  }, materialIcon(o.icon, 26))));
   render(value);
   return wrap;
 }
@@ -79,7 +81,7 @@ export function makeTransmitter(packet, { filename = 'lumen' } = {}) {
     ring.onclick=()=>{if(playing){stopAll();ring.classList.remove('live');ring.querySelector('.emit-core').replaceChildren(svgIcon('play',26));info.textContent='Transmissão interrompida';}else void startSound();};
     return h('div', { class: 'tx-sound' },
       ring,
-      pills(Object.keys(PROFILES).map((id) => ({ value: id, label: PROFILE_NAMES[id] })), profile, (v) => { profile = v; prefs.profile = v; savePrefs(); upd(); mark(); }),
+      profilesPanel(pills(Object.keys(PROFILES).map((id) => ({ value: id, label: PROFILE_NAMES[id] })), profile, (v) => { profile = v; prefs.profile = v; savePrefs(); upd(); mark(); })),
       h('div', { class: 'row center' }, info,
         h('button', { class: 'icon-btn', title: 'Baixar áudio .wav (fita, rádio, arquivo)', onclick: () => downloadBlob(packetToWav(packet, profile, { volume: 0.8, repeat: 2 }), `${filename}-${profile}.wav`) }, svgIcon('download', 18))));
   };
@@ -128,7 +130,7 @@ export function makeReceiver({ onPacket }) {
 
   const renderMic = () => {
     const canvas = h('canvas', { class: 'spectrum' });
-    const btn = h('button', { class: 'listen', title: 'Ouvir' }, svgIcon('mic', 24));
+    const btn = h('button', { class: 'listen', title: 'Ouvir', 'aria-label':'Ouvir' }, materialIcon('mic', 30));
     startListening=async()=>{
       if(mode!=='mic')return false;
       if(mic)return !!mic.running;
@@ -145,18 +147,17 @@ export function makeReceiver({ onPacket }) {
         const sr=await receiver.start(profile);
         if(token!==generation||mic!==receiver){receiver.stop();return false;}
         spectrum=new Spectrum(canvas);spectrum.sr=sr;
-        btn.classList.add('live');setMicState('active');setStatus('Microfone ativo','live');return true;
+        btn.classList.add('live');btn.setAttribute('aria-label','Parar escuta');setMicState('active');setStatus('Microfone ativo','live');return true;
       }catch(e){if(token===generation){mic=null;setMicState('error');setStatus(e.message,'err');}return false;}
     };
-    btn.onclick=()=>{if(mic){stopAll();btn.classList.remove('live');setStatus('Microfone desligado');setProg(0);}else void startListening();};
+    btn.onclick=()=>{if(mic){stopAll();btn.classList.remove('live');btn.setAttribute('aria-label','Ouvir');setStatus('Microfone desligado');setProg(0);}else void startListening();};
     return h('div', { class: 'rx-mic' },
       h('div', { class: 'spectrum-wrap' }, canvas, btn),
-      pills(Object.keys(PROFILES).map((id) => ({ value: id, label: PROFILE_NAMES[id] })), profile, (v) => {
+      profilesPanel(pills(Object.keys(PROFILES).map((id) => ({ value: id, label: PROFILE_NAMES[id] })), profile, (v) => {
         if (mic) { stopAll();btn.classList.remove('live'); }
         profile = v; prefs.profile = v; savePrefs();
         setStatus(`perfil ${PROFILE_NAMES[v]} · use o mesmo perfil nos dois aparelhos e toque no microfone`, '');
-      }),
-      h('small', { class: 'whisper' }, 'os dois aparelhos precisam usar o mesmo perfil de áudio'));
+      })));
   };
 
   const renderCam = () => {
