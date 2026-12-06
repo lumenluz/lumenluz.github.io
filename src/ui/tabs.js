@@ -92,8 +92,8 @@ export function walletTab(ctx, refresh, cleanup) {
   }
   if (bal.incoming) sub.push(`${fmtLMN(bal.incoming)} a confirmar`);
   const online = ctx.net?.running && ctx.net.connected > 0;
-  const stuck = bal.incoming > 0 && !online && !(miner?.running);
-  const hint = stuck ? h('button', { class: 'confirm-hint', onclick: () => go('minerar') }, 'sem internet: minere neste aparelho para confirmar') : null;
+  const stuck = bal.incoming > 0 && !online && !(miner?.running) && miner?.optOut;
+  const hint = stuck ? h('button', { class: 'confirm-hint', onclick: () => go('minerar') }, 'confirmação pausada: toque para minerar') : null;
   return h('div', { class: 'screen wallet' },
     h('div', { class: 'balance' },
       h('small', {}, 'saldo'),
@@ -256,7 +256,7 @@ export function sendTab(ctx, refresh, cleanup) {
         h('div', {}, h('i', { class: height !== undefined ? 'ok' : 'wait' }),
           height !== undefined ? `confirmado no bloco #${n(height)}`
             : online || pub ? 'aguardando um bloco'
-            : 'confirma quando quem recebeu minerar · você vê ao sincronizar em Cadeia'));
+            : 'confirmando nos aparelhos · o outro vê ao sincronizar em Cadeia'));
     };
     paint();
     const iv = setInterval(paint, 1500);
@@ -317,7 +317,7 @@ export function receiveTab(ctx, refresh, cleanup) {
       const why = {
         aceita: !mine ? 'válida, mas não é para você'
           : ctx.net?.running && ctx.net.connected > 0 ? 'assinatura verificada · entra no próximo bloco'
-          : 'assinatura verificada · sem internet: minere aqui para confirmar',
+          : 'assinatura verificada · confirmando neste aparelho',
         pendente: 'este aparelho está atrás na cadeia · ligue a internet ou sincronize em Cadeia',
         conflito: 'tentativa de gasto duplo',
         confirmada: `já confirmada no bloco ${r.height}`,
@@ -336,6 +336,8 @@ export function receiveTab(ctx, refresh, cleanup) {
 // ================================================================= MINERAR
 
 let miner = null;
+/** Um único minerador por aparelho (a aba Minerar e a confirmação automática usam o mesmo). */
+export function getMiner(ctx) { return (miner = miner || new Miner(ctx.chain, ctx.wallet, {})); }
 export function mineTab(ctx, refresh, cleanup) {
   const { chain, wallet } = ctx;
   if (!wallet.ready) return needWallet();
@@ -363,7 +365,7 @@ export function mineTab(ctx, refresh, cleanup) {
       h('span', {}, `recompensa ${fmtLMN(blockReward(next, chain.net))} LMN`),
       h('small', {}, `alvo ${bits} bits zero · seu tempo ≈ ${eta} · rede ≈ ${chain.net.blockTime} s`));
   };
-  miner = miner || new Miner(chain, wallet, {});
+  getMiner(ctx);
   const sync = () => {
     const on = !!miner.running;
     orb.running = on;
@@ -398,7 +400,9 @@ export function mineTab(ctx, refresh, cleanup) {
     onStop: sync,
   };
   const stage = h('button', { class: 'orb-stage', onclick: async () => {
-    if (miner.running) { miner.stop(); sync(); return; }
+    if (miner.running && !miner.auto) { miner.stop(); miner.optOut = true; sync(); return; }
+    miner.auto = false; miner.optOut = false; // a pessoa assumiu: mineração completa
+    if (miner.running) miner.stop();
     // Internet ligada: primeiro baixa a cadeia, para não minerar em cima de uma cadeia velha (galho perdido).
     if (ctx.net?.running && ctx.net.connected > 0 && !ctx.net.synced) {
       label.textContent = 'baixando a cadeia da internet…';

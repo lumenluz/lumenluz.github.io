@@ -1,7 +1,7 @@
 // LUMEN v0.2 — ponto de entrada (Cadeia de Luz, rede de teste).
 import { h, svgIcon } from './ui/dom.js';
 import { logoSVG, Cosmos, celebrate } from './ui/visual.js';
-import { walletTab, sendTab, receiveTab, mineTab, chainTab } from './ui/tabs.js';
+import { walletTab, sendTab, receiveTab, mineTab, chainTab, getMiner } from './ui/tabs.js';
 import { Chain, memoryChainStore } from './core/chain.js';
 import { indexedDbChainStore } from './core/store.js';
 import { KeyWallet, localKeyStore } from './core/keys.js';
@@ -42,7 +42,7 @@ function updateHeader() {
   balanceEl.title = bal ? `disponível ${fmtLMN(bal.spendable)} · amadurecendo ${fmtLMN(bal.immature)} · a confirmar ${fmtLMN(bal.incoming)}` : '';
   const ns = ctx.netStatus;
   const on = ns?.running;
-  heightEl.replaceChildren(h('i'), h('span', { class: 'net-id' }, `${NET.id} · `), `#${chain.height.toLocaleString('pt-BR')}`, h('span', {}, on ? ` · internet ${ns.connected}/${ns.relays.length}` : ' · offline'));
+  heightEl.replaceChildren(h('i'), h('span', { class: 'net-id' }, `${NET.id} · `), `#${chain.height.toLocaleString('pt-BR')}`, h('span', {}, on ? ` · internet ${ns.connected}/${ns.relays.length}` : ' · offline'), getMiner(ctx).auto && getMiner(ctx).running ? h('span', { class: 'confirming' }, ' · confirmando') : '');
   heightEl.className = `net ${on && ns.connected ? 'live' : on ? '' : 'off'}`;
   heightEl.title = on ? 'Sincronizando pela internet (relays Nostr). Tudo o que chega é validado neste aparelho.' : 'Internet desligada no LUMEN — sincronize por som, luz, texto ou arquivo';
 }
@@ -109,6 +109,21 @@ addEventListener('lumen:go', (e) => show(e.detail));
     primed = true;
   };
   watchWallet();
+
+  // CONFIRMAÇÃO AUTOMÁTICA: pagamento esperando bloco e ninguém minerando? Este aparelho
+  // minera devagar (1 núcleo) até a fila esvaziar. Sem isso nada confirma quando ninguém
+  // está na aba Minerar — com ou sem internet.
+  let lastMempool = 0;
+  setInterval(() => {
+    if (!wallet.ready) return;
+    const m = getMiner(ctx);
+    const pending = chain.mempool.size;
+    if (pending > lastMempool) m.optOut = false; // pagamento novo: volta a ajudar
+    lastMempool = pending;
+    const syncing = ctx.net?.running && ctx.net.connected > 0 && !ctx.net.synced; // não minerar em cima de cadeia velha
+    if (pending > 0 && !m.running && !m.optOut && !syncing) { m.auto = true; m.start({ threads: 1 }); updateHeader(); }
+    else if (pending === 0 && m.running && m.auto) { m.stop(); m.auto = false; updateHeader(); }
+  }, 4000);
   chain.onChange(() => {
     updateHeader();
     watchWallet();

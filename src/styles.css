@@ -332,3 +332,5 @@ textarea.code { font: 12px/1.6 var(--mono); word-break: break-all; resize: verti
 /* v0.2.8 */
 .confirm-hint { display: block; margin: 10px auto 0; padding: 6px 14px; border-radius: 999px; border: 1px solid rgba(255, 181, 71, 0.35); background: transparent; color: var(--amber2); font: 11px var(--mono); letter-spacing: 0.04em; cursor: pointer; }
 .meta.warn { color: var(--amber2); }
+
+.confirming { color: var(--amber2); }
