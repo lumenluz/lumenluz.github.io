@@ -20,3 +20,19 @@ Evidências: Actions "Universo ao vivo — QA"; artefato universo-evidencias con
 
 ## Regressão UNI-013 — 2026-12-06
 Versão pública cab9925: captura do proprietário 1902×857 com faixas verticais e nenhum bloco visível, durante mineração. Análise da região do fundo: diferença média vertical de pixels = 0, horizontal > 0. O teste anterior usou movimento reduzido, mediu caixa CSS e redimensionou antes de capturar; não validou o buffer inicial nem os pixels. Causa provável: ancestral transformado durante animação de entrada, altura degenerada no primeiro frame. Correção: sem animação nesse ancestral, ResizeObserver e verificação de dimensões, sem buffer degenerado. Novo teste obrigatório: entrada inicial 1902×857, movimento normal, sem resize, razão de aspecto do buffer e variação horizontal/vertical de pixels; repetir após resize e retorno offline. Estado: aguardando CI. Esses critérios detectam o estiramento relatado, não garantem qualidade artística. Revisão visual humana e aparelhos físicos ainda necessários.
+
+
+## Produto integrado — 2026-12-06
+Referência visual: conceitos de Carteira, Conectar, Transferir, Receber, Mineração e Confirmações. Não confundir mockup com implementação.
+| ID | Critério | Estado |
+|---|---|---|
+| PROD-001 | Navegação real e consistente para todas as rotas | Código + E2E criado; CI pendente |
+| PROD-002 | Carteira e mineração preservam controles existentes e dados reais | Código + E2E criado; CI pendente |
+| PROD-003 | Conectar direciona à operação escolhida, sem inventar pareamento | Código + E2E criado; CI pendente |
+| PROD-004 | Confirmações usam histórico local, detalhes e TXID reais; sem valores fiat fictícios | Código criado; E2E vazio criado, casos com transações pendentes |
+| PROD-005 | Quatro formatos de tela, screenshots de todas as rotas e ausência de overflow | E2E criado; revisão das capturas pendente |
+| PROD-006 | Cofre protegido, navegação indisponível enquanto trancado | Código + teste de frase oculta; teste de lock completo pendente |
+| PROD-007 | Efeitos de ondas vinculados ao hardware e aos estados reais de sessão | Pendente; ilustração estática de conexão é decorativa; espectro original mantido |
+| PROD-008 | Pagamento acústico automático e recibo de sessão autenticado | Pendente de integração e validação do PR #4 |
+| PROD-009 | Fidelidade artística aos conceitos e revisão de todos os screenshots | Pendente; não publicar sem revisão |
+A revisão de UI não integra o protocolo experimental de pagamento; confirmações acústicas legadas não são apresentadas como autenticadas. Preservar rede de teste e nenhuma promessa pós-quântica não auditada.
