@@ -735,3 +735,30 @@ body.auth-shell #app{max-width:960px;padding:0 clamp(16px,5vw,44px) 24px}
 .universe-live .universe-tools .product-command-menu[open] .product-trigger{background:#37352e}
 .universe-live .universe-top{z-index:6}
 .universe-live .universe-tools .product-command-panel{pointer-events:auto}
+
+
+/* Quiet, symbol-led operation surfaces. Keep genuine status and authorization readable. */
+.product-shell .flow .steps{gap:20px;align-items:center;margin:0}
+.product-shell .flow .steps>span{display:grid;place-items:center;width:42px;height:42px;border-radius:15px;opacity:.38}
+.product-shell .flow .steps>span.on{opacity:1;background:#2b2d2c;box-shadow:inset 0 1px #d8cbb228}
+.product-shell .flow .steps>span.done{opacity:.75}
+.product-shell .mode.material-command{width:48px;height:48px;min-width:44px;padding:8px;border-radius:16px;opacity:.65}
+.product-shell .mode.material-command.on{opacity:1;background:linear-gradient(145deg,#444039,#222420)}
+.product-shell .modes{gap:10px;margin-top:4px}
+.product-shell .audio-options,.mining-inspect{display:grid;justify-items:center;gap:8px;width:100%}
+.product-shell .audio-options summary,.mining-inspect summary{display:grid;place-items:center;width:44px;height:44px;cursor:pointer;list-style:none;border-radius:14px;background:#191c20c9;margin-inline:auto}
+.product-shell .audio-options summary::-webkit-details-marker,.mining-inspect summary::-webkit-details-marker{display:none}
+.product-shell .audio-options small{display:block;margin:8px auto;text-align:center;color:var(--dim);font-size:11px}
+.product-shell .audio-options .pills{margin:8px 0}
+.product-shell .mining-inspect[open] .difficulty,.product-shell .mining-inspect[open] .stream-wrap{margin-top:10px}
+.product-shell .channel-shortcut,.product-shell .confirmation-action{width:52px;height:52px;border-radius:18px;padding:8px}
+.product-shell .confirmation-action{justify-self:center;width:64px;height:64px}
+.product-shell .addr{display:flex;align-items:center;gap:8px}
+.product-shell .connection-actions{display:flex;justify-content:center;gap:28px}
+.product-shell .connection-action{width:84px;height:84px;border-radius:28px}
+.product-shell .product-sonic-art{min-height:180px;gap:20px;background:none}
+.product-shell .product-sonic-art>.material-glyph:nth-child(2){opacity:.55}
+.product-shell .product-confirmations .product-sub{font-size:11px;text-align:center}
+.product-shell .product-send .cue,.product-shell .product-receive .cue{font-size:13px;letter-spacing:0;margin:0}
+.product-shell .pay-state{background:transparent;border:0;padding:8px 0;font:12px/1.5 var(--sans)}
+.product-shell .mine .orb-stage .tap{display:grid;place-items:center;min-width:48px;min-height:48px;padding:8px}
