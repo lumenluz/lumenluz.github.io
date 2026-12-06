@@ -499,15 +499,15 @@ export function receiveTab(ctx, refresh, cleanup) {
   void unlockSound();
   let codeTx = null, rx = null, eye = null, ackTx = null, done = false, closed=false, generation=0, processing=0,announceTimer=null,announceAddress=null,paired=false,quietUntil=0;
   cleanup.add(()=>{closed=true;generation++;});
-  const stopAll = () => { clearTimeout(announceTimer);announceTimer=null;announceAddress=null;paired=false;codeTx?.destroy(); codeTx = null; rx?.destroy(); rx = null; eye?.stop(); eye = null; ackTx?.destroy(); ackTx = null; };
+  const stopAll = () => { clearTimeout(announceTimer);announceTimer=null;announceAddress=null;paired=false;root.dataset.peerDetected='false';codeTx?.destroy(); codeTx = null; rx?.destroy(); rx = null; eye?.stop(); eye = null; ackTx?.destroy(); ackTx = null; };
   cleanup.add(stopAll);
 
   const accept = async (bytes, origin) => {
     if (done||closed||(origin==='som'&&codeTx?.isPlaying())) return;
     if(origin==='som'){
       const p=decodePacket(bytes);
-      if(p.type===PKT.PAIR){if(announceAddress&&toHex(p.addr)===toHex(announceAddress)){paired=true;clearTimeout(announceTimer);announceTimer=null;}return;}
-      if(p.type===PKT.PAYMENT||p.type===PKT.TX){paired=true;clearTimeout(announceTimer);announceTimer=null;}
+      if(p.type===PKT.PAIR){if(announceAddress&&toHex(p.addr)===toHex(announceAddress)){paired=true;root.dataset.peerDetected='true';clearTimeout(announceTimer);announceTimer=null;const cue=root.querySelector('.cue');if(cue)cue.textContent='Aguardando pagamento';}return;}
+      if(p.type===PKT.PAYMENT||p.type===PKT.TX){paired=true;root.dataset.peerDetected='true';clearTimeout(announceTimer);announceTimer=null;}
     }
     processing++;let r;try{r=await handlePacket(ctx,bytes,origin);}finally{processing--;}
     if(closed||done)return;
