@@ -871,3 +871,5 @@ body.single-return .top .net{font-size:10px}
 @media(max-height:480px) and (orientation:landscape){.universe-live .analog-pair .analog-key{height:58px;min-height:58px;width:94px}.universe-live .analog-pair .analog-key svg{width:52px;height:52px}.transfer-notice{top:68px}}
 
 .transfer-background[hidden]{display:none!important}
+
+.universe-live .transfer-notice{z-index:30;pointer-events:auto}

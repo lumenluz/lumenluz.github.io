@@ -85,7 +85,8 @@ function render(animate = false) {
     if(activeTransfer?.id===current)view=activeTransfer.view;
     else{endTransfer();const own=new Set();view=tab.view(ctx,render,own);activeTransfer={id:current,view,cleanup:own};}
   }else{if(activeTransfer)transferHost.append(activeTransfer.view);view=tab.view(ctx,render,cleanup);}
-  main.replaceChildren(h('div',{class:animate&&current!=='universo'?'enter':''},view,current==='universo'?transferNotice():null));
+  if(current==='universo'){const notice=transferNotice();if(notice)view.append(notice);}
+  main.replaceChildren(h('div',{class:animate&&current!=='universo'?'enter':''},view));
   if(current==='universo'){view.lumenOpen?.(homeIntent);homeIntent='universo';}
   else if(w.ready&&w.protected)document.body.classList.add('product-shell','single-return');
   updateHeader();

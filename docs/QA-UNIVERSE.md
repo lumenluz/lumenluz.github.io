@@ -107,3 +107,7 @@ A revisão de UI não integra o protocolo experimental de pagamento; confirmaç�
 - Transferência conectada preservada em memória ao retornar ao universo; retomar ou encerrar explicitamente. Descoberta não conectada é encerrada ao sair. Tranca encerra a mídia; sem promessa de continuidade após recarregar, fechar ou suspender o app. Sem operações concorrentes.
 - Registro mostra saldo disponível, pendente e maturação; sinal acústico não é autenticação. Retry de descoberta tenta manter a sessão enquanto válida. Testes de browser devem verificar navegação, saldo e encerramento de canais. Hardware real ainda não validado. Não lançar mainnet.
 - Protege opções de segurança enquanto uma sessão está aberta; a câmera QR não permanece ativa quando a tela é abandonada. A trajetória visual tem teste independente de surgimento, aproximação, desaparecimento e reinício.
+
+### Discovery research — GGWave, test only
+- Compare the official MIT binding against normal/robust LUMEN with identical ASCII payloads (12/46 bytes), clean PCM, low volume, reverberation, clipping and voice-band filtering. These are simulated scenarios, not phone or radio certification; no silent switch of codecs and no consensus/key/packet change. Measure time, complete payload and wrong decoding. Candidate must first pass clean round-trip and physical tests. Preserve archival radio/K7 modem.
+- PR 17 browser run 47717153122 failed because the fixed universe intercepted clicks on Retomar. Move notice inside universe stacking context; rerun actual click, not a forced click.

@@ -73,3 +73,19 @@ jobs:
           name: laboratorio-acustico-navegadores
           path: qa-acoustic/
           if-no-files-found: warn
+
+  codec-comparison:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node tests/ggwave-discovery-lab.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: laboratorio-comparativo-ggwave
+          path: qa-acoustic/ggwave-discovery.json
+          if-no-files-found: warn
