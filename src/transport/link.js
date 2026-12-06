@@ -22,16 +22,17 @@ export function readLink(bytes){
   return {kind,nonce};
 }
 export function linkProfile(received,quality){
+  if(received==='ggwave')return 'ggwave';
   // Only use measured input / a successfully decoded profile. No device-model guesses.
   if(received==='robusto'||(quality?.rms>0&&quality.rms<.012)||(quality?.toneFraction>0&&quality.toneFraction<.53))return 'robusto';
   return 'normal';
 }
 export class AcousticLink {
-  constructor({role,address,locator=[],nonce,emit,onState,onConnected,quality=()=>null,schedule=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id)}){
+  constructor({role,address,locator=[],nonce,emit,onState,onConnected,preferred='normal',quality=()=>null,schedule=(fn,ms)=>setTimeout(fn,ms),cancel=id=>clearTimeout(id)}){
     this.role=role;this.nonce=role==='receive'?(nonce||randomBytes(8)):null;
     this.offer=role==='receive'?encodeReceiveCode([address],locator.slice(0,4)):null;
     this.emit=emit;this.onState=onState||(()=>{});this.onConnected=onConnected||(()=>{});this.quality=quality;this.schedule=schedule;this.cancel=cancel;
-    this.phase='discover';this.timer=null;this.token=0;this.closed=false;this.sending=false;this.attempt=0;this.profile='normal';this.connected=false;
+    this.preferred=preferred;this.phase='discover';this.timer=null;this.token=0;this.closed=false;this.sending=false;this.attempt=0;this.profile='normal';this.connected=false;
   }
   clear(){if(this.timer!==null)this.cancel(this.timer);this.timer=null;}
   after(ms,fn){this.clear();const token=this.token;this.timer=this.schedule(()=>{this.timer=null;if(!this.closed&&token===this.token)fn();},ms);}
@@ -52,20 +53,20 @@ export class AcousticLink {
   probe(){
     if(this.closed||this.connected)return;
     if(this.attempt>=5){this.state('retry',{reason:'Nenhuma resposta ao sinal'});return;}
-    const profile=this.attempt++===0?'normal':'robusto';
+    const n=this.attempt++;const profile=n===0||(n===1&&this.preferred==='ggwave')?this.preferred:'robusto';
     void this.talk(LINK.PROBE,'announce',profile,()=>{this.state('listen');this.after(6000,()=>this.probe());},0);
   }
   offerAgain(){
     if(this.closed||this.connected)return;
     if(this.attempt>=5){this.state('retry',{reason:'Endereço não confirmado'});return;}
-    const profile=this.attempt++===0?this.profile:'robusto';
+    const n=this.attempt++;const profile=n===0||(n===1&&this.profile==='ggwave')?this.profile:'robusto';
     void this.talk(LINK.OFFER,'offer',profile,()=>{this.state('offer-listen');this.after(7000,()=>this.offerAgain());});
   }
   acceptAgain(){
     if(this.closed||this.connected)return;
     if(this.attempt>=5){this.state('retry',{reason:'Conexão não confirmada'});return;}
-    const profile=this.attempt++===0?this.profile:'robusto';
-    void this.talk(LINK.ACCEPT,'accept',profile,()=>{this.state('ready-listen');this.after(32000,()=>this.acceptAgain());});
+    const n=this.attempt++;const profile=n===0||(n===1&&this.profile==='ggwave')?this.profile:'robusto';
+    void this.talk(LINK.ACCEPT,'accept',profile,()=>{this.state('ready-listen');this.after(this.preferred==='ggwave'||profile==='ggwave'?8000:32000,()=>this.acceptAgain());});
   }
   retry(){
     if(this.closed||this.sending)return;

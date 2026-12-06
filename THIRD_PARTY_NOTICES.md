@@ -12,3 +12,5 @@ O LUMEN embute (vendoriza) duas bibliotecas, sem buscá-las na internet:
 
 ## GGWave (experimental test-only dependency)
 Georgi Gerganov, MIT License. Upstream: https://github.com/ggerganov/ggwave ; upstream JavaScript binding blob `b9ca22672b85ebe916ec7baa344bde983421751c`. Unmodified copy under `tests/vendor/ggwave.cjs` with full license in `tests/vendor/ggwave.LICENSE`. Not included in the LUMEN application build.
+
+Experimental branch also includes the identical upstream blob under `src/vendor/ggwave.js` for an opt-in browser discovery experiment. MIT license as above; not approved for release. No network dependency.
