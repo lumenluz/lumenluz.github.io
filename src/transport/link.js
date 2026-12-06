@@ -82,7 +82,7 @@ export class AcousticLink {
         if(this.nonce&&!bytesEqual(msg.nonce,this.nonce)&&this.phase!=='retry'&&this.phase!=='discover')return true;
         if(!this.nonce||!bytesEqual(msg.nonce,this.nonce))this.peerOffer=null;
         this.nonce=msg.nonce;this.profile=linkProfile(profile,this.quality());
-        void this.talk(LINK.REPLY,'reply',this.profile,()=>{this.state('offer-listen');this.after(30000,()=>{this.nonce=null;this.peerOffer=null;this.state('discover');});});
+        void this.talk(LINK.REPLY,'reply',this.profile,()=>{this.state('offer-listen');this.after(85000,()=>{this.nonce=null;this.peerOffer=null;this.state('discover');});});
       }else if(this.nonce&&bytesEqual(msg.nonce,this.nonce)&&msg.kind===LINK.OFFER&&!this.connected){
         if(this.peerOffer&&!bytesEqual(this.peerOffer.addrs[0],msg.offer.addrs[0]))return true;
         const first=!this.peerOffer;this.peerOffer=msg.offer;this.profile=linkProfile(profile,this.quality());if(first)this.attempt=0;this.acceptAgain();
