@@ -477,3 +477,6 @@ body.universe-open .cosmos{visibility:hidden}
 @media(max-height:480px) and (orientation:landscape){.universe-footer{width:240px;left:auto;right:12px;transform:none;flex-wrap:wrap;bottom:12px;padding:10px}.universe-controls{top:70px;grid-template-columns:repeat(4,44px)}.universe-list{top:122px;bottom:125px}.universe-detail{left:14px;transform:none;width:min(350px,45vw);bottom:12px}.universe-scale{top:70px}}
 
 .universe-detail:not(:empty){grid-template-columns:112px minmax(0,1fr);align-items:center;gap:12px;padding-right:42px}.universe-material{width:100%;height:auto;display:block}.universe-detail-copy{display:grid;gap:5px;min-width:0}.universe-detail-copy code{font:10px/1.45 var(--mono);color:#9fa5a5;overflow-wrap:anywhere}.universe-detail-copy .universe-link{font-size:11px}.universe-detail-copy b{font-size:18px}@media(max-width:370px){.universe-detail:not(:empty){grid-template-columns:78px minmax(0,1fr);gap:9px;padding:12px 35px 12px 10px}}
+
+/* Keep the detail close action above the block list on small screens. */
+.universe-detail{z-index:6}
