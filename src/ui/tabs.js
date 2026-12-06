@@ -76,8 +76,6 @@ function needWallet() {
 }
 
 /** Trata qualquer pacote que chegue por som/luz/texto/arquivo. */
-export 
-
 // ================================================================= SENHA
 
 /**
