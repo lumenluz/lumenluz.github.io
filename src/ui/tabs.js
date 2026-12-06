@@ -248,7 +248,7 @@ export function sendTab(ctx, refresh, cleanup) {
     const stage=conversationStage(root),signal=h('div',{class:'link-pulse'},materialIcon('sound',72)),retry=h('button',{class:'cta',hidden:true},'Tentar novamente');
     const live=()=>!closed&&token===epoch&&!paired;
     const finish=(p,origin)=>{if(!live())return;paired=true;dest=p.addrs[0];destLoc=p.locator?.length?p.locator:null;destOrigin=origin;link.stop();rx.destroy();void stepValue();};
-    const rx=makeReceiver({guided:true,ignoreSound:()=>playing,onMode:v=>{if(v!=='mic'){link.stop();player?.stop();stage.show('manual','Ler destino','',rx.el);}},
+    const rx=makeReceiver({guided:true,ignoreSound:()=>playing,onMode:v=>{if(v!=='mic'){link.stop();player?.stop();stage.show('manual','Ler destino','',rx.el);}else if(link.closed&&live())stepDest();},
       onPacket:async(bytes,origin,profile)=>{
         if(!live())return;
         if(origin==='som'&&link.receive(bytes,profile))return;
@@ -411,7 +411,7 @@ export function receiveTab(ctx, refresh, cleanup) {
     const live=()=>!closed&&!done&&token===generation;
     const signal=h('div',{class:'link-pulse'},materialIcon('sound',76)),retry=h('button',{class:'cta',hidden:true},'Tentar novamente');
     rx=makeReceiver({guided:true,onPacket:accept,autoRepair:true,ignoreSound:()=>linkPlaying||!!codeTx?.isPlaying(),
-      onMode:v=>{if(v!=='mic'){link?.stop();linkPlayer?.stop();codeTx?.destroy();stage.show('manual','Receber pagamento','',rx.el);}},
+      onMode:v=>{if(v!=='mic'){link?.stop();linkPlayer?.stop();codeTx?.destroy();stage.show('manual','Receber pagamento','',rx.el);}else if(link?.closed&&live()&&!paired)void stepWait();},
       onState:(event,progress)=>{if(!live()||!paired)return;if(event==='repair')stage.show('repair','Recuperando sinal','',rx.el);if(event==='fragment'){link?.stop();stage.show('payment','Recebendo pagamento',Math.round(progress*100)+'%',rx.el);}}});
     stage.mount(rx.el);stage.show('prepare','Preparando recebimento','',rx.el);
     const listening=rx.startListening(),addrs=await wallet.receiveAddresses(chain,1),text=await addressToText(addrs[0]);if(!live())return;
