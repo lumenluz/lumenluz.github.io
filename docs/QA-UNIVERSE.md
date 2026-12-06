@@ -36,3 +36,8 @@ Referência visual: conceitos de Carteira, Conectar, Transferir, Receber, Minera
 | PROD-008 | Pagamento acústico automático e recibo de sessão autenticado | Pendente de integração e validação do PR #4 |
 | PROD-009 | Fidelidade artística aos conceitos e revisão de todos os screenshots | Pendente; não publicar sem revisão |
 A revisão de UI não integra o protocolo experimental de pagamento; confirmações acústicas legadas não são apresentadas como autenticadas. Preservar rede de teste e nenhuma promessa pós-quântica não auditada.
+
+### Interação contextual
+- PROD-010: repouso com dois comandos financeiros; menu Operações fechado inicialmente, abertura explícita, fechamento ao escolher rota ou Esc. Testes criados, ainda sem aprovação CI.
+- PROD-011: regressão em Transferir 320px detectada na execução 47685394649. CSS ajustado para largura intrínseca, quebra de controles e campos; teste original preservado com diagnóstico e captura antes da asserção. Aguardando nova execução.
+- Diretriz: reduzir textos e controles permanentes, sem esconder autorização, estado de hardware, falhas, saldo disponível ou natureza provisória de uma confirmação local. Visual decorativo não demonstra conexão.
