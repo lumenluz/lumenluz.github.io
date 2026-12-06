@@ -381,10 +381,13 @@ function conversationPanel(title) {
   const icon=h('div',{class:'conversation-orb'},svgIcon('sound',32));
   const headline=h('strong',{role:'status','aria-live':'polite'},'Preparando…');
   const detail=h('p',{class:'whisper'},'Aproxime os aparelhos');
+  const media=h('div',{class:'conversation-media','aria-live':'polite'});
+  const mic=h('span',{},svgIcon('mic',16),'Microfone: aguardando'), sound=h('span',{},svgIcon('sound',16),'Som: pronto');
+  media.append(mic,sound);
   const bar=h('progress',{max:'1',value:'0','aria-label':'Progresso da comunicação'});
-  const el=h('section',{class:'conversation-panel'},h('small',{class:'conversation-title'},title),icon,headline,detail,bar);
+  const el=h('section',{class:'conversation-panel'},h('small',{class:'conversation-title'},title),icon,headline,detail,media,bar);
   let previous='';
-  return {el,set(state,desc='',success=false){const key=state+'|'+desc+'|'+success;if(key===previous)return;previous=key;headline.textContent=state;detail.textContent=desc;el.classList.toggle('success',success);icon.replaceChildren(svgIcon(success?'check':'sound',32));},progress(p){bar.value=Math.max(0,Math.min(1,p));}};
+  return {el,media(kind,label,ok=false){const node=kind==='mic'?mic:sound;if(node.dataset.label===label)return;node.dataset.label=label;node.classList.toggle('active',ok);node.replaceChildren(svgIcon(kind==='mic'?'mic':'sound',16),label);},set(state,desc='',success=false){const key=state+'|'+desc+'|'+success;if(key===previous)return;previous=key;headline.textContent=state;detail.textContent=desc;el.classList.toggle('success',success);icon.replaceChildren(svgIcon(success?'check':'sound',32));},progress(p){bar.value=Math.max(0,Math.min(1,p));}};
 }
 function channelOptions(...children){return h('details',{class:'conversation-options'},h('summary',{},'Mais opções · QR, texto e áudio manual'),...children);}
 
@@ -411,7 +414,7 @@ export function sendTab(ctx, refresh, cleanup) {
     panel.set('Procurando destinatário','Aproxime os aparelhos'); panel.progress(0);
     let paired = false;
     const rx = makeReceiver({
-      onState: state => { if(!paired && !sendClosed) panel.set(state==='blocked'?'Permita o microfone':state==='receiving'?'Conectando…':'Procurando destinatário',state==='blocked'?'Abra Mais opções para tentar novamente':'Aproxime os aparelhos'); },
+      onState: (state,error) => { if(paired||sendClosed)return;if(state==='permission'){panel.media('mic','Solicitando permissão');panel.set('Permita o microfone','Confirme a solicitação do telefone');}else if(state==='blocked'){panel.media('mic','Microfone indisponível');panel.set('Ative o microfone',error||'Permita o acesso e tente novamente');}else {panel.media('mic','Microfone ativo',true);panel.set(state==='receiving'?'Conectando…':'Procurando destinatário','Aproxime os aparelhos');} },
       onPacket: async (bytes, origin, profile) => {
         if (paired || sendClosed || epoch!==pairEpoch || isPairingHint(bytes) || isSessionReceipt(bytes)) return;
         const session = isSessionHello(bytes) ? await readReceiptSession(bytes) : null;
@@ -419,15 +422,17 @@ export function sendTab(ctx, refresh, cleanup) {
         if (paired || sendClosed || epoch!==pairEpoch) return;
         if (p.type !== PKT.RECEIVE) { toast('isso não é um código de receber', 'err'); return; }
         paired = true; destSession = session;
-        dest = p.addrs[0]; destLoc = p.locator?.length ? p.locator : null; destProfile = origin === 'som' ? profile : null; rx.destroy();
+        dest = p.addrs[0]; destLoc = p.locator?.length ? p.locator : null; destProfile = origin === 'som' ? profile : null; rx.destroy();panel.media('mic','Microfone em espera');
         panel.set('Destinatário encontrado','Confira o código antes de pagar',true);panel.progress(1);
         if(origin==='som') pairTask=(async()=>{try{const hint=await pairingHint(bytes);await new Promise(resolve=>{pairRelease=resolve;pairTimer=setTimeout(resolve,1600);});if(sendClosed||epoch!==pairEpoch||!dest)return;pairRelease=null;const player=await playPacket(hint,profile||'normal',{volume:0.8});if(sendClosed||epoch!==pairEpoch){player.stop();return;}pairPlayer=player;await player.done;if(pairPlayer===player)pairPlayer=null;}catch{}})();
         stepValue();
       },
     });
     destRx=rx; cleanup.add(rx.destroy);
-    content.replaceChildren(h('p',{class:'cue'},'A outra pessoa só precisa tocar em Receber.'),channelOptions(rx.el),pendingSends());
-    void rx.startListening('normal').then(ok=>{if(!ok&&!sendClosed&&!paired)panel.set('Permita o microfone','Abra Mais opções para tentar novamente');});
+    const retry=h('button',{class:'cta',onclick:()=>{void unlockSound();void listen();}},svgIcon('mic',20),'Ativar microfone');retry.hidden=true;
+    const listen=async()=>{retry.hidden=true;const ok=await rx.startListening('normal');if(!sendClosed&&!paired)retry.hidden=!!ok;};
+    content.replaceChildren(h('p',{class:'cue'},'A outra pessoa só precisa tocar em Receber.'),retry,channelOptions(rx.el),pendingSends());
+    void listen();
   };
 
   const stepValue = async () => {
@@ -493,17 +498,17 @@ export function sendTab(ctx, refresh, cleanup) {
     // Sem internet, quem recebe pode não ter os blocos das moedas que você gasta: o pagamento
     // leva junto os blocos que faltam a ele (sabemos quais pelo ponto que veio no código de receber).
     const proof = destLoc ? chain.blocksAfterLocator(destLoc, 24_000) : { blocks: [], complete: true };
-    const tx = makeTransmitter(encodePayment(pkg.length ? pkg : [bytes], proof.blocks), { filename: 'lumen-pagamento', preferredProfile: destProfile || 'normal', beforeSound: profile => ackRx.startListening(profile), onProgress:p=>panel.progress(p), onState:s=>{if(verified||sendClosed)return;panel.set(s==='sent'?'Aguardando recibo':s==='blocked'?'Pagamento assinado':'Enviando pagamento',s==='blocked'?'Abra Mais opções para reenviar o mesmo pagamento':'Mantenha os aparelhos próximos');} });
+    const tx = makeTransmitter(encodePayment(pkg.length ? pkg : [bytes], proof.blocks), { filename: 'lumen-pagamento', preferredProfile: destProfile || 'normal', beforeSound: profile => ackRx.startListening(profile), onProgress:p=>panel.progress(p), onState:(s,error)=>{if(verified||sendClosed)return;if(s==='mic-blocked'){panel.media('mic','Microfone indisponível');return;}panel.media('sound',s==='sending'?'Som transmitindo':s==='sent'?'Som transmitido':s==='blocked'?'Som bloqueado':'Preparando som',s==='sending'||s==='sent');panel.set(s==='sent'?'Aguardando recibo':s==='blocked'?'Pagamento assinado':'Enviando pagamento',s==='blocked'?error||'Toque em Ativar som para reenviar':'Mantenha os aparelhos próximos');} });
     cleanup.add(tx.destroy);
     const state = h('div', { class: 'pay-state' });
     let arrived = false, verified = false, retryTimer=null, retries=0;
     cleanup.add(()=>clearTimeout(retryTimer));
     const waitForReceipt=()=>{clearTimeout(retryTimer);if(sendClosed||verified||arrived)return;retryTimer=setTimeout(()=>{if(sendClosed||verified||arrived)return;if(retries===0&&!tx.isPlaying()&&!ackRx.isBusy()&&proof.complete&&receiptSession&&pkg.reduce((n,b)=>n+b.length,0)+proof.blocks.reduce((n,b)=>n+b.length,0)<1200){retries++;panel.set('Recuperando entrega','Reenviando o mesmo pagamento');void tx.startSound().then(ok=>{if(ok)waitForReceipt();});}else panel.set('Pagamento assinado','Sem recibo ainda · confira o destinatário ou use Mais opções');},60000);};
-    const ackRx = makeReceiver({ ignoreSound: () => tx.isPlaying(), onRepair: (frame, origin) => { if (origin === 'som' && !verified) { clearTimeout(retryTimer);void tx.repair(frame).then(()=>waitForReceipt()).catch(e => {waitForReceipt();toast(e.message, 'err');}); } }, onPacket: async (ackBytes) => {
+    const ackRx = makeReceiver({ onState:(s,error)=>{if(verified||sendClosed)return;if(s==='permission')panel.media('mic','Solicitando permissão');if(s==='listening'||s==='receiving')panel.media('mic','Microfone ativo',true);if(s==='blocked'){panel.media('mic','Microfone indisponível');retryMic.hidden=false;panel.set('Ative o microfone',error||'Permita para receber o recibo');}},ignoreSound: () => tx.isPlaying(), onRepair: (frame, origin) => { if (origin === 'som' && !verified) { clearTimeout(retryTimer);void tx.repair(frame).then(()=>waitForReceipt()).catch(e => {waitForReceipt();toast(e.message, 'err');}); } }, onPacket: async (ackBytes) => {
       try {
         if (isSessionReceipt(ackBytes)) {
           if (receiptSession && !verified && await receiptSession.verify(ackBytes, fromHexStr(txidHex)) && !sendClosed) {
-            verified = true; arrived = true; clearTimeout(retryTimer);panel.progress(1);panel.set('Recebimento verificado','Recibo da sessão recebido · liquidação separada',true);paint(); ackRx.destroy();
+            verified = true; arrived = true; clearTimeout(retryTimer);panel.progress(1);panel.set('Recebimento verificado','Recibo da sessão recebido · liquidação separada',true);panel.media('mic','Microfone desligado');paint(); ackRx.destroy();
             toast('Recibo da sessão verificado · liquidação depende da cadeia', 'ok');
           }
           return;
@@ -532,13 +537,16 @@ export function sendTab(ctx, refresh, cleanup) {
     paint();
     const iv = setInterval(paint, 1500);
     cleanup.add(() => clearInterval(iv));
+    const retryMic=h('button',{class:'link',onclick:async()=>{void unlockSound();retryMic.hidden=!!await ackRx.startListening(destProfile||'normal');}},svgIcon('mic',18),'Ativar microfone');retryMic.hidden=true;
+    const retrySound=h('button',{class:'cta',onclick:()=>{void unlockSound();void sendSound();}},svgIcon('sound',18),'Ativar som / reenviar');retrySound.hidden=automatic;
+    const sendSound=async()=>{retrySound.hidden=true;const ok=await tx.startSound();if(sendClosed||verified)return;if(ok)waitForReceipt();else{retrySound.hidden=false;panel.set('Pagamento assinado','Toque em Ativar som para reenviar; não assine novamente');}};
     const alternatives=channelOptions(tx.el,ackRx.el);alternatives.open=!automatic;
     if(!automatic)panel.set('Pagamento assinado','Escolha o canal de entrega');
     content.replaceChildren(
       h('p', { class: 'conversation-amount' }, `${fmtLMN(value)} LMN`),
-      state, alternatives,
+      state, retryMic,retrySound,alternatives,
       h('button', { class: 'link', onclick: () => { tx.destroy(); ackRx.destroy(); go('luz'); } }, 'voltar à carteira'));
-    if(automatic) void tx.startSound().then(ok=>{if(ok)waitForReceipt();if(!ok&&!sendClosed&&!verified)panel.set('Pagamento assinado','Abra Mais opções para reenviar; não assine novamente');});
+    if(automatic) void sendSound();
   };
 
   // pagamentos assinados que ainda não confirmaram: dá para entregar de novo
@@ -609,7 +617,7 @@ export function receiveTab(ctx, refresh, cleanup) {
     stopAll(); receiptSession = null; paired=false;
     const token = ++receiveEpoch;
     panel.set('Preparando recebimento','Aproxime os aparelhos');panel.progress(0);
-    const receiver=makeReceiver({onPacket:accept,autoRepair:true,ignoreSound:()=>codeTx?.isPlaying(),onProgress:p=>panel.progress(p),onState:state=>{if(closed||done||token!==receiveEpoch)return;if(state==='receiving')panel.set('Recebendo dados','Mantenha os aparelhos próximos');if(state==='repairing')panel.set('Recuperando sinal','Não é necessário fazer outro pagamento');if(state==='blocked')panel.set('Permita o microfone','Abra Mais opções para tentar novamente');}});
+    const receiver=makeReceiver({onPacket:accept,autoRepair:true,ignoreSound:()=>codeTx?.isPlaying(),onProgress:p=>panel.progress(p),onState:(state,error)=>{if(closed||done||token!==receiveEpoch)return;if(state==='permission'){panel.media('mic','Solicitando permissão');panel.set('Permita o microfone','Confirme a solicitação do telefone');}if(state==='listening'||state==='receiving')panel.media('mic','Microfone ativo',true);if(state==='receiving')panel.set('Recebendo dados','Mantenha os aparelhos próximos');if(state==='repairing')panel.set('Recuperando sinal','Não é necessário fazer outro pagamento');if(state==='blocked'){panel.media('mic','Microfone indisponível');panel.set('Ative o microfone',error||'Permita o acesso e tente novamente');}}});
     rx=receiver;
     content.replaceChildren(channelOptions(receiver.el));
     const listening=receiver.startListening('normal');
@@ -623,7 +631,7 @@ export function receiveTab(ctx, refresh, cleanup) {
     const hello=session?.hello || encodeReceiveCode(addrs,locator);
     expectedHint=await pairingHint(hello);
     if(closed||done||token!==receiveEpoch)return;
-    codeTx = makeTransmitter(hello, { filename: 'lumen-endereco', preferredProfile:'normal', beforeSound: profile => receiver.startListening(profile) });
+    codeTx = makeTransmitter(hello, { filename: 'lumen-endereco', preferredProfile:'normal', onState:(state,error)=>{if(closed||done||token!==receiveEpoch)return;panel.media('sound',state==='sending'?'Som transmitindo':state==='sent'?'Som transmitido':state==='blocked'?'Som bloqueado':'Preparando som',state==='sending'||state==='sent');if(state==='blocked')panel.set('Ative o som',error||'Toque no botão abaixo');}, beforeSound: profile => receiver.startListening(profile) });
     content.replaceChildren(
       session ? h('p', { class: 'conversation-code' }, `Código: ${session.fingerprint}`) : h('p',{class:'whisper'},'Modo compatível · recibo sem autenticação'),
       h('p',{class:'cue'},'Quem paga deve tocar em Enviar.'),
@@ -632,8 +640,8 @@ export function receiveTab(ctx, refresh, cleanup) {
         h('button', { class: 'link', onclick: stepOther }, 'usar QR como alternativa'),
         h('button', { class: 'link', onclick: () => stepWait(!!session) }, session ? 'modo compatível antigo' : 'tentar sessão segura'))));
     const startDiscovery=()=>{if(closed||done||token!==receiveEpoch||paired)return;discovery?.stop();discovery=new Discovery({emit:()=>codeTx.startSound(),busy:()=>receiver.isBusy()||!!processing,status:state=>{if(closed||done)return;if(state==='broadcast')panel.set('Anunciando sua carteira','Aproxime os aparelhos');if(state==='listening')panel.set('Aguardando pagamento','O outro aparelho pode encontrar você');if(state==='exhausted'||state==='blocked')panel.set('Aguardando conexão','Toque em Tentar novamente se necessário');}});discovery.start();};
-    content.append(h('button',{class:'link',onclick:async()=>{void unlockSound();if(receiver.isBusy()||processing||codeTx?.isPlaying())return;paired=false;if(await receiver.startListening('normal'))startDiscovery();}},'Tentar novamente'));
-    if(await listening)startDiscovery();else if(!closed&&!done&&token===receiveEpoch)panel.set('Permita o microfone','Toque em Tentar novamente');
+    const retry=h('button',{class:'cta',onclick:async()=>{void unlockSound();if(receiver.isBusy()||processing||codeTx?.isPlaying())return;paired=false;await receiver.startListening('normal');startDiscovery();}},svgIcon('sound',18),'Ativar som e microfone');content.append(retry);
+    if(await listening)startDiscovery();else if(!closed&&!done&&token===receiveEpoch){panel.media('mic','Microfone indisponível');startDiscovery();}
   };
 
   const stepOther = () => {
@@ -647,7 +655,7 @@ export function receiveTab(ctx, refresh, cleanup) {
   const success = async (value, txidHex, automaticProfile = null, session = null) => {
     if (done || closed) return;
     done = true;
-    stopAll();panel.progress(1);panel.set('Pagamento recebido','Validado neste aparelho · aguardando a cadeia',true);
+    stopAll();panel.media('mic','Microfone desligado');panel.progress(1);panel.set('Pagamento recebido','Validado neste aparelho · aguardando a cadeia',true);
     const st = h('div', { class: 'pay-state center' });
     const paint = () => {
       const height = chain.txLoc.get(txidHex);
@@ -661,7 +669,7 @@ export function receiveTab(ctx, refresh, cleanup) {
     let ack = encodeAck(fromHexStr(txidHex)), signed = false;
     if (session) { try { ack = await session.receipt(fromHexStr(txidHex)); signed = true; } catch (e) { console.warn('Recibo não assinado:', e.message); } }
     if (closed) return;
-    ackTx = makeTransmitter(ack, { filename: 'lumen-recebido', preferredProfile: automaticProfile });
+    ackTx = makeTransmitter(ack, { filename: 'lumen-recebido', preferredProfile: automaticProfile,onState:s=>panel.media('sound',s==='sending'?'Enviando recibo':s==='sent'?'Recibo transmitido':s==='blocked'?'Som bloqueado':'Preparando som',s==='sending'||s==='sent') });
     content.replaceChildren(h('div', { class: 'received' },
       h('div', { class: 'r-glow' }),
       h('small', {}, 'recebido'),
