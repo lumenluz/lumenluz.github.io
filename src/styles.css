@@ -798,3 +798,6 @@ body.single-return .top .net{font-size:10px}
 .scan-history .product-confirmations{padding:0 0 12px}
 @media(max-height:480px) and (orientation:landscape){.universe-live .universe-wallet{top:66px;max-height:calc(100dvh - 84px);right:12px}.universe-live .universe-mine-state{left:auto;right:24px;transform:none;bottom:84px}}
 @media(prefers-reduced-motion:reduce){.universe-live .universe-wallet{animation:none}}
+
+.universe-live.wallet-open .universe-brand-area .universe-balance,.universe-live.wallet-open .universe-brand-area .universe-eyebrow,.universe-live.wallet-open .universe-pending,.universe-live.wallet-open .universe-backup{visibility:hidden}
+.scan-option{margin:8px 0;background:#171a1dc4;border-radius:16px}.scan-option>summary{padding:14px;cursor:pointer}.scan-option>.panel{margin:0}
