@@ -50,6 +50,8 @@ function singularity(){
 }
 export function universeView(ctx, miner, onNavigate, cleanup){
   const {chain}=ctx;
+  // The previous tab owns its callbacks. Avoid drawing detached home/mining canvases.
+  miner.h={};
   const root=h('section',{class:'universe-live','aria-label':'Universo da cadeia LUMEN'});
   const canvas=h('canvas',{class:'universe-canvas',tabindex:'0','aria-label':'Universo interativo: arraste e use mais ou menos para aproximar'});
   const g=canvas.getContext('2d');
@@ -77,7 +79,10 @@ export function universeView(ctx, miner, onNavigate, cleanup){
   const dust=new Map(),tiles=new Map(),hole=singularity();
   const cached=(map,key,create,max)=>{if(map.has(key))return map.get(key);const v=create(key);map.set(key,v);if(map.size>max)map.delete(map.keys().next().value);return v;};
   const show=b=>{
-    selected=b.id;details.replaceChildren(h('b',{},'Bloco #'+number(b.height)),h('span',{},b.candidate?'Candidato local · ainda não minerado':'Validado na cadeia local'),h('small',{},b.txs+' transações'+(b.hash?' · '+b.hash.slice(0,16)+'…':'')),b.hash?h('button',{class:'universe-link',onclick:()=>onNavigate('cadeia')},'Auditar cadeia ›'):null,h('button',{class:'universe-detail-close','aria-label':'Fechar detalhes',onclick:()=>{selected=null;details.replaceChildren();}},'×'));
+    selected=b.id;
+    const material=surface(192,192);material.className='universe-material';material.setAttribute('aria-hidden','true');
+    material.getContext('2d').drawImage(cached(tiles,b.id,k=>texture(k,b.candidate),24),0,0);
+    details.replaceChildren(material,h('div',{class:'universe-detail-copy'},h('b',{},'Bloco #'+number(b.height)),h('span',{},b.candidate?'Candidato local · ainda não minerado':'Validado na cadeia local'),h('small',{},b.txs+' transações'),b.hash?h('code',{title:b.hash},b.hash):null,b.hash?h('button',{class:'universe-link',onclick:()=>onNavigate('cadeia')},'Auditar cadeia ›'):null),h('button',{class:'universe-detail-close','aria-label':'Fechar detalhes',onclick:()=>{selected=null;details.replaceChildren();}},'×'));
   };
   function refresh(){
     if(disposed||document.hidden)return;
