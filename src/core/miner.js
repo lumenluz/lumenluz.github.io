@@ -52,7 +52,7 @@ const WORKER_URL = (() => {
 export class Miner {
   constructor(chain, wallet, handlers = {}) {
     this.chain = chain; this.wallet = wallet; this.h = handlers;
-    this.workers = []; this.running = false; this.rates = new Map();
+    this.workers = []; this.running = false; this.rates = new Map();this.epoch=0;this.roundEpoch=0;
     // Recomeça o bloco quando a ponta muda OU quando chega um pagamento novo (entra já neste bloco).
     chain.onChange((ev) => { if (this.running && this.template && (ev.type === 'tx' ? this.chain.mempool.has(ev.txidHex) : (ev.type === 'block' || ev.type === 'sync') && this.chain.tipHex !== this.templateTip)) this._round(); });
   }
@@ -61,16 +61,21 @@ export class Miner {
 
   async start({ threads = 2 } = {}) {
     if (this.running) return;
-    this.running = true; this.threads = threads;
+    this.running = true; this.threads = threads;const generation=++this.epoch;
     await this._round();
+    if(!this.running||generation!==this.epoch)return;
     this.refresh = setInterval(() => { if (this.running) this._round(); }, 30_000); // atualiza tempo e mempool
   }
 
   async _round() {
     this._kill();
     if (!this.running) return;
-    const addr = this.addr || (this.addr = await this.wallet.minerAddress());
+    const token=++this.roundEpoch;const generation=this.epoch;
+    const addr=this.addr||await this.wallet.minerAddress();
+    if(!this.running||token!==this.roundEpoch||generation!==this.epoch)return;
+    this.addr=addr;
     const tpl = await this.chain.template(addr, 'LUMEN · minerado na luz');
+    if(!this.running||token!==this.roundEpoch||generation!==this.epoch)return;
     this.template = tpl; this.templateTip = this.chain.tipHex;
     this.h.onTemplate?.(tpl);
     const id = Symbol('round');
@@ -88,7 +93,7 @@ export class Miner {
           const r = await this.chain.addBlock(bytes);
           if (r.status === 'aceito') this.addr = null; // próxima recompensa vai para outra chave
           this.h.onFound?.(r, tpl);
-          if (this.running) this._round();
+          if (this.running&&generation===this.epoch) this._round();
         }
         if (m.type === 'exhausted') this._round();
       };
@@ -101,7 +106,7 @@ export class Miner {
   _kill() { for (const w of this.workers) w.terminate(); this.workers = []; this.rates.clear(); }
 
   stop() {
-    this.running = false; this.roundId = null;
+    this.running = false; this.roundId = null;this.epoch++;this.roundEpoch++;
     clearInterval(this.refresh);
     this._kill();
     this.h.onRate?.(0); this.h.onStop?.();
