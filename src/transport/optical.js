@@ -7,11 +7,12 @@
 // Geração: qrcode-generator (MIT, vendorizado). Leitura: BarcodeDetector nativo quando
 // existe (Chrome/Android), senão jsQR (Apache-2.0, vendorizado). Nenhuma rede envolvida.
 
-import { crc32, u32be, readU32be, concatBytes, toBase64, fromBase64 } from '../core/bytes.js';
+import { crc32, u32be, readU32be, concatBytes, toBase64, fromBase64, bytesEqual } from '../core/bytes.js';
 
 export const CHUNK_BYTES = 110; // v0.4.3: medido numa webcam 720p de foco fixo — quadrados maiores (≈49 módulos)
 
 export function packetToFrames(packet) {
+  if(!(packet instanceof Uint8Array)||!packet.length)throw new Error('Pacote QR vazio ou inválido');
   const total = Math.ceil(packet.length / CHUNK_BYTES);
   if (total > 255) throw new Error('Pacote grande demais para QR animado');
   const crc = u32be(crc32(packet));
@@ -30,14 +31,19 @@ export class FrameAssembler {
   reset() { this.crc = null; this.total = 0; this.parts = new Map(); }
 
   push(text) {
-    if (typeof text !== 'string' || !text.startsWith('LQ:')) return false;
+    if (typeof text !== 'string' || !text.startsWith('LQ:') || text.length > 3+4*Math.ceil((6+CHUNK_BYTES)/3)) return false;
     let raw;
     try { raw = fromBase64(text.slice(3)); } catch { return false; }
     if (raw.length < 7) return false;
     const idx = raw[0], total = raw[1], crc = readU32be(raw, 2);
+    const size=raw.length-6;
+    if(!total||idx>=total||size<1||size>CHUNK_BYTES||(idx<total-1&&size!==CHUNK_BYTES))return false;
     if (crc === this.done) return true; // já recebido: o carrossel continua girando, a tela não volta a contar
     if (crc !== this.crc) { this.reset(); this.crc = crc; this.total = total; }
-    if (!this.parts.has(idx)) this.parts.set(idx, raw.slice(6));
+    if(this.total!==total)return false;
+    const part=raw.slice(6), old=this.parts.get(idx);
+    if(old&&!bytesEqual(old,part))return false;
+    if(!old)this.parts.set(idx,part);
     this.onProgress?.(this.parts.size, this.total);
     if (this.parts.size === this.total) {
       const packet = concatBytes(...Array.from({ length: total }, (_, i) => this.parts.get(i)));
@@ -85,6 +91,7 @@ export class CameraReceiver {
     this.assembler = new FrameAssembler(onPacket, onProgress);
     this.onText = onText;
     this.running = false;
+    this.generation=0;
     this.canvas = document.createElement('canvas');
   }
 
@@ -98,24 +105,29 @@ export class CameraReceiver {
    * ao mesmo tempo (é o que deixa o pagamento chegar sem segundo passo). 'trocar câmera' muda.
    */
   async start(deviceId, facing = 'user') {
+    this.stop();const token=this.generation;
     const video = deviceId
       ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
       : { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } };
-    this.stream = await navigator.mediaDevices.getUserMedia({ video });
-    this.deviceId = this.stream.getVideoTracks()[0]?.getSettings?.().deviceId;
+    const stream=await navigator.mediaDevices.getUserMedia({ video });
+    const check=()=>{if(token!==this.generation){stream.getTracks().forEach(t=>t.stop());throw new Error('Câmera cancelada');}};
+    check();this.stream=stream;
+    try {
+    this.deviceId = stream.getVideoTracks()[0]?.getSettings?.().deviceId;
     // foco contínuo onde o aparelho deixar (celulares Android)
     try { await this.stream.getVideoTracks()[0].applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch { /* ok */ }
-    this.video.srcObject = this.stream;
+    check();this.video.srcObject = stream;
     this.video.setAttribute('playsinline', '');
-    await this.video.play();
+    await this.video.play();check();
     if ('BarcodeDetector' in window) {
       try {
         const formats = await window.BarcodeDetector.getSupportedFormats();
         if (formats.includes('qr_code')) this.detector = new window.BarcodeDetector({ formats: ['qr_code'] });
       } catch { /* usa jsQR */ }
     }
-    this.running = true;
-    this._loop();
+    check();this.running = true;
+    void this._loop(token);
+    }catch(e){if(token===this.generation)this.stop();else stream.getTracks().forEach(t=>t.stop());throw e;}
   }
 
   async _scan() {
@@ -151,11 +163,11 @@ export class CameraReceiver {
     return res?.data || null;
   }
 
-  async _loop() {
-    while (this.running) {
+  async _loop(token) {
+    while (this.running && token===this.generation) {
       try {
         const text = await this._scan();
-        if (text) { this.onText?.(text); this.assembler.push(text); }
+        if (this.running && token===this.generation && text) { this.onText?.(text); this.assembler.push(text); }
       } catch (e) { console.warn(e); }
       // ~10 leituras por segundo no máximo: mais que isso só trava o aparelho (o QR muda 5×/s)
       await new Promise((r) => setTimeout(r, 70));
@@ -163,9 +175,11 @@ export class CameraReceiver {
   }
 
   stop() {
+    this.generation++;
     this.running = false;
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
+    this.video.srcObject=null;
   }
 }
 
@@ -176,6 +190,7 @@ export function packetToText(packet) {
 }
 
 export function textToPacket(text) {
+  if(typeof text!=='string'||text.length>1_400_000)throw new Error('Texto fora do limite');
   const t = text.trim().replace(/^lumen:/i, '');
   const raw = fromBase64(t);
   if (raw.length < 5) throw new Error('Texto curto demais');
