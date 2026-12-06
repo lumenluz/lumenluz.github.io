@@ -109,14 +109,17 @@ export function pinPad({ title, sub = '', onSubmit, keyTarget = window }) {
 }
 
 /** Pede a senha numa folha por cima da tela (para assinar, mostrar a frase, sair). */
-export function askPin(wallet, title) {
+export function askPin(wallet, title, cleanup) {
   return new Promise((resolve) => {
-    const close = (ok) => { pad.destroy(); sheet.classList.remove('open'); setTimeout(() => sheet.remove(), 250); resolve(ok); };
+    let finished=false;
+    const cancel=()=>close(false,true);
+    const close=(ok,immediate=false)=>{if(finished)return;finished=true;cleanup?.delete(cancel);pad.destroy();sheet.classList.remove('open');if(immediate)sheet.remove();else setTimeout(()=>sheet.remove(),250);resolve(ok);};
     const pad = pinPad({ title, onSubmit: async (p) => { if (await wallet.checkPin(p)) { close(true); return true; } return 'senha errada'; } });
     const sheet = h('div', { class: 'sheet', onclick: (e) => { if (e.target === sheet) close(false); } }, h('div', { class: 'sheet-in pin-sheet' }, pad.el,
       h('button', { class: 'link', onclick: () => close(false) }, 'cancelar')));
     document.body.append(sheet);
-    requestAnimationFrame(() => sheet.classList.add('open'));
+    cleanup?.add(cancel);
+    requestAnimationFrame(() => {if(!finished)sheet.classList.add('open');});
   });
 }
 
@@ -296,37 +299,24 @@ export function walletTab(ctx, refresh, cleanup) {
 
 // ================================================================= COFRE (frase e backup)
 
-export function vaultTab(ctx, refresh) {
-  const { wallet } = ctx;
-  if (!wallet.ready) return needWallet();
-  const words = (wallet.phrase || '').split(' ').filter(Boolean);
-  const phrase = h('div', { class: 'phrase blur' }, ...words.map((w, i) => h('span', {}, h('i', {}, i + 1), w)));
-  const reveal = h('button', { class: 'cta', onclick: async () => {
-    if (!(await askPin(wallet, 'senha para mostrar as palavras'))) return;
-    phrase.classList.remove('blur');
-    reveal.replaceWith(done);
-  } }, svgIcon('eye', 18), 'mostrar minhas 9 palavras');
-  const done = h('button', { class: 'cta', onclick: () => { wallet.state.backedUp = true; wallet.save(); toast('frase guardada', 'ok'); go('luz'); } }, svgIcon('check', 18), 'anotei no papel');
-  const more = h('div', { class: 'row center wrap hidden' },
-    h('button', { class: 'icon-btn', title: 'Copiar frase', onclick: async () => { if (await askPin(wallet, 'senha para copiar as palavras')) copyText(wallet.phrase || ''); } }, svgIcon('copy', 18)),
-    h('button', { class: 'icon-btn', title: 'Exportar chaves (backup)', onclick: () => downloadBlob(new Blob([wallet.exportBackup()], { type: 'application/json' }), `lumen-chaves-${Date.now()}.json`) }, svgIcon('download', 18)),
-    h('button', { class: 'icon-btn', title: 'Importar chaves', onclick: async () => {
-      const f = await pickFile('.json,application/json'); if (!f) return;
-      try { wallet.importBackup(await f.text()); toast('chaves restauradas', 'ok'); refresh(); } catch (e) { toast(e.message, 'err'); }
-    } }, svgIcon('upload', 18)),
-  );
-  return h('div', { class: 'screen vault-page' },
-    h('h2', { class: 'title' }, 'cofre'),
-    h('p', { class: 'whisper' }, 'estas 9 palavras recuperam todas as suas moedas em qualquer aparelho · escreva no papel · nunca mostre a ninguém'),
-    phrase,
-    reveal,
-    h('button', { class: 'link', onclick: () => more.classList.toggle('hidden') }, 'mais opções'),
-    more,
-    h('button', { class: 'leave', onclick: async () => {
-      if (!(await askPin(wallet, 'senha para sair da carteira'))) return;
-      if (!confirm('Sair desta carteira apaga as chaves DESTE aparelho. Para voltar, você vai precisar das 9 palavras. Já guardou as 9 palavras?')) return;
-      wallet.wipe(); toast('carteira removida deste aparelho', 'ok'); go('luz');
-    } }, 'sair desta carteira'));
+export function vaultTab(ctx, refresh, cleanup=new Set()) {
+  const {wallet}=ctx;if(!wallet.ready)return needWallet();
+  let closed=false,shown=false;const phrase=h('div',{class:'phrase blur',hidden:true});
+  const hide=()=>{shown=false;phrase.replaceChildren();phrase.hidden=true;phrase.classList.add('blur');reveal.hidden=false;done.hidden=true;};
+  const reveal=h('button',{class:'material-command wallet-key-action','aria-label':'Mostrar frase secreta',title:'Mostrar frase secreta',onclick:async()=>{
+    if(closed||!(await askPin(wallet,'senha para mostrar as palavras',cleanup))||closed||wallet.locked)return;
+    phrase.replaceChildren(...(wallet.phrase||'').split(' ').filter(Boolean).map((w,i)=>h('span',{},h('i',{},i+1),w)));
+    shown=true;phrase.hidden=false;phrase.classList.remove('blur');reveal.hidden=true;done.hidden=false;
+  }},materialIcon('shield',26),h('span',{},'Frase secreta'));
+  const done=h('button',{class:'cta',hidden:true,onclick:()=>{if(!shown)return;wallet.state.backedUp=true;wallet.save();hide();toast('Frase guardada','ok');}},'Anotei no papel');
+  const more=h('details',{class:'wallet-advanced'},h('summary',{'aria-label':'Opções de segurança',title:'Opções de segurança'},materialIcon('menu',22)),
+    h('div',{class:'row center wrap'},
+      h('button',{class:'icon-btn',title:'Copiar frase',onclick:async()=>{if(!closed&&await askPin(wallet,'senha para copiar as palavras',cleanup)&&!closed&&!wallet.locked)copyText(wallet.phrase||'');}},svgIcon('copy',18)),
+      h('button',{class:'icon-btn',title:'Exportar chaves (backup)',onclick:async()=>{if(!closed&&await askPin(wallet,'senha para exportar chaves',cleanup)&&!closed&&!wallet.locked)downloadBlob(new Blob([wallet.exportBackup()],{type:'application/json'}),'lumen-chaves-'+Date.now()+'.json');}},svgIcon('download',18)),
+      h('button',{class:'icon-btn',title:'Importar chaves',onclick:async()=>{const f=await pickFile('.json,application/json');if(!f||closed)return;try{if(!(await askPin(wallet,'senha para importar chaves',cleanup))||closed)return;wallet.importBackup(await f.text());toast('Chaves restauradas','ok');refresh();}catch(e){toast(e.message,'err');}}},svgIcon('upload',18))),
+    h('button',{class:'leave',onclick:async()=>{if(closed||!(await askPin(wallet,'senha para sair da carteira',cleanup))||closed)return;if(!confirm('Sair apaga as chaves DESTE aparelho. Sem as 9 palavras, você pode perder acesso às moedas. Continuar?'))return;wallet.wipe();go('luz');}},'Remover carteira deste aparelho'));
+  cleanup.add(()=>{closed=true;hide();});
+  return h('div',{class:'vault-page wallet-security'},reveal,h('p',{class:'whisper wallet-secret-warning'},'Guarde suas 9 palavras em papel. Nunca compartilhe.'),phrase,done,more);
 }
 
 function onboarding(ctx, refresh) {
@@ -810,6 +800,7 @@ export function chainTab(ctx, refresh, cleanup) {
   let stats = renderStats();
   renderList();
   renderSync();
+  if(ctx.scanBlock){const entry=chain.entries.get(ctx.scanBlock);ctx.scanBlock=null;if(entry)void inspect(entry);}
 
   // PASSAR O LUMEN para quem não tem: QR do endereço (quem tem internet) ou o próprio app como
   // arquivo único, pela folha de compartilhar do aparelho (Quick Share, Bluetooth, AirDrop) —
