@@ -571,3 +571,33 @@ body.product-shell .cosmos{visibility:hidden}
 @media(min-width:800px){.product-shell .home{max-width:720px}.product-actions{gap:12px}.product-tile{min-height:105px}.product-tile b{font-size:14px}}
 @media(max-width:359px){.product-actions{gap:6px}.product-tile b{font-size:11px}.product-tile small{font-size:9px}.product-shell .product-dock .dock-btn span{font-size:9px}}
 @media(prefers-reduced-motion:reduce){.product-shell .enter{animation:none}.product-shell .dock-btn,.product-shell .cta{transition:none}}
+
+
+/* Contextual controls: the universe and wallet remain visible, commands appear on demand. */
+.product-shell .product-actions{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.product-shell .product-tile{min-height:56px;display:flex;justify-content:center;align-items:center;gap:10px;padding:10px 8px;border-radius:28px;background:#17191deb;box-shadow:none}
+.product-shell .product-tile b{font-size:14px}
+.product-shell .product-dock{width:min(330px,calc(100% - 24px));grid-template-columns:repeat(3,minmax(0,1fr));border-radius:28px}
+.product-shell .product-command-menu{min-width:0;position:static}
+.product-shell .product-trigger{cursor:pointer;list-style:none}
+.product-trigger::-webkit-details-marker{display:none}
+.product-command-menu[open] .product-trigger{background:#292821;color:#d7c7a8}
+.product-command-menu[open] .product-trigger .ico{transform:rotate(45deg)}
+.product-command-panel{position:absolute;bottom:calc(100% + 10px);left:0;right:0;display:grid;gap:3px;padding:8px;background:#15171bf7;border:1px solid #d7c7a826;border-radius:23px;box-shadow:0 12px 32px #0008;max-height:calc(100vh - 100px);overflow:auto;overscroll-behavior:contain}
+.product-command-menu:not([open]) .product-command-panel{display:none}
+.product-command{min-height:44px;display:flex;align-items:center;gap:14px;padding:8px 14px;color:#d7c7a8;background:transparent;border:0;border-radius:13px;text-align:left}
+.product-command span:not(.ico){color:#eeede8;font-size:14px}
+.product-command:hover,.product-command:focus-visible{background:#ffffff0b}
+.product-shell .view,.product-shell .view>div,.product-shell .flow,.product-shell .flow>*{min-width:0;max-width:100%}
+.product-shell .flow{grid-template-columns:minmax(0,1fr)}
+.product-shell .tx,.product-shell .rx,.product-shell .tx-body,.product-shell .rx-body,.product-shell .tx-sound{grid-template-columns:minmax(0,1fr);min-width:0;max-width:100%}
+.product-shell .flow .steps{gap:clamp(6px,2vw,18px);flex-wrap:wrap}
+.product-shell .flow .steps span{letter-spacing:.04em;gap:5px}
+.product-shell .modes{flex-wrap:wrap;gap:4px}
+.product-shell .mode{width:clamp(45px,15vw,76px);min-width:0}
+.product-shell .mode span{letter-spacing:0;font-size:10px}
+.product-shell .spectrum,.product-shell .qr,.product-shell .cam{min-width:0;max-width:100%}
+.product-shell .amount-wrap{max-width:100%}
+.product-shell .amount-wrap input.amount{min-width:0;max-width:75%}
+.product-shell .meta,.product-shell .dest,.product-shell .pay-state{overflow-wrap:anywhere}
+@media(max-height:420px){.product-command-panel{max-height:calc(100vh - 90px)}}
