@@ -2,38 +2,29 @@
 import { h, svgIcon } from './ui/dom.js';
 import { logoSVG, Cosmos, celebrate } from './ui/visual.js';
 import { universeView } from './ui/universe.js';
-import {installProductArt,productNav,connectTab,confirmationsTab} from './ui/product-shell.js';
-import { walletTab, sendTab, receiveTab, mineTab, chainTab, vaultTab, getMiner, lockScreen, pinSetup } from './ui/tabs.js';
+import {installProductArt,confirmationsTab} from './ui/product-shell.js';
+import { walletTab, sendTab, receiveTab, chainTab, vaultTab, getMiner, lockScreen, pinSetup } from './ui/tabs.js';
 import { Chain, memoryChainStore } from './core/chain.js';
 import { indexedDbChainStore } from './core/store.js';
 import { KeyWallet, localKeyStore } from './core/keys.js';
 import { NET, fmtLMN } from './core/params.js';
 import { NostrSync } from './transport/nostr.js';
 
-const TABS = [
-  { id: 'luz', label: 'Luz', icon: 'wallet', view: walletTab },
-  { id: 'universo', label: 'Universo', icon: 'chain', view: (ctx,refresh,cleanup)=>universeView(ctx,getMiner(ctx),show,cleanup) },
-  { id: 'enviar', label: 'Enviar', icon: 'send', view: sendTab },
-  { id: 'receber', label: 'Receber', icon: 'receive', view: receiveTab },
-  { id: 'minerar', label: 'Minerar', icon: 'mine', view: mineTab },
-  { id: 'cadeia', label: 'Cadeia', icon: 'audit', view: chainTab },
-  { id: 'cofre', label: 'Cofre', icon: 'vault', view: vaultTab },
-  { id: 'conectar', label: 'Conectar', icon: 'sound', view: connectTab },
-  { id: 'confirmacoes', label: 'Confirmações', icon: 'shield', view: confirmationsTab },
+// Only transfers and technical inspection leave the universe.
+const HOME_ALIASES=new Set(['luz','universo','minerar','cofre','conectar']);
+const fromHash=location.hash.slice(1);
+let current=['enviar','receber','cadeia','confirmacoes'].includes(fromHash)?fromHash:'universo';
+let homeIntent=HOME_ALIASES.has(fromHash)?fromHash:'universo';
+const TABS=[
+  {id:'luz',view:walletTab},
+  {id:'universo',view:(ctx,refresh,cleanup)=>universeView(ctx,getMiner(ctx),show,cleanup,local=>vaultTab(ctx,refresh,local))},
+  {id:'enviar',view:sendTab},{id:'receber',view:receiveTab},
+  {id:'cadeia',view:(ctx,refresh,cleanup)=>{
+    const scan=chainTab(ctx,refresh,cleanup);
+    const history=h('details',{class:'scan-history',open:current==='confirmacoes'},h('summary',{},'Confirmações de transferências'),confirmationsTab(ctx,refresh,cleanup));
+    scan.insertBefore(history,scan.children[2]||null);return scan;
+  }}
 ];
-// Menu ⋯ — o que não é do dia a dia aparece só quando pedido.
-const MENU = [
-  {id:'conectar',label:'conectar carteiras',sub:'escolher envio ou recebimento',icon:'sound'},
-  {id:'confirmacoes',label:'confirmações',sub:'histórico e blocos locais',icon:'shield'},
-  { id: 'universo', label: 'universo', sub: 'explorar blocos reais da cadeia', icon: 'chain' },
-  { id: 'minerar', label: 'mineração', sub: 'velocidade, alvo, blocos achados', icon: 'mine' },
-  { id: 'cadeia', label: 'cadeia', sub: 'blocos, sincronizar, internet, passar o app', icon: 'audit' },
-  { id: 'cofre', label: 'cofre', sub: 'suas 9 palavras, backup, sair', icon: 'vault' },
-  { id: 'trancar', label: 'trancar', sub: 'pede a senha para abrir de novo', icon: 'shield' },
-];
-
-const fromHash = location.hash.slice(1);
-let current = TABS.some((t) => t.id === fromHash) ? fromHash : 'universo';
 const cleanup = new Set();
 const sky = h('canvas', { class: 'cosmos', 'aria-hidden': 'true' });
 const cosmos = new Cosmos(sky);
@@ -41,7 +32,7 @@ const navHost = h('div',{class:'product-nav-host',hidden:true});
 installProductArt();
 const main = h('main', { class: 'view' }, h('div', { class: 'loading' }, h('i'), 'acendendo a cadeia…'));
 const heightEl = h('span', { class: 'net' });
-const menuBtn = h('button', { class: 'menu-btn hidden', title: 'mais', onclick: () => openMenu() }, h('i'), h('i'), h('i'));
+const menuBtn=h('span',{class:'hidden','aria-hidden':'true'});
 const brandBtn = h('button', { class: 'brand', 'aria-label':'Voltar ao universo', onclick: () => show('universo'), html: `${logoSVG(28)}<b>LUMEN</b>` });
 let ctx = null;
 
@@ -52,19 +43,11 @@ document.getElementById('app').append(
     h('div', { class: 'top-r' }, heightEl, menuBtn)),
   main,navHost);
 
-function openMenu() {
-  const close = () => { sheet.classList.remove('open'); setTimeout(() => sheet.remove(), 250); };
-  const sheet = h('div', { class: 'sheet', onclick: (e) => { if (e.target === sheet) close(); } },
-    h('div', { class: 'sheet-in' }, ...MENU.map((it) => h('button', { class: 'sheet-item', onclick: () => { close(); if (it.id === 'trancar') lockNow(); else show(it.id); } },
-      svgIcon(it.icon, 20), h('div', {}, h('b', {}, it.label), h('small', {}, it.sub))))));
-  document.body.append(sheet);
-  requestAnimationFrame(() => sheet.classList.add('open'));
-}
 
 function updateHeader() {
   if (!ctx) return;
   const { chain, wallet } = ctx;
-  menuBtn.classList.toggle('hidden', !(wallet.ready && wallet.protected));
+  menuBtn.classList.add('hidden');
   heightEl.classList.toggle('hidden', !(wallet.ready && wallet.protected));
   const ns = ctx.netStatus;
   const on = ns?.running;
@@ -77,7 +60,7 @@ function updateHeader() {
 function render(animate = false) {
   for (const fn of cleanup) { try { fn(); } catch { /* ok */ } }
   cleanup.clear();
-  document.body.classList.remove('universe-open','product-shell','auth-shell');
+  document.body.classList.remove('universe-open','product-shell','auth-shell','single-return');
   navHost.hidden=true;navHost.replaceChildren();
   const w = ctx.wallet;
   const authorized=w.ready&&w.protected&&!w.locked;
@@ -87,18 +70,21 @@ function render(animate = false) {
   // Trancada: só a senha. Carteira sem senha (nova ou antiga): criar a senha antes de tudo.
   if (w.exists && w.locked) { menuBtn.classList.add('hidden'); heightEl.classList.add('hidden'); main.replaceChildren(h('div', { class: 'enter' }, lockScreen(ctx, () => { current = 'universo'; render(true); }))); return; }
   if (w.ready && !w.protected) { menuBtn.classList.add('hidden'); main.replaceChildren(h('div', { class: 'enter' }, pinSetup(ctx, () => { current = 'universo'; render(true); }))); return; }
-  if(!w.ready || !TABS.some(t=>t.id===current))current='luz';
-  const tab = TABS.find((t) => t.id === current);
+  if(!w.ready)current='luz';else if(current!=='confirmacoes'&&!HOME_ALIASES.has(current)&&!TABS.some(t=>t.id===current))current='universo';
+  if(w.ready&&authorized&&HOME_ALIASES.has(current)){homeIntent=current==='universo'?homeIntent:current;current='universo';}
+  const tab = TABS.find((t) => t.id === (current==='confirmacoes'?'cadeia':current));
   if(current==='universo')document.body.classList.add('universe-open');
-  main.replaceChildren(h('div', { class: animate && current !== 'universo' ? 'enter' : '' }, tab.view(ctx, render, cleanup)));
-  if(w.ready&&w.protected&&current!=='universo'){document.body.classList.add('product-shell');navHost.replaceChildren(productNav(current));navHost.hidden=false;}
+  const view=tab.view(ctx,render,cleanup);
+  main.replaceChildren(h('div',{class:animate&&current!=='universo'?'enter':''},view));
+  if(current==='universo'){view.lumenOpen?.(homeIntent);homeIntent='universo';}
+  else if(w.ready&&w.protected)document.body.classList.add('product-shell','single-return');
   updateHeader();
 }
 
 async function lockNow() {
   if (!ctx?.wallet.protected) return;
   await ctx.wallet.lock();
-  current = 'luz';
+  current = 'luz';homeIntent='universo';
   render(true);
 }
 // Trava automática: 1 min fora da tela ou 5 min sem toque.
@@ -112,6 +98,11 @@ setInterval(() => { if (ctx?.wallet.ready && Date.now() - lastTouch > 5 * 60_000
 
 function show(id) {
   if(id==='trancar'){void lockNow();return;}
+  if(ctx?.wallet.ready&&ctx.wallet.protected&&!ctx.wallet.locked&&HOME_ALIASES.has(id)){
+    const existing=main.querySelector('.universe-live');current='universo';history.replaceState(null,'','#universo');
+    if(existing?.lumenOpen){existing.lumenOpen(id);return;}
+    homeIntent=id;render(true);return;
+  }
   current = id;
   history.replaceState(null, '', `#${id}`);
   render(true);
