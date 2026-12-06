@@ -18,6 +18,7 @@ const server=createServer(async(req,res)=>{try{
 }catch{res.writeHead(404);res.end();}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const url='http://127.0.0.1:'+server.address().port;
+const deadline=setTimeout(()=>{console.error('QA visual/offline exceeded 120 seconds');process.exit(1);},120000);
 const browser=await chromium.launch({headless:true,args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
 const profiles=[
  ['compact',{viewport:{width:320,height:568},isMobile:true,hasTouch:true}],
@@ -31,7 +32,8 @@ try{
   const {defaultBrowserType,...options}=profile;
   const context=await browser.newContext({...options,permissions:['microphone']});
   const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
-  await page.goto(url+'/qa');
+  console.log('Starting visual profile '+name);
+  await page.goto(url+'/qa',{timeout:15000});
   await page.evaluate(async()=>{
     const {sendTab,receiveTab}=await import('/src/ui/tabs.js');
     const cleanup=new Set();
@@ -54,8 +56,9 @@ try{
  }
  const context=await browser.newContext();
  const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto(url+'/dist/index.html');
- await page.evaluate(()=>navigator.serviceWorker.ready);
+ console.log('Starting compiled offline PWA');
+ await page.goto(url+'/dist/index.html',{timeout:15000});
+ await page.waitForFunction(async()=>{const r=await navigator.serviceWorker.getRegistration();return !!r?.active;},{},{timeout:15000});
  await page.waitForFunction(()=>!!navigator.serviceWorker.controller,{},{timeout:15000});
  await context.setOffline(true);
  await page.reload({waitUntil:'domcontentloaded'});
@@ -65,4 +68,4 @@ try{
  assert.deepEqual(errors,[],'PWA uncaught JS errors');
  console.log('✓ compiled PWA: service worker activated and page reloaded offline');
  await context.close();
-}finally{await browser.close();await new Promise(r=>server.close(r));}
+}finally{clearTimeout(deadline);await browser.close();await new Promise(r=>server.close(r));}
