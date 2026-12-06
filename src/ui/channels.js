@@ -8,6 +8,9 @@ import { encodeReceiveCode } from '../core/packets.js';
 import { addressFromText } from '../core/address.js';
 
 const prefs = (() => { try { return JSON.parse(localStorage.getItem('lumen.prefs') || '{}'); } catch { return {}; } })();
+// v0.3.1: Luz (QR) é o canal principal; o som fica para códigos curtos. Migra uma vez.
+if (prefs.v !== 3) { prefs.v = 3; prefs.txMode = 'luz'; prefs.rxMode = 'cam'; try { localStorage.setItem('lumen.prefs', JSON.stringify(prefs)); } catch { /* ok */ } }
+const SOUND_MAX_SECONDS = 40; // acima disso o som falha demais entre aparelhos diferentes
 const savePrefs = () => { try { localStorage.setItem('lumen.prefs', JSON.stringify(prefs)); } catch { /* ok */ } };
 
 const PROFILE_NAMES = { rapido: 'Perto', normal: 'Sala', robusto: 'Rádio · K7' };
@@ -35,7 +38,7 @@ function pills(options, value, onChange) {
 // ------------------------------------------------------------------ TRANSMISSOR
 
 export function makeTransmitter(packet, { filename = 'lumen' } = {}) {
-  let mode = prefs.txMode || 'som';
+  let mode = prefs.txMode || 'luz';
   let profile = prefs.profile || 'rapido';
   let player = null, qr = null;
   const body = h('div', { class: 'tx-body' });
@@ -45,13 +48,17 @@ export function makeTransmitter(packet, { filename = 'lumen' } = {}) {
     const info = h('div', { class: 'meta' });
     const upd = () => {
       const sec = estimateSeconds(packet.length, profile);
-      info.textContent = `${packet.length} B · ${bitrate(profile)} bit/s · ${fmtDuration(sec)}${sec > 45 ? ' · longo para som: prefira Luz' : ''}`;
-      info.classList.toggle('warn', sec > 45);
+      const big = sec > SOUND_MAX_SECONDS;
+      info.textContent = big ? `${packet.length} B · grande demais para som (${fmtDuration(sec)}) · use Luz` : `${packet.length} B · ${fmtDuration(sec)}`;
+      info.classList.toggle('warn', big);
     };
     upd();
     const ring = h('button', { class: 'emit', title: 'Tocar' }, h('i', { class: 'emit-ring' }), h('i', { class: 'emit-core' }, svgIcon('play', 26)));
+    const mark = () => ring.classList.toggle('off', estimateSeconds(packet.length, profile) > SOUND_MAX_SECONDS);
+    mark();
     ring.onclick = async () => {
       if (player) { stopAll(); return; }
+      if (estimateSeconds(packet.length, profile) > SOUND_MAX_SECONDS) { toast('Grande demais para som — use Luz', 'err'); return; }
       try {
         ring.classList.add('live');
         ring.querySelector('.emit-core').replaceChildren(svgIcon('stop', 22));
@@ -64,7 +71,7 @@ export function makeTransmitter(packet, { filename = 'lumen' } = {}) {
     };
     return h('div', { class: 'tx-sound' },
       ring,
-      pills(Object.keys(PROFILES).map((id) => ({ value: id, label: PROFILE_NAMES[id] })), profile, (v) => { profile = v; prefs.profile = v; savePrefs(); upd(); }),
+      pills(Object.keys(PROFILES).map((id) => ({ value: id, label: PROFILE_NAMES[id] })), profile, (v) => { profile = v; prefs.profile = v; savePrefs(); upd(); mark(); }),
       h('div', { class: 'row center' }, info,
         h('button', { class: 'icon-btn', title: 'Baixar áudio .wav (fita, rádio, arquivo)', onclick: () => downloadBlob(packetToWav(packet, profile, { volume: 0.8, repeat: 2 }), `${filename}-${profile}.wav`) }, svgIcon('download', 18))));
   };
@@ -87,7 +94,7 @@ export function makeTransmitter(packet, { filename = 'lumen' } = {}) {
 
   const render = () => { stopAll(); body.replaceChildren(mode === 'som' ? renderSom() : mode === 'luz' ? renderLuz() : renderTexto()); };
   const el = h('div', { class: 'tx' },
-    modes([{ value: 'som', label: 'Som', icon: 'sound' }, { value: 'luz', label: 'Luz', icon: 'light' }, { value: 'texto', label: 'Texto', icon: 'text' }], mode,
+    modes([{ value: 'luz', label: 'Luz', icon: 'light' }, { value: 'som', label: 'Som', icon: 'sound' }, { value: 'texto', label: 'Texto', icon: 'text' }], mode,
       (v) => { mode = v; prefs.txMode = v; savePrefs(); render(); }),
     body);
   render();
@@ -97,7 +104,7 @@ export function makeTransmitter(packet, { filename = 'lumen' } = {}) {
 // ------------------------------------------------------------------ RECEPTOR
 
 export function makeReceiver({ onPacket }) {
-  let mode = prefs.rxMode || 'mic';
+  let mode = prefs.rxMode || 'cam';
   let mic = null, cam = null, spectrum = null;
   const body = h('div', { class: 'rx-body' });
   const status = h('div', { class: 'status' });
@@ -137,6 +144,16 @@ export function makeReceiver({ onPacket }) {
   const renderCam = () => {
     const video = h('video', { class: 'cam', muted: true, playsinline: true });
     const btn = h('button', { class: 'listen cam-btn', title: 'Câmera' }, svgIcon('camera', 24));
+    const swap = h('button', { class: 'cam-swap', title: 'Trocar câmera' }, 'trocar câmera');
+    swap.style.display = 'none';
+    let devId = prefs.camId;
+    swap.onclick = async () => {
+      const list = await CameraReceiver.cameras();
+      if (list.length < 2) return;
+      const i = list.findIndex((d) => d.deviceId === cam?.deviceId);
+      devId = list[(i + 1) % list.length].deviceId; prefs.camId = devId; savePrefs();
+      stopAll(); btn.classList.remove('live'); btn.click();
+    };
     btn.onclick = async () => {
       if (cam) { stopAll(); btn.classList.remove('live'); return; }
       try {
@@ -145,12 +162,15 @@ export function makeReceiver({ onPacket }) {
           onProgress: (n, t) => { setProg(n / t); setStatus(`${n} / ${t}`, 'live'); },
           onPacket: (bytes) => { setProg(1); setStatus('recebido por luz · completo', 'ok'); deliver(bytes, 'luz'); },
         });
-        await cam.start();
+        try { await cam.start(devId); } catch { await cam.start(); } // câmera salva sumiu: volta ao padrão
         btn.classList.add('live');
-        setStatus('procurando luz…', 'live');
-      } catch (e) { cam = null; setStatus(`câmera indisponível · ${e.message}`, 'err'); }
+        setStatus('aponte para o QR do outro aparelho', 'live');
+        swap.style.display = (await CameraReceiver.cameras()).length > 1 ? '' : 'none';
+      } catch (e) { cam = null; btn.classList.remove('live'); setStatus(`toque para ligar a câmera · ${e.message}`, 'warn'); }
     };
-    return h('div', { class: 'cam-wrap' }, video, h('div', { class: 'cam-frame' }), btn);
+    // Liga sozinha (um toque a menos). Se o navegador exigir toque, o botão continua ali.
+    requestAnimationFrame(() => { if (video.isConnected && !cam) btn.click(); });
+    return h('div', {}, h('div', { class: 'cam-wrap' }, video, h('div', { class: 'cam-frame' }), btn), h('div', { class: 'row center' }, swap));
   };
 
   const renderFile = () => {
@@ -189,8 +209,8 @@ export function makeReceiver({ onPacket }) {
 
   const el = h('div', { class: 'rx' },
     modes([
-      { value: 'mic', label: 'Som', icon: 'mic' },
       { value: 'cam', label: 'Luz', icon: 'camera' },
+      { value: 'mic', label: 'Som', icon: 'mic' },
       { value: 'file', label: 'Gravação', icon: 'file' },
       { value: 'text', label: 'Texto', icon: 'text' },
     ], mode, (v) => { mode = v; prefs.rxMode = v; savePrefs(); render(); }),

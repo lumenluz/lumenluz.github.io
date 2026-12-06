@@ -9,7 +9,7 @@
 
 import { crc32, u32be, readU32be, concatBytes, toBase64, fromBase64 } from '../core/bytes.js';
 
-export const CHUNK_BYTES = 300; // v0.2.5: 120 → 300 B por quadro (pagamento grande = 2,5× menos quadros)
+export const CHUNK_BYTES = 200; // v0.3.1: QR menor (≈65 módulos) — webcam de notebook e celular leem com folga
 
 export function packetToFrames(packet) {
   const total = Math.ceil(packet.length / CHUNK_BYTES);
@@ -88,8 +88,19 @@ export class CameraReceiver {
     this.canvas = document.createElement('canvas');
   }
 
-  async start() {
-    this.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } });
+  /** Câmeras disponíveis (depois da primeira permissão os nomes aparecem). */
+  static async cameras() {
+    try { return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput'); } catch { return []; }
+  }
+
+  async start(deviceId) {
+    const video = deviceId
+      ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
+      : { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } };
+    this.stream = await navigator.mediaDevices.getUserMedia({ video });
+    this.deviceId = this.stream.getVideoTracks()[0]?.getSettings?.().deviceId;
+    // foco contínuo onde o aparelho deixar (celulares Android)
+    try { await this.stream.getVideoTracks()[0].applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch { /* ok */ }
     this.video.srcObject = this.stream;
     this.video.setAttribute('playsinline', '');
     await this.video.play();
@@ -112,12 +123,23 @@ export class CameraReceiver {
     }
     // Recorta o quadrado central (onde a moldura pede o QR) em resolução alta, em vez de
     // encolher a imagem inteira: mais pixels por módulo, leitura mais rápida e mais firme.
-    const side = Math.min(v.videoWidth, v.videoHeight);
-    const sx = (v.videoWidth - side) / 2, sy = (v.videoHeight - side) / 2;
-    const w = Math.min(side, 800), h = w;
-    this.canvas.width = w; this.canvas.height = h;
+    // Alterna: quadrado central em alta (QR na moldura) e imagem inteira (QR fora do centro ou
+    // muito perto da câmera).
+    this.flip = !this.flip;
     const g = this.canvas.getContext('2d', { willReadFrequently: true });
-    g.drawImage(v, sx, sy, side, side, 0, 0, w, h);
+    let w, h;
+    if (this.flip) {
+      const side = Math.min(v.videoWidth, v.videoHeight);
+      const sx = (v.videoWidth - side) / 2, sy = (v.videoHeight - side) / 2;
+      w = h = Math.min(side, 800);
+      this.canvas.width = w; this.canvas.height = h;
+      g.drawImage(v, sx, sy, side, side, 0, 0, w, h);
+    } else {
+      const k = Math.min(1, 960 / Math.max(v.videoWidth, v.videoHeight));
+      w = Math.round(v.videoWidth * k); h = Math.round(v.videoHeight * k);
+      this.canvas.width = w; this.canvas.height = h;
+      g.drawImage(v, 0, 0, w, h);
+    }
     const img = g.getImageData(0, 0, w, h);
     const res = window.jsQR(img.data, w, h, { inversionAttempts: 'dontInvert' });
     return res?.data || null;

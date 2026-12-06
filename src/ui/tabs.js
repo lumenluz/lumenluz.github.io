@@ -9,6 +9,7 @@ import { toHex, fromBase64, textDecoder } from '../core/bytes.js';
 import { COIN, fmtLMN, parseLMN, blockReward } from '../core/params.js';
 import { targetZeroBits, compactToTarget } from '../core/block.js';
 import { Miner } from '../core/miner.js';
+import { drawQR } from '../transport/optical.js';
 
 export const burst = (color) => window.dispatchEvent(new CustomEvent('lumen:burst', { detail: color }));
 export const go = (tab) => window.dispatchEvent(new CustomEvent('lumen:go', { detail: tab }));
@@ -544,11 +545,36 @@ export function chainTab(ctx, refresh, cleanup) {
   let stats = renderStats();
   renderList();
   renderSync();
+
+  // PASSAR O LUMEN para quem não tem: QR do endereço (quem tem internet) ou o próprio app como
+  // arquivo único, pela folha de compartilhar do aparelho (Quick Share, Bluetooth, AirDrop) —
+  // funciona offline. Aberto direto do arquivo, o LUMEN roda sem site nenhum.
+  const SITE = 'https://lumenluz.github.io/';
+  const qrSite = h('canvas', { class: 'qr site-qr' });
+  requestAnimationFrame(() => { try { drawQR(qrSite, SITE, 220); } catch { /* sem QR */ } });
+  const shareApp = async () => {
+    try {
+      if (location.protocol === 'file:') { toast('Você abriu o LUMEN de um arquivo: mande esse mesmo arquivo pelo compartilhar do aparelho', 'ok', 7000); return; }
+      const html = await (await fetch('./index.html')).text(); // vem do cache do aparelho, sem internet
+      const file = new File([html], 'LUMEN.html', { type: 'text/html' });
+      if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: 'LUMEN' });
+      else downloadBlob(file, 'LUMEN.html');
+    } catch (e) { if (e.name !== 'AbortError') toast(e.message, 'err'); }
+  };
+  const passBox = h('div', { class: 'panel pass' },
+    h('p', { class: 'cue' }, 'passar o LUMEN para outra pessoa'),
+    h('div', { class: 'pass-row' }, qrSite,
+      h('div', {},
+        h('p', { class: 'whisper' }, 'com internet: a pessoa aponta a câmera e abre'),
+        h('p', { class: 'whisper' }, 'sem internet: mande o app como arquivo (Quick Share, Bluetooth, AirDrop). No computador e no Android abre direto; no iPhone o arquivo não roda'),
+        h('button', { class: 'link', onclick: shareApp }, 'enviar o app como arquivo'))));
+
   return h('div', { class: 'screen chain' },
     h('h2', { class: 'title' }, 'cadeia de luz'),
     stats,
     netBox,
     syncBox,
+    passBox,
     h('div', { class: 'panel' }, h('p', { class: 'cue' }, 'últimos blocos'), list),
     detail);
 }
