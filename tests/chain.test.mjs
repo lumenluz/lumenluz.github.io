@@ -292,11 +292,12 @@ await test('saldo pendente: o troco que já foi gasto não reaparece no total',a
   const P=await device('pending-balance'),Q=await device('pending-balance-peer');await mine(P,5);
   const addr=await Q.wallet.newAddress(),coin=P.wallet.coins(P.chain).spendable[0];
   const totalBefore=P.wallet.balance(P.chain).spendable;
-  const a=await P.wallet.pay(P.chain,addr,coin.value-2*COIN-1000,1000);assert.equal((await P.chain.addTx(a.bytes)).status,'aceita');
+  const a=await P.wallet.pay(P.chain,addr,totalBefore-2*COIN-1000,1000);assert.equal((await P.chain.addTx(a.bytes)).status,'aceita');
   const b=await P.wallet.pay(P.chain,addr,COIN,1000);assert.equal((await P.chain.addTx(b.bytes)).status,'aceita');
   const after=P.wallet.balance(P.chain);
-  assert.equal(after.spendable+after.incoming,totalBefore-(coin.value-2*COIN-1000)-COIN-2000);
+  assert.equal(after.spendable+after.incoming,COIN-1000);
   const spent=P.chain._mempoolSpent();
+  assert.ok([...spent.keys()].some(k=>k.startsWith(a.txidHex+':')),'second payment really spends prior pending change');
   assert.ok(after.coins.incoming.every(u=>!spent.has(u.key)));
 });
 
