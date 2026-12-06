@@ -392,8 +392,9 @@ export function sendTab(ctx, refresh, cleanup) {
   const { chain, wallet } = ctx;
   if (!wallet.ready) return needWallet();
   void unlockSound();
-  let pairPlayer = null, pairTimer = null, pairTask = Promise.resolve(), destRx = null, inTransfer = false;
-  cleanup.add(()=>{clearTimeout(pairTimer);pairPlayer?.stop();});
+  let pairPlayer = null, pairTimer = null, pairRelease = null, pairTask = Promise.resolve(), destRx = null, inTransfer = false, pairEpoch=0;
+  const cancelPair=()=>{pairEpoch++;clearTimeout(pairTimer);pairRelease?.();pairRelease=null;pairPlayer?.stop();pairPlayer=null;pairTask=Promise.resolve();};
+  cleanup.add(cancelPair);
   let dest = null, destLoc = null, destProfile = null, destSession = null, sendClosed = false;
   cleanup.add(() => { sendClosed = true; });
   const root = h('div', { class: 'screen flow' });
@@ -402,21 +403,22 @@ export function sendTab(ctx, refresh, cleanup) {
   root.append(panel.el,content);
 
   const stepDest = () => {
+    cancelPair(); const epoch=pairEpoch;
     destRx?.destroy(); destSession = null; dest = null; destLoc = null; destProfile = null;
     panel.set('Procurando destinatário','Aproxime os aparelhos'); panel.progress(0);
     let paired = false;
     const rx = makeReceiver({
       onState: state => { if(!paired && !sendClosed) panel.set(state==='blocked'?'Permita o microfone':state==='receiving'?'Conectando…':'Procurando destinatário',state==='blocked'?'Abra Mais opções para tentar novamente':'Aproxime os aparelhos'); },
       onPacket: async (bytes, origin, profile) => {
-        if (paired || sendClosed) return;
+        if (paired || sendClosed || epoch!==pairEpoch || isPairingHint(bytes) || isSessionReceipt(bytes)) return;
         const session = isSessionHello(bytes) ? await readReceiptSession(bytes) : null;
         const p = session || decodePacket(bytes);
-        if (paired || sendClosed) return;
+        if (paired || sendClosed || epoch!==pairEpoch) return;
         if (p.type !== PKT.RECEIVE) { toast('isso não é um código de receber', 'err'); return; }
         paired = true; destSession = session;
         dest = p.addrs[0]; destLoc = p.locator?.length ? p.locator : null; destProfile = origin === 'som' ? profile : null; rx.destroy();
         panel.set('Destinatário encontrado','Confira o código antes de pagar',true);panel.progress(1);
-        if(origin==='som') pairTask=(async()=>{try{const hint=await pairingHint(bytes);await new Promise(resolve=>{pairTimer=setTimeout(resolve,1600);});if(sendClosed||destSession!==session||!dest)return;const player=await playPacket(hint,profile||'normal',{volume:0.8});if(sendClosed){player.stop();return;}pairPlayer=player;await player.done;if(pairPlayer===player)pairPlayer=null;}catch{}})();
+        if(origin==='som') pairTask=(async()=>{try{const hint=await pairingHint(bytes);await new Promise(resolve=>{pairRelease=resolve;pairTimer=setTimeout(resolve,1600);});if(sendClosed||epoch!==pairEpoch||!dest)return;pairRelease=null;const player=await playPacket(hint,profile||'normal',{volume:0.8});if(sendClosed||epoch!==pairEpoch){player.stop();return;}pairPlayer=player;await player.done;if(pairPlayer===player)pairPlayer=null;}catch{}})();
         stepValue();
       },
     });
@@ -428,7 +430,9 @@ export function sendTab(ctx, refresh, cleanup) {
   const stepValue = async () => {
     const bal = wallet.balance(chain);
     const avail = bal.spendable + bal.incoming;
+    const epoch=pairEpoch;
     const destText = await addressToText(dest);
+    if(sendClosed||epoch!==pairEpoch||inTransfer)return;
     const input = h('input', { class: 'amount', inputmode: 'decimal', placeholder: '0', autocomplete: 'off' });
     const sign = h('button', { class: 'cta reveal' }, svgIcon('shield', 18), 'assinar e enviar');
     const after = h('div', { class: 'meta' });
@@ -482,19 +486,21 @@ export function sendTab(ctx, refresh, cleanup) {
     const tx = makeTransmitter(encodePayment(pkg.length ? pkg : [bytes], proof.blocks), { filename: 'lumen-pagamento', preferredProfile: destProfile || 'normal', beforeSound: profile => ackRx.startListening(profile), onProgress:p=>panel.progress(p), onState:s=>{if(verified||sendClosed)return;panel.set(s==='sent'?'Aguardando recibo':s==='blocked'?'Pagamento assinado':'Enviando pagamento',s==='blocked'?'Abra Mais opções para reenviar o mesmo pagamento':'Mantenha os aparelhos próximos');} });
     cleanup.add(tx.destroy);
     const state = h('div', { class: 'pay-state' });
-    let arrived = false, verified = false;
-    const ackRx = makeReceiver({ ignoreSound: () => tx.isPlaying(), onRepair: (frame, origin) => { if (origin === 'som' && !verified) void tx.repair(frame).catch(e => toast(e.message, 'err')); }, onPacket: async (ackBytes) => {
+    let arrived = false, verified = false, retryTimer=null, retries=0;
+    cleanup.add(()=>clearTimeout(retryTimer));
+    const waitForReceipt=()=>{clearTimeout(retryTimer);if(sendClosed||verified||arrived)return;retryTimer=setTimeout(()=>{if(sendClosed||verified||arrived)return;if(retries===0&&!tx.isPlaying()&&!ackRx.isBusy()&&proof.complete&&receiptSession&&pkg.reduce((n,b)=>n+b.length,0)+proof.blocks.reduce((n,b)=>n+b.length,0)<1200){retries++;panel.set('Recuperando entrega','Reenviando o mesmo pagamento');void tx.startSound().then(ok=>{if(ok)waitForReceipt();});}else panel.set('Pagamento assinado','Sem recibo ainda · confira o destinatário ou use Mais opções');},60000);};
+    const ackRx = makeReceiver({ ignoreSound: () => tx.isPlaying(), onRepair: (frame, origin) => { if (origin === 'som' && !verified) { clearTimeout(retryTimer);void tx.repair(frame).then(()=>waitForReceipt()).catch(e => {waitForReceipt();toast(e.message, 'err');}); } }, onPacket: async (ackBytes) => {
       try {
         if (isSessionReceipt(ackBytes)) {
           if (receiptSession && !verified && await receiptSession.verify(ackBytes, fromHexStr(txidHex)) && !sendClosed) {
-            verified = true; arrived = true; panel.progress(1);panel.set('Recebimento verificado','Recibo da sessão recebido · liquidação separada',true);paint(); ackRx.destroy();
+            verified = true; arrived = true; clearTimeout(retryTimer);panel.progress(1);panel.set('Recebimento verificado','Recibo da sessão recebido · liquidação separada',true);paint(); ackRx.destroy();
             toast('Recibo da sessão verificado · liquidação depende da cadeia', 'ok');
           }
           return;
         }
         const p = decodePacket(ackBytes);
         if (p.type === PKT.ACK && toHex(p.txid) === txidHex && !arrived) {
-          arrived = true; panel.set('Sinal de recebimento','Recibo sem autenticação · aguarde a cadeia');paint();
+          arrived = true; clearTimeout(retryTimer);panel.set('Sinal de recebimento','Recibo sem autenticação · aguarde a cadeia');paint();
           toast('Sinal de recebimento detectado. Aguardando validação da rede.', 'info');
         }
       } catch { /* pacote não é uma confirmação */ }
@@ -519,7 +525,7 @@ export function sendTab(ctx, refresh, cleanup) {
       h('p', { class: 'conversation-amount' }, `${fmtLMN(value)} LMN`),
       state, channelOptions(tx.el, ackRx.el),
       h('button', { class: 'link', onclick: () => { tx.destroy(); ackRx.destroy(); go('luz'); } }, 'voltar à carteira'));
-    if(automatic) void tx.startSound().then(ok=>{if(!ok&&!sendClosed&&!verified)panel.set('Pagamento assinado','Abra Mais opções para reenviar; não assine novamente');});
+    if(automatic) void tx.startSound().then(ok=>{if(ok)waitForReceipt();if(!ok&&!sendClosed&&!verified)panel.set('Pagamento assinado','Abra Mais opções para reenviar; não assine novamente');});
   };
 
   // pagamentos assinados que ainda não confirmaram: dá para entregar de novo
@@ -556,8 +562,9 @@ export function receiveTab(ctx, refresh, cleanup) {
 
   const accept = async (bytes, origin, profile) => {
     if (done || closed) return;
-    if(isPairingHint(bytes)){if(expectedHint&&matchesPairingHint(bytes,expectedHint)){paired=true;discovery?.stop();panel.set('Destinatário conectado','Aguardando o pagamento');}return;}
+    if(isPairingHint(bytes)){if(origin==='som'&&expectedHint&&matchesPairingHint(bytes,expectedHint)){paired=true;discovery?.stop();panel.set('Conexão encontrada','Aguardando o pagamento');}return;}
     if (isSessionHello(bytes) || isSessionReceipt(bytes)) return;
+    panel.set('Validando pagamento','Conferindo os dados recebidos');
     processing++;
     let r;
     try { r = await handlePacket(ctx, bytes, origin); } finally { processing--; }
@@ -649,15 +656,15 @@ export function receiveTab(ctx, refresh, cleanup) {
       st,
       channelOptions(h('div', { class: 'ack' }, ackTx.el, h('p', { class: 'whisper' }, signed ? 'recibo de sessão · toque para repetir se necessário' : 'sinal de recebimento por som · toque para repetir se necessário'))),
       h('button', { class: 'cta', onclick: () => go('luz') }, 'pronto')));
-    if (automaticProfile) { const reply=async()=>{if(closed)return;panel.set('Pagamento recebido','Enviando recibo ao pagador…',true);const ok=await ackTx?.startSound();if(closed)return;panel.set('Pagamento recebido',ok?'Recibo transmitido · aguarde a cadeia':'Recibo não transmitido · use Mais opções',true);};ackTimer=setTimeout(()=>void reply(),1600); }
+    if (automaticProfile) { let attempt=0;const reply=async()=>{if(closed)return;attempt++;panel.set('Pagamento recebido','Enviando recibo ao pagador…',true);const ok=await ackTx?.startSound();if(closed)return;panel.set('Pagamento recebido',ok?'Recibo transmitido · aguarde a cadeia':'Recibo não transmitido · use Mais opções',true);if(ok&&signed&&attempt===1)ackTimer=setTimeout(()=>void reply(),8000);};ackTimer=setTimeout(()=>void reply(),1600); }
   };
 
   // pagamento que chega pela internet enquanto o código está na tela
   const before = new Set(wallet.history(chain, 50).filter((i) => i.kind === 'recebido').map((i) => i.txid));
   const off = chain.onChange(() => {
-    if (done || closed || processing) return;
+    if (done || closed || processing || paired || rx?.isBusy()) return;
     const fresh = wallet.history(chain, 50).find((i) => i.kind === 'recebido' && !before.has(i.txid));
-    if (fresh) success(fresh.value, fresh.txid);
+    if (fresh && !rx?.isListening()) void success(fresh.value, fresh.txid);
   });
   cleanup.add(off);
 
