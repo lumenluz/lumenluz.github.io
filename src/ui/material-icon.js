@@ -20,7 +20,7 @@ const geometry={
 };
 export function materialIcon(name,size=40){
  const id='lm-metal-'+(++serial),path=geometry[name]||geometry.menu;
- const facets=name===\'mine\'?`<path d="M32 5L56 18L32 32L8 18Z" fill="#e2d6be"/><path d="M8 18L32 32V59L8 45Z" fill="#7b7466"/><path d="M32 32L56 18V45L32 59Z" fill="#423f39"/><path d="M32 5L43 19L32 25L21 19Z" fill="#faf2dd" opacity=".55"/><path d="M32 32L56 18L50 35L32 46Z" fill="#b5a58a" opacity=".55"/>`:name===\'send\'||name===\'receive\'?`<path d="M56 7L37 23L8 48L16 56L42 29L45 42Z" fill="#706b61" opacity=".55"/><path d="M21 20L56 7L34 22Z" fill="#f2e6cd"/>`: \'\';
+ const facets=name==='mine'?`<path d="M32 5L56 18L32 32L8 18Z" fill="#e2d6be"/><path d="M8 18L32 32V59L8 45Z" fill="#7b7466"/><path d="M32 32L56 18V45L32 59Z" fill="#423f39"/><path d="M32 5L43 19L32 25L21 19Z" fill="#faf2dd" opacity=".55"/><path d="M32 32L56 18L50 35L32 46Z" fill="#b5a58a" opacity=".55"/>`:name==='send'||name==='receive'?`<path d="M56 7L37 23L8 48L16 56L42 29L45 42Z" fill="#706b61" opacity=".55"/><path d="M21 20L56 7L34 22Z" fill="#f2e6cd"/>`: '';
  const shape=name==='receive'?'rotate(180 32 32)':'';
  const el=document.createElement('span');el.className='material-glyph';el.setAttribute('aria-hidden','true');
  el.innerHTML=`<svg width="${size}" height="${size}" viewBox="0 0 64 64" fill="none" aria-hidden="true" focusable="false"><defs>
