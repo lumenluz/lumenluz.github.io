@@ -601,3 +601,30 @@ body.product-shell .cosmos{visibility:hidden}
 .product-shell .amount-wrap input.amount{min-width:0;max-width:75%}
 .product-shell .meta,.product-shell .dest,.product-shell .pay-state{overflow-wrap:anywhere}
 @media(max-height:420px){.product-command-panel{max-height:calc(100vh - 90px)}}
+
+
+/* Immersive home — scene occupies the viewport; interface is an overlay, not a frame. */
+.universe-live{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;border:0;border-radius:0;margin:0;padding:0;overflow:hidden}
+.universe-live .universe-canvas{position:absolute;inset:0;width:100%;height:100%;max-width:none;max-height:none;border:0;border-radius:0;object-fit:fill}
+.universe-live .universe-dock{width:min(440px,calc(100% - 24px));gap:4px;background:#111419d9;padding:5px;border-radius:26px}
+.universe-live .universe-dock>button,.universe-live .product-trigger{min-height:46px;display:grid;justify-items:center;align-content:center;gap:4px;font:11px var(--sans);color:#d1c5ad;background:transparent;padding:4px 2px;border-radius:18px}
+.universe-live .product-trigger{width:100%;cursor:pointer;list-style:none}
+.universe-live .product-command-panel{left:auto;right:0;width:min(280px,calc(100vw - 24px));z-index:8;max-height:calc(100dvh - 92px)}
+.universe-live .product-command-menu[open] .product-trigger{background:#2b2a26}
+.universe-live .universe-dock .product-command{display:flex;justify-content:flex-start;align-items:center;gap:12px;padding:8px 14px;text-align:left;width:100%;background:transparent;border-radius:12px}
+.universe-live .universe-dock .product-command:hover{background:#ffffff0b}
+.universe-pending{color:#b6b5ad;font-size:11px;max-width:100%;overflow-wrap:anywhere}
+.universe-pending:empty,.universe-backup[hidden]{display:none}
+.universe-backup{pointer-events:auto;color:#d7c7a8;background:#181b1deb;border:0;border-radius:12px;padding:8px;font-size:11px}
+.universe-live .universe-footer{background:#111419b5;box-shadow:none;border:0}
+.universe-live .universe-detail{z-index:6}
+.product-shell .sky{position:relative;overflow:hidden;min-height:0}
+.product-shell .sky .sky-btn{position:absolute;inset:0;min-width:0;min-height:0;overflow:hidden}
+.product-shell .sky .sky-btn canvas{position:absolute;inset:0;width:100%;height:100%;max-width:100%;max-height:100%;display:block}
+.product-shell .product-actions{position:relative;z-index:2}
+.product-shell #app{padding-bottom:calc(100px + env(safe-area-inset-bottom))}
+.product-shell .screen{min-width:0;grid-template-columns:minmax(0,1fr)}
+.product-shell .screen.duo{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:780px){.product-shell .screen.duo{grid-template-columns:minmax(0,1fr)}}
+@media(max-height:480px) and (orientation:landscape){.universe-live .universe-dock{width:min(350px,calc(100% - 24px))}.universe-live .universe-footer{width:220px}.universe-live .product-command-panel{max-height:calc(100dvh - 90px)}}
+@media(max-width:359px){.universe-live .universe-dock>button,.universe-live .product-trigger{font-size:10px}.universe-pending{font-size:10px}}
