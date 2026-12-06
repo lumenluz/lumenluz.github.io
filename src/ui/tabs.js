@@ -426,6 +426,7 @@ export function receiveTab(ctx, refresh, cleanup) {
     stage.extra.append(retry,h('details',{class:'conversation-options'},h('summary',{},'Outros meios'),h('div',{class:'row center wrap'},
       h('button',{class:'addr',onclick:()=>copyText(text),title:'Copiar endereço','aria-label':'Copiar endereço '+text},svgIcon('copy',18),shortHex(text,8)),
       h('button',{class:'material-command channel-shortcut',onclick:stepOther,title:'Receber por QR','aria-label':'Receber por QR'},materialIcon('light',26)),
+      h('button',{class:'link',onclick:()=>{link?.stop();linkPlayer?.stop();codeTx?.destroy();rx.selectFile();stage.show('manual','Receber gravação','Selecione o áudio do pagamento.',rx.el);}},'Receber gravação'),
       h('button',{class:'link',onclick:()=>{link.stop();linkPlayer?.stop();stage.show('manual','Compartilhar endereço','Atualize os dois aparelhos para conexão automática.',codeTx.el);}},'Mostrar meu código'))));
     const ready=await listening;if(live()){if(ready)link.start();else{stage.show('prepare','Ative o microfone','',rx.el);retry.hidden=false;}}
   };
