@@ -12,7 +12,7 @@ const server=createServer(async(req,res)=>{try{
   res.end(await readFile(file));
 }catch{res.writeHead(404);res.end();}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port;
-const browser=await chromium.launch({headless:true,args:['--use-fake-device-for-media-stream']});
+const browser=await chromium.launch({headless:true,args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
 const deadline=setTimeout(()=>{console.error('universe browser timeout');process.exit(1);},360000);
 try{
  const ctx=await browser.newContext({viewport:{width:1902,height:857},deviceScaleFactor:1,hasTouch:true,isMobile:false,reducedMotion:'no-preference'});
@@ -150,12 +150,18 @@ try{
  assert.deepEqual(errors,[]);
  await ctx.close();
  // Real browser APIs with fake physical input. No claims of air-channel/hardware testing.
+ // Verify the virtual device independently of LUMEN. No mocked getUserMedia success.
+ const probe=await browser.newContext({permissions:['microphone']});
+ const pp=await probe.newPage();await pp.goto(url);
+ const device=await pp.evaluate(async()=>{try{const s=await navigator.mediaDevices.getUserMedia({audio:true});const tracks=s.getAudioTracks();const live=tracks.some(t=>t.readyState==='live');s.getTracks().forEach(t=>t.stop());return {live,count:tracks.length};}catch(e){return {live:false,name:e.name,message:e.message};}});
+ console.log('BROWSER MICROPHONE PREFLIGHT '+JSON.stringify(device));await probe.close();
+ assert.ok(device.live,'Virtual microphone unavailable independently of LUMEN: '+JSON.stringify(device));
  const audio=await browser.newContext({viewport:{width:390,height:844},permissions:['microphone']});
  await audio.addInitScript(()=>{
    localStorage.setItem('lumen.net.v','2');localStorage.setItem('lumen.net.on','0');
-   window.qaMedia={requests:0,tracks:[],played:0};
+   window.qaMedia={requests:0,tracks:[],played:0,errors:[]};
    const real=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-   navigator.mediaDevices.getUserMedia=opts=>{window.qaMedia.requests++;return real(opts).then(s=>{window.qaMedia.tracks.push(...s.getAudioTracks());return s;});};
+   navigator.mediaDevices.getUserMedia=opts=>{window.qaMedia.requests++;return real(opts).then(s=>{window.qaMedia.tracks.push(...s.getAudioTracks());return s;},e=>{window.qaMedia.errors.push({name:e.name,message:e.message,constraint:e.constraint});throw e;});};
    const play=AudioBufferSourceNode.prototype.start;
    AudioBufferSourceNode.prototype.start=function(...args){window.qaMedia.played++;return play.apply(this,args);};
  });
@@ -166,7 +172,7 @@ try{
  await ap.locator('.universe-dock').getByRole('button',{name:'Transferir',exact:true}).click();
  const mediaCheck=async(name,condition)=>{
    try{await ap.waitForFunction(condition,{},{timeout:15000});}
-   catch(e){console.error('AUDIO DIAGNOSTIC '+name+' '+JSON.stringify(await ap.evaluate(()=>({requests:window.qaMedia.requests,played:window.qaMedia.played,tracks:window.qaMedia.tracks.map(t=>({state:t.readyState,muted:t.muted,enabled:t.enabled})),hardware:document.querySelector('.rx-body')?.dataset.micState,status:document.querySelector('.rx .status')?.textContent,secure:isSecureContext,activation:navigator.userActivation?.hasBeenActive,transmit:document.querySelector('.tx .meta')?.textContent}))),ae);await ap.screenshot({path:out+'/FAILED-'+name+'.png',fullPage:true});throw e;}
+   catch(e){console.error('AUDIO DIAGNOSTIC '+name+' '+JSON.stringify(await ap.evaluate(()=>({requests:window.qaMedia.requests,mediaErrors:window.qaMedia.errors,played:window.qaMedia.played,tracks:window.qaMedia.tracks.map(t=>({state:t.readyState,muted:t.muted,enabled:t.enabled})),hardware:document.querySelector('.rx-body')?.dataset.micState,status:document.querySelector('.rx .status')?.textContent,secure:isSecureContext,activation:navigator.userActivation?.hasBeenActive,transmit:document.querySelector('.tx .meta')?.textContent}))),ae);await ap.screenshot({path:out+'/FAILED-'+name+'.png',fullPage:true});throw e;}
  };
  await mediaCheck('send-listening',()=>window.qaMedia.requests===1&&window.qaMedia.tracks.some(t=>t.readyState==='live')&&document.querySelector('.rx-body')?.dataset.micState==='active');
  await ap.screenshot({path:out+'/sound-send-listening.png',fullPage:true});
