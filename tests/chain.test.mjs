@@ -8,7 +8,7 @@ import { NETWORKS, COIN, blockReward } from '../src/core/params.js';
 import { encodeBlock, encodeHeader, hashMeetsTarget, merkleRoot } from '../src/core/block.js';
 import { encodeTx, txidOf, sighash, decodeTx } from '../src/core/tx.js';
 import { wotsSign } from '../src/core/wots.js';
-import { encodeLocator, encodeBlocks, encodeTxPacket, encodePayment, encodeReceiveCode, decodePacket } from '../src/core/packets.js';
+import { encodeLocator, encodeBlocks, encodeTxPacket, encodePayment, encodeReceiveCode, encodeAck, decodePacket } from '../src/core/packets.js';
 import { toHex, fromHex } from '../src/core/bytes.js';
 
 const NET = { ...NETWORKS.teste, powLimitBits: 8, coinbaseMaturity: 3 }; // rápido para teste
@@ -324,6 +324,27 @@ await test('segurança: assinatura corrompida no armazenamento é rejeitada na r
   await store.saveBlock(P.chain.tipHex, block, P.chain.height);
   const restored = await new Chain(store, { net: NET, clock: () => P.now }).init();
   assert.equal(restored.height, P.chain.height - 1);
+});
+
+await test('segurança: transporte rejeita truncamento, campos falsos e bytes excedentes', async () => {
+  const packets = [
+    encodeLocator([new Uint8Array(8)]),
+    encodeAck(new Uint8Array(32)),
+    encodeBlocks([A.chain.entryAt(1).bytes]),
+    encodePayment([payTx]),
+    encodePayment([payTx], [A.chain.entryAt(1).bytes]),
+  ];
+  for (const p of packets) {
+    assert.doesNotThrow(() => decodePacket(p));
+    for (let i = 0; i < p.length; i++) assert.throws(() => decodePacket(p.slice(0, i)));
+    const trailing = new Uint8Array(p.length + 1); trailing.set(p);
+    assert.throws(() => decodePacket(trailing));
+  }
+  const receive = encodeReceiveCode([new Uint8Array(20)], [new Uint8Array(8)]);
+  assert.equal(decodePacket(receive).locator.length, 1);
+  assert.throws(() => decodePacket(receive.slice(0, -1)));
+  assert.throws(() => decodePacket(Uint8Array.of(76, 77, 2, 2, 0)));
+  assert.throws(() => decodePacket(Uint8Array.of(76, 77, 2, 18, 255, 255)));
 });
 
 console.log(`\n${passed} testes passaram.`);
