@@ -1,3 +1,4 @@
+import {handlePacket} from '../transport/delivery.js';
 import {materialIcon} from './material-icon.js';
 import {productActions} from './product-shell.js';
 // LUMEN v0.2 — as cinco telas sobre a Cadeia de Luz. Pouca palavra, dado preciso.
@@ -75,25 +76,7 @@ function needWallet() {
 }
 
 /** Trata qualquer pacote que chegue por som/luz/texto/arquivo. */
-export async function handlePacket(ctx, bytes, origin) {
-  const { chain } = ctx;
-  const p = decodePacket(bytes);
-  if (p.type === PKT.TX || p.type === PKT.PAYMENT) {
-    // dependências não confirmadas primeiro (troco de pagamentos anteriores), o pagamento por último
-    // blocos que este aparelho não tinha (moedas mineradas offline por quem pagou) — conferidos um a um
-    if (p.blocks?.length) await chain.importBlocks(p.blocks);
-    for (const dep of (p.txs || []).slice(0, -1)) await chain.addTx(dep);
-    const r = await chain.addTx(p.tx);
-    let outputs = [];
-    try { outputs = decodeTx(p.tx).tx.outputs; } catch { /* inválida: o status já diz */ }
-    return { kind: 'tx', outputs, ...r };
-  }
-  if (p.type === PKT.BLOCKS) {
-    const c = await chain.importBlocks(p.blocks);
-    return { kind: 'blocks', counts: c };
-  }
-  return { kind: p.type === PKT.RECEIVE ? 'code' : p.type === PKT.LOCATOR ? 'locator' : 'other', packet: p, origin };
-}
+export 
 
 // ================================================================= SENHA
 
@@ -434,6 +417,7 @@ export function sendTab(ctx, refresh, cleanup) {
         sign.classList.add('busy'); sign.replaceChildren(h('i', { class: 'spinner' }), 'assinando');
         const { bytes, txidHex } = await wallet.pay(chain, dest, v, FEE);
         signed=true;
+        const saved=wallet.state.sent.find(x=>x.txidHex===txidHex);if(saved&&destLoc){saved.locator=destLoc.map(toHex);wallet.save();}
         const result=await chain.addTx(bytes);
         if(!['aceita','duplicada','confirmada'].includes(result.status))throw Error(result.reason||'Pagamento assinado ainda não aceito');
         if(!closed)transmit(bytes, v, txidHex, destOrigin==='som');
@@ -496,7 +480,7 @@ export function sendTab(ctx, refresh, cleanup) {
     if (!sent.length) return '';
     return h('div', { class: 'ledger-mini' }, h('p', { class: 'whisper' }, 'esperando entrega'), ...sent.map((s) =>
       h('div', { class: 'lm-row' }, h('b', {}, `−${fmtLMN(s.amount)}`), h('span', {}, fmtTime(s.t)),
-        h('button', { class: 'link', onclick: () => transmit(fromBase64(s.bytes), s.amount, s.txidHex) }, 'entregar de novo'))));
+        h('button', { class: 'link', onclick: () => {destLoc=s.locator?.map(fromHexStr)||null;transmit(fromBase64(s.bytes), s.amount, s.txidHex,true);} }, 'entregar de novo'))));
   };
 
   stepDest();
