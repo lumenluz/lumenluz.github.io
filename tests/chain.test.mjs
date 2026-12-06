@@ -8,7 +8,7 @@ import { NETWORKS, COIN, blockReward } from '../src/core/params.js';
 import { encodeBlock, encodeHeader, hashMeetsTarget, merkleRoot } from '../src/core/block.js';
 import { encodeTx, txidOf, sighash, decodeTx } from '../src/core/tx.js';
 import { wotsSign } from '../src/core/wots.js';
-import { encodeLocator, encodeBlocks, encodeTxPacket, encodePayment, decodePacket } from '../src/core/packets.js';
+import { encodeLocator, encodeBlocks, encodeTxPacket, encodePayment, encodeReceiveCode, decodePacket } from '../src/core/packets.js';
 import { toHex, fromHex } from '../src/core/bytes.js';
 
 const NET = { ...NETWORKS.teste, powLimitBits: 8, coinbaseMaturity: 3 }; // rápido para teste
@@ -235,6 +235,38 @@ await test('pagamento por luz leva junto o troco ainda não confirmado (bug "nã
   assert.equal(r.status, 'aceita', r.reason);
   assert.equal(r.txidHex, second.txidHex);
   void before;
+});
+
+await test('MODO AVIÃO: moedas mineradas offline — o pagamento leva a prova e confirma', async () => {
+  // P minera sozinho, sem nunca ter falado com Q. Q mostra o código (com o ponto da cadeia dele),
+  // P paga levando os blocos que faltam a Q, Q confere, minera e confirma; P sincroniza e vê.
+  const P = await device('P2', 0);
+  const Q = await device('Q2', 0);
+  await mine(P, NET.coinbaseMaturity + 3);
+  const code = decodePacket(encodeReceiveCode((await Q.wallet.receiveAddresses(Q.chain, 1)), Q.chain.locator(4)));
+  assert.ok(code.locator.length >= 1, 'código leva o ponto da cadeia');
+  const { bytes, txidHex } = await P.wallet.pay(P.chain, code.addrs[0], 5 * COIN, 10_000);
+  await P.chain.addTx(bytes);
+  // sem a prova: pendente (o bug relatado)
+  const sem = decodePacket(encodePayment(P.chain.packageFor(txidHex)));
+  assert.equal((await Q.chain.addTx(sem.tx)).status, 'pendente');
+  Q.chain.pendingTx.clear();
+  // com a prova
+  const proof = P.chain.blocksAfterLocator(code.locator, 24_000);
+  assert.ok(proof.complete && proof.blocks.length === P.chain.height, `prova completa (${proof.blocks.length} blocos)`);
+  const pkt = decodePacket(encodePayment(P.chain.packageFor(txidHex), proof.blocks));
+  await Q.chain.importBlocks(pkt.blocks);
+  for (const dep of pkt.txs.slice(0, -1)) await Q.chain.addTx(dep);
+  const r = await Q.chain.addTx(pkt.tx);
+  assert.equal(r.status, 'aceita', r.reason);
+  assert.equal(Q.wallet.balance(Q.chain).incoming, 5 * COIN);
+  Q.now = P.now;
+  await mine(Q, 1);
+  assert.equal(Q.chain.txLoc.has(txidHex), true, 'confirmado na cadeia de quem recebeu');
+  assert.equal(Q.wallet.balance(Q.chain).spendable, 5 * COIN);
+  await sync(Q, P);
+  assert.equal(P.chain.tipHex, Q.chain.tipHex, 'quem pagou recebe o bloco ao sincronizar');
+  assert.equal(P.chain.txLoc.has(txidHex), true, 'quem pagou vê confirmado');
 });
 
 console.log(`\n${passed} testes passaram.`);

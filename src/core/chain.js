@@ -432,12 +432,12 @@ export class Chain {
   // ------------------------------------------------------------ sincronização
 
   /** "Meu ponto": hashes (8 bytes) da cadeia em alturas h, h-1, h-2, h-4, h-8… 0. */
-  locator() {
+  locator(dense = 10) {
     const out = [];
     let h = this.height, step = 1;
     while (h > 0) {
       out.push(fromHex(this.best[h]).slice(0, 8));
-      if (out.length >= 10) step *= 2;
+      if (out.length >= dense) step *= 2;
       h -= step;
     }
     out.push(fromHex(this.best[0]).slice(0, 8));

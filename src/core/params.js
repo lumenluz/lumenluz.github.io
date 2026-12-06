@@ -41,7 +41,8 @@ export function fmtLMN(fotons, decimals = 8) {
   const v = Math.abs(fotons);
   const int = Math.floor(v / COIN), frac = v % COIN;
   let s = int.toLocaleString('pt-BR');
-  if (frac) s += ',' + String(frac).padStart(8, '0').slice(0, decimals).replace(/0+$/, '');
+  const f = frac ? String(frac).padStart(8, '0').slice(0, decimals).replace(/0+$/, '') : '';
+  if (f) s += ',' + f; // nunca "105," quando as casas mostradas são zero
   return (neg ? '−' : '') + s;
 }
 

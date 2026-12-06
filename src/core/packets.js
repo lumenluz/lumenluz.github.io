@@ -1,23 +1,30 @@
 // LUMEN — pacotes que viajam por som, luz, texto ou arquivo.
 //   "LM" | versão u8 (=2) | tipo u8 | corpo
-//   tipo 2    CÓDIGO DE RECEBER: n u8 | endereços (20 B cada)
+//   tipo 2    CÓDIGO DE RECEBER: n u8 | endereços (20 B cada) [| m u8 | ponto da cadeia de quem recebe (8 B cada)]
 //   tipo 0x10 TRANSAÇÃO:         bytes da transação
 //   tipo 0x11 MEU PONTO:         n u8 | hashes truncados (8 B cada) — pedido de sincronização
 //   tipo 0x12 BLOCOS:            n u16 | (tamanho u32 | bloco) × n
 //   tipo 0x13 PAGAMENTO:         n u8 | (tamanho u16 | transação) × n — dependências primeiro, o pagamento por último
+//   tipo 0x14 PAGAMENTO+PROVA:   nb u16 | (tamanho u32 | bloco) × nb | depois igual ao 0x13 — leva os blocos que quem
+//                                recebe ainda não tem (moedas mineradas offline), para conferir sem internet
 
 import { concatBytes, u16be, readU16be, u32be, readU32be } from './bytes.js';
 
 export const PACKET_VERSION = 2;
-export const PKT = { RECEIVE: 2, TX: 0x10, LOCATOR: 0x11, BLOCKS: 0x12, PAYMENT: 0x13 };
+export const PKT = { RECEIVE: 2, TX: 0x10, LOCATOR: 0x11, BLOCKS: 0x12, PAYMENT: 0x13, PAYMENT_PROOF: 0x14 };
 
 const head = (type) => Uint8Array.of(0x4c, 0x4d, PACKET_VERSION, type);
 
-export function encodeReceiveCode(addrs) { return concatBytes(head(PKT.RECEIVE), Uint8Array.of(addrs.length), ...addrs); }
+export function encodeReceiveCode(addrs, locator = []) {
+  const loc = locator.slice(0, 255);
+  return concatBytes(head(PKT.RECEIVE), Uint8Array.of(addrs.length), ...addrs, ...(loc.length ? [Uint8Array.of(loc.length), ...loc] : []));
+}
 export function encodeTxPacket(txBytes) { return concatBytes(head(PKT.TX), txBytes); }
-export function encodePayment(txs) {
+export function encodePayment(txs, blocks = []) {
   if (!txs.length || txs.length > 255) throw new Error('Pacote de pagamento inválido');
-  return concatBytes(head(PKT.PAYMENT), Uint8Array.of(txs.length), ...txs.flatMap((t) => [u16be(t.length), t]));
+  const body = [Uint8Array.of(txs.length), ...txs.flatMap((t) => [u16be(t.length), t])];
+  if (!blocks.length) return concatBytes(head(PKT.PAYMENT), ...body);
+  return concatBytes(head(PKT.PAYMENT_PROOF), u16be(blocks.length), ...blocks.flatMap((b) => [u32be(b.length), b]), ...body);
 }
 export function encodeLocator(hashes) { return concatBytes(head(PKT.LOCATOR), Uint8Array.of(hashes.length), ...hashes); }
 export function encodeBlocks(blocks) {
@@ -35,12 +42,29 @@ export function decodePacket(u8) {
     const addrs = [];
     for (let i = 0; i < n; i++) addrs.push(body.slice(1 + i * 20, 21 + i * 20));
     if (addrs.some((a) => a.length !== 20)) throw new Error('Código de recebimento truncado');
-    return { type, addrs };
+    let off = 1 + n * 20;
+    const locator = [];
+    if (off < body.length) {
+      const m = body[off++];
+      for (let i = 0; i < m; i++) { const hsh = body.slice(off, off + 8); off += 8; if (hsh.length === 8) locator.push(hsh); }
+    }
+    return { type, addrs, locator };
   }
   if (type === PKT.TX) return { type, tx: body.slice() };
-  if (type === PKT.PAYMENT) {
-    const n = body[0];
-    let off = 1;
+  if (type === PKT.PAYMENT || type === PKT.PAYMENT_PROOF) {
+    let off = 0;
+    const blocks = [];
+    if (type === PKT.PAYMENT_PROOF) {
+      if (body.length < 2) throw new Error('Pagamento truncado');
+      const nb = readU16be(body, 0); off = 2;
+      for (let i = 0; i < nb; i++) {
+        if (off + 4 > body.length) throw new Error('Pagamento truncado');
+        const len = readU32be(body, off); off += 4;
+        if (off + len > body.length) throw new Error('Pagamento truncado');
+        blocks.push(body.slice(off, off + len)); off += len;
+      }
+    }
+    const n = body[off++];
     const txs = [];
     for (let i = 0; i < n; i++) {
       if (off + 2 > body.length) throw new Error('Pagamento truncado');
@@ -49,7 +73,7 @@ export function decodePacket(u8) {
       txs.push(body.slice(off, off + len)); off += len;
     }
     if (!txs.length) throw new Error('Pagamento vazio');
-    return { type, txs, tx: txs[txs.length - 1] };
+    return { type: PKT.PAYMENT, txs, tx: txs[txs.length - 1], blocks };
   }
   if (type === PKT.LOCATOR) {
     const n = body[0];

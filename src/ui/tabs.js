@@ -40,6 +40,8 @@ export async function handlePacket(ctx, bytes, origin) {
   const p = decodePacket(bytes);
   if (p.type === PKT.TX || p.type === PKT.PAYMENT) {
     // dependências não confirmadas primeiro (troco de pagamentos anteriores), o pagamento por último
+    // blocos que este aparelho não tinha (moedas mineradas offline por quem pagou) — conferidos um a um
+    if (p.blocks?.length) await chain.importBlocks(p.blocks);
     for (const dep of (p.txs || []).slice(0, -1)) await chain.addTx(dep);
     const r = await chain.addTx(p.tx);
     let outputs = [];
@@ -176,7 +178,7 @@ function onboarding(ctx, refresh) {
 export function sendTab(ctx, refresh, cleanup) {
   const { chain, wallet } = ctx;
   if (!wallet.ready) return needWallet();
-  let dest = null;
+  let dest = null, destLoc = null;
   const root = h('div', { class: 'screen' });
   const labels = ['destino', 'valor', 'emitir'];
 
@@ -185,7 +187,7 @@ export function sendTab(ctx, refresh, cleanup) {
       onPacket: async (bytes) => {
         const p = decodePacket(bytes);
         if (p.type !== PKT.RECEIVE) { toast('isso não é um código de recebimento', 'err'); return; }
-        dest = p.addrs[0]; rx.destroy(); stepValue();
+        dest = p.addrs[0]; destLoc = p.locator?.length ? p.locator : null; rx.destroy(); stepValue();
       },
     });
     cleanup.add(rx.destroy);
@@ -232,7 +234,10 @@ export function sendTab(ctx, refresh, cleanup) {
 
   const transmit = (bytes, value, txidHex) => {
     const pkg = txidHex ? chain.packageFor(txidHex) : [];
-    const tx = makeTransmitter(encodePayment(pkg.length ? pkg : [bytes]), { filename: 'lumen-pagamento' });
+    // Sem internet, quem recebe pode não ter os blocos das moedas que você gasta: o pagamento
+    // leva junto os blocos que faltam a ele (sabemos quais pelo ponto que veio no código de receber).
+    const proof = destLoc ? chain.blocksAfterLocator(destLoc, 24_000) : { blocks: [], complete: true };
+    const tx = makeTransmitter(encodePayment(pkg.length ? pkg : [bytes], proof.blocks), { filename: 'lumen-pagamento' });
     cleanup.add(tx.destroy);
     // Estado honesto: assinar não é entregar. Só diz "na internet" depois que um relay confirmou.
     const state = h('div', { class: 'pay-state' });
@@ -243,6 +248,9 @@ export function sendTab(ctx, refresh, cleanup) {
       const online = st?.running && st.connected > 0;
       state.replaceChildren(
         h('div', {}, h('i', { class: 'ok' }), 'assinado neste aparelho'),
+        proof.blocks.length ? h('div', {}, h('i', { class: proof.complete ? 'ok' : 'off' }), proof.complete
+          ? `leva ${proof.blocks.length} ${proof.blocks.length === 1 ? 'bloco' : 'blocos'} que quem recebe não tinha`
+          : 'quem recebe está muito atrás: sincronize em Cadeia antes de pagar') : null,
         h('div', {}, h('i', { class: pub ? 'ok' : online ? 'wait' : 'off' }),
           pub ? 'publicado na internet' : online ? 'publicando na internet…' : 'sem internet · entregue por som, luz ou texto'),
         h('div', {}, h('i', { class: height !== undefined ? 'ok' : 'wait' }),
@@ -288,7 +296,7 @@ export function receiveTab(ctx, refresh, cleanup) {
     const addrs = await wallet.receiveAddresses(chain, 1);
     const text = await addressToText(addrs[0]);
     codeTx?.destroy();
-    codeTx = makeTransmitter(encodeReceiveCode(addrs), { filename: 'lumen-endereco' });
+    codeTx = makeTransmitter(encodeReceiveCode(addrs, chain.locator(4)), { filename: 'lumen-endereco' });
     cleanup.add(codeTx.destroy);
     codeBox.replaceChildren(h('p', { class: 'cue' }, h('span', { class: 'num' }, '1'), 'mostre seu endereço'), codeTx.el,
       h('button', { class: 'addr', onclick: () => copyText(text), title: 'copiar' }, text));
