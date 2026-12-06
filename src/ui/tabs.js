@@ -365,7 +365,7 @@ function onboarding(ctx, refresh) {
     h('h1', { class: 'wordmark' }, 'LUMEN'),
     h('p', { class: 'tagline' }, 'dinheiro feito de luz'),
     ignite,
-    h('p', { class: 'promise' }, 'funciona sem internet · sem banco · à prova de computador quântico'),
+    h('p', { class: 'promise' }, 'rede de teste · sem internet · criptografia experimental'),
     h('button', { class: 'link', onclick: () => restore.classList.toggle('hidden') }, 'já tenho uma carteira'),
     restore);
   return root;
@@ -408,16 +408,22 @@ export function sendTab(ctx, refresh, cleanup) {
     };
     input.oninput = upd;
     const quick = (v, label) => h('button', { class: 'pill-b', onclick: () => { input.value = fmtLMN(v).replace(/\./g, ''); upd(); } }, label || fmtLMN(v));
+    let authorizing = false;
     sign.onclick = async () => {
+      if (authorizing) return;
       const v = read();
       if (!(v > 0 && v + FEE <= avail)) return;
-      if (!(await askPin(wallet, `assinar ${fmtLMN(v)} LMN`))) return;
-      sign.classList.add('busy'); sign.replaceChildren(h('i', { class: 'spinner' }), 'assinando');
+      authorizing = true; sign.disabled = true;
       try {
+        if (!(await askPin(wallet, `assinar ${fmtLMN(v)} LMN`))) return;
+        sign.classList.add('busy'); sign.replaceChildren(h('i', { class: 'spinner' }), 'assinando');
         const { bytes, txidHex } = await wallet.pay(chain, dest, v, FEE);
-        await chain.addTx(bytes);
+        const result = await chain.addTx(bytes);
+        if (!['aceita', 'duplicada', 'confirmada'].includes(result.status)) throw new Error(result.reason || 'Pagamento ainda não validado');
         transmit(bytes, v, txidHex);
-      } catch (e) { toast(e.message, 'err'); sign.classList.remove('busy'); sign.replaceChildren(svgIcon('shield', 18), 'assinar'); }
+      } catch (e) { toast(e.message, 'err'); } finally {
+        authorizing = false; sign.disabled = false; sign.classList.remove('busy'); sign.replaceChildren(svgIcon('shield', 18), 'assinar');
+      }
     };
     upd();
     root.replaceChildren(steps(1, labels),
@@ -444,7 +450,7 @@ export function sendTab(ctx, refresh, cleanup) {
         const p = decodePacket(ackBytes);
         if (p.type === PKT.ACK && toHex(p.txid) === txidHex && !arrived) {
           arrived = true; ackRx.destroy(); paint();
-          celebrate({ kind: 'enviado', amount: fmtLMN(value), title: 'recebido por som', proof: 'confirmação acústica da outra carteira' });
+          toast('Sinal de recebimento detectado. Aguardando validação da rede.', 'info');
         }
       } catch { /* pacote não é uma confirmação */ }
     } });
@@ -457,7 +463,7 @@ export function sendTab(ctx, refresh, cleanup) {
       state.replaceChildren(
         h('div', {}, h('i', { class: 'ok' }), 'assinado'),
         !proof.complete ? h('div', {}, h('i', { class: 'off' }), 'quem recebe está muito atrás: sincronize antes (menu ⋯ → cadeia)') : '',
-        h('div', {}, h('i', { class: arrived ? 'ok' : 'wait' }), arrived ? 'recebido pela outra carteira' : 'aguardando confirmação por som…'),
+        h('div', {}, h('i', { class: arrived ? 'ok' : 'wait' }), arrived ? 'sinal de recebimento · não autenticado' : 'aguardando sinal por som…'),
         pub || online ? h('div', {}, h('i', { class: pub ? 'ok' : 'wait' }), pub ? 'na internet' : 'publicando…') : '',
         h('div', {}, h('i', { class: height !== undefined ? 'ok' : 'wait' }), height !== undefined ? `confirmado · bloco #${n(height)}` : 'confirmando…'));
     };
@@ -499,6 +505,7 @@ export function receiveTab(ctx, refresh, cleanup) {
   const accept = async (bytes, origin) => {
     if (done) return;
     const r = await handlePacket(ctx, bytes, origin);
+    if (done) return;
     if (r.kind === 'code') { toast('código de recebimento detectado · use Enviar no outro aparelho', 'info'); return; }
     if (r.kind === 'blocks') { toast(`blocos: ${Object.entries(r.counts).map(([k, v]) => `${v} ${k}`).join(' · ')}`, 'ok'); return; }
     if (r.kind !== 'tx') return;
@@ -539,14 +546,15 @@ export function receiveTab(ctx, refresh, cleanup) {
 
   // sucesso: o valor, a prova, a confirmação ao vivo — e o "recebido" pela luz para quem pagou
   const success = (value, txidHex) => {
+    if (done) return;
     done = true;
     stopAll();
     const st = h('div', { class: 'pay-state center' });
     const paint = () => {
       const height = chain.txLoc.get(txidHex);
       st.replaceChildren(
-        h('div', {}, h('i', { class: 'ok' }), 'assinatura pós-quântica verificada'),
-        h('div', {}, h('i', { class: height !== undefined ? 'ok' : 'wait' }), height !== undefined ? `confirmado · bloco #${n(height)}` : 'confirmando…'));
+        h('div', {}, h('i', { class: 'ok' }), 'assinatura verificada localmente'),
+        h('div', {}, h('i', { class: height !== undefined ? 'ok' : 'wait' }), height !== undefined ? `incluído · bloco #${n(height)}` : chain.mempool.has(txidHex) ? 'recebido · aguardando bloco' : 'pagamento precisa ser reconciliado'));
     };
     paint();
     const iv = setInterval(paint, 1200);
