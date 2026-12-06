@@ -43,7 +43,7 @@ function pills(options, value, onChange) {
 
 // ------------------------------------------------------------------ TRANSMISSOR
 
-export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, guided=false, initialProfile, maxRepairs=4 } = {}) {
+export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, guided=false, initialProfile, maxRepairs=4, onRequestSound } = {}) {
   let mode = 'som';
   let profile = PROFILES[initialProfile]?initialProfile:PROFILES[prefs.profile] ? prefs.profile : 'normal';
   let player = null, qr = null, epoch=0, playing=false, startSound=null, destroyed=false, transfer=null, repairRounds=0;
@@ -90,7 +90,7 @@ export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, g
       }catch(e){if(token===epoch){info.textContent=e.message;toast(e.message,'err');}return false;}
       finally{if(token===epoch){playing=false;player=null;ring.classList.remove('live');ring.querySelector('.emit-core').replaceChildren(svgIcon('play',26));onState?.(result?'sent':'interrupted');}}
     };
-    ring.onclick=()=>{if(playing){stopAll();ring.classList.remove('live');ring.querySelector('.emit-core').replaceChildren(svgIcon('play',26));info.textContent='Transmissão interrompida';onState?.('interrupted');}else void startSound();};
+    ring.onclick=()=>{if(playing){stopAll();ring.classList.remove('live');ring.querySelector('.emit-core').replaceChildren(svgIcon('play',26));info.textContent='Transmissão interrompida';onState?.('interrupted');}else if(onRequestSound)onRequestSound();else void startSound();};
     return h('div', { class: 'tx-sound' },
       ring,
       profilesPanel(pills(Object.keys(PROFILES).map((id) => ({ value: id, label: PROFILE_NAMES[id] })), profile, (v) => { stopAll();profile = v; prefs.profile = v; savePrefs(); upd(); mark(); })),
