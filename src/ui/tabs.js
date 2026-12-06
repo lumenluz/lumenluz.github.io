@@ -1,3 +1,4 @@
+import {productActions} from './product-shell.js';
 // LUMEN v0.2 — as cinco telas sobre a Cadeia de Luz. Pouca palavra, dado preciso.
 import { h, svgIcon, toast, copyText, downloadBlob, pickFile, fmtTime, fmtDuration } from './dom.js';
 import { makeTransmitter, makeReceiver } from './channels.js';
@@ -300,13 +301,11 @@ export function walletTab(ctx, refresh, cleanup) {
   requestAnimationFrame(() => { buildSky(true); update(); });
 
   return h('div', { class: 'screen home' },
-    h('div', { class: 'balance' }, h('small', {}, 'saldo'), balB, h('span', {}, 'LMN'), balSub, reminder),
+    h('div', { class: 'balance' }, h('small', {}, 'Minha carteira'), balB, h('span', {}, 'LMN'), balSub, reminder),
     h('div', { class: 'sky' }, sky),
     hint,
     log,
-    h('div', { class: 'actions' },
-      h('button', { class: 'act', onclick: () => go('receber') }, svgIcon('receive', 22), h('span', {}, 'receber')),
-      h('button', { class: 'act', onclick: () => go('enviar') }, svgIcon('send', 22), h('span', {}, 'enviar'))),
+    productActions(),
     h('button',{class:'universe-entry',onclick:()=>go('universo')},svgIcon('chain',20),h('span',{},'Explorar universo'),h('small',{},'Blocos ao vivo ›')),
     hist,
     h('div', { class: 'net-badge' }, h('i'), `rede de teste · moedas sem valor`));
@@ -366,7 +365,7 @@ function onboarding(ctx, refresh) {
     h('h1', { class: 'wordmark' }, 'LUMEN'),
     h('p', { class: 'tagline' }, 'dinheiro feito de luz'),
     ignite,
-    h('p', { class: 'promise' }, 'funciona sem internet · sem banco · à prova de computador quântico'),
+    h('p', { class: 'promise' }, 'rede de teste · comunicação por som, luz e internet opcional'),
     h('button', { class: 'link', onclick: () => restore.classList.toggle('hidden') }, 'já tenho uma carteira'),
     restore);
   return root;
@@ -378,8 +377,8 @@ export function sendTab(ctx, refresh, cleanup) {
   const { chain, wallet } = ctx;
   if (!wallet.ready) return needWallet();
   let dest = null, destLoc = null;
-  const root = h('div', { class: 'screen flow' });
-  const labels = ['para quem', 'quanto', 'entregar'];
+  const root = h('div', { class: 'screen flow product-send' });
+  const labels = ['Destino', 'Valor', 'Entrega'];
 
   const stepDest = () => {
     const rx = makeReceiver({
@@ -445,7 +444,6 @@ export function sendTab(ctx, refresh, cleanup) {
         const p = decodePacket(ackBytes);
         if (p.type === PKT.ACK && toHex(p.txid) === txidHex && !arrived) {
           arrived = true; ackRx.destroy(); paint();
-          celebrate({ kind: 'enviado', amount: fmtLMN(value), title: 'recebido por som', proof: 'confirmação acústica da outra carteira' });
         }
       } catch { /* pacote não é uma confirmação */ }
     } });
@@ -458,7 +456,7 @@ export function sendTab(ctx, refresh, cleanup) {
       state.replaceChildren(
         h('div', {}, h('i', { class: 'ok' }), 'assinado'),
         !proof.complete ? h('div', {}, h('i', { class: 'off' }), 'quem recebe está muito atrás: sincronize antes (menu ⋯ → cadeia)') : '',
-        h('div', {}, h('i', { class: arrived ? 'ok' : 'wait' }), arrived ? 'recebido pela outra carteira' : 'aguardando confirmação por som…'),
+        h('div', {}, h('i', { class: 'wait' }), arrived ? 'sinal de recebimento não autenticado' : 'aguardando confirmação por som…'),
         pub || online ? h('div', {}, h('i', { class: pub ? 'ok' : 'wait' }), pub ? 'na internet' : 'publicando…') : '',
         h('div', {}, h('i', { class: height !== undefined ? 'ok' : 'wait' }), height !== undefined ? `confirmado · bloco #${n(height)}` : 'confirmando…'));
     };
@@ -491,7 +489,7 @@ export function sendTab(ctx, refresh, cleanup) {
 export function receiveTab(ctx, refresh, cleanup) {
   const { chain, wallet } = ctx;
   if (!wallet.ready) return needWallet();
-  const root = h('div', { class: 'screen flow' });
+  const root = h('div', { class: 'screen flow product-receive' });
   const seen = new Set();
   let codeTx = null, rx = null, eye = null, ackTx = null, done = false;
   const stopAll = () => { codeTx?.destroy(); codeTx = null; rx?.destroy(); rx = null; eye?.stop(); eye = null; ackTx?.destroy(); ackTx = null; };
@@ -546,7 +544,7 @@ export function receiveTab(ctx, refresh, cleanup) {
     const paint = () => {
       const height = chain.txLoc.get(txidHex);
       st.replaceChildren(
-        h('div', {}, h('i', { class: 'ok' }), 'assinatura pós-quântica verificada'),
+        h('div', {}, h('i', { class: 'ok' }), 'Assinatura validada neste aparelho'),
         h('div', {}, h('i', { class: height !== undefined ? 'ok' : 'wait' }), height !== undefined ? `confirmado · bloco #${n(height)}` : 'confirmando…'));
     };
     paint();
@@ -614,7 +612,7 @@ export function mineTab(ctx, refresh, cleanup) {
   const sync = () => {
     const on = !!miner.running;
     orb.running = on;
-    label.textContent = on ? 'minerando · toque para parar' : 'toque na luz';
+    label.textContent = on ? 'Pausar mineração' : 'Iniciar mineração';
     stage.classList.toggle('on', on);
   };
   miner.h = {
@@ -660,8 +658,9 @@ export function mineTab(ctx, refresh, cleanup) {
   renderInfo(); sync();
 
   return h('div', { class: 'screen mine' },
+    h('h2',{class:'product-heading'},'Mineração'),
+    h('div', { class: 'readout' }, rate, h('span', {}, 'H/s')),
     stage,
-    h('div', { class: 'readout' }, rate, h('span', {}, 'hash/s')),
     h('div', { class: 'stream-wrap' }, sample),
     h('div', { class: 'difficulty' }, info),
     h('p', { class: 'whisper' }, 'a dificuldade é da rede, não sua · mais mineradores, mais difícil'),
