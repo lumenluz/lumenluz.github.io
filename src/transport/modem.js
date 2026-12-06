@@ -287,23 +287,25 @@ export class Demodulator {
 /** Roda os três perfis em paralelo: o receptor não precisa saber qual perfil o emissor usou. */
 export class AutoDemodulator {
   constructor(sampleRate, handlers = {}) {
-    this.recent = new Map();
-    const wrap = {
-      ...handlers,
-      onFrame: undefined,
-      onPacket: (bytes, profile) => {
-        const key = crc32(bytes);
-        const now = Date.now();
-        for (const [k, t] of this.recent) if (now - t > 5000) this.recent.delete(k);
-        if (this.recent.has(key)) return;
-        this.recent.set(key, now);
-        handlers.onPacket?.(bytes, profile);
+    this.recent=new Map();this.active=null;
+    const wrap=id=>({
+      onFrame:id==='normal'?handlers.onFrame:undefined,
+      onStatus:s=>{
+        if(s.state==='sync'&&!this.active)this.active=id;
+        if(this.active!==id)return;
+        handlers.onStatus?.(s);
+        if(s.state==='hunt')this.active=null;
       },
-    };
-    this.demods = Object.keys(PROFILES).map((id, i) => new Demodulator(sampleRate, id, i === 0 ? { ...wrap, onFrame: handlers.onFrame } : wrap));
+      onError:e=>{if(this.active===id){handlers.onError?.(e);this.active=null;}},
+      onPacket:(bytes,profile)=>{
+        const key=crc32(bytes),now=Date.now();
+        for(const [k,t] of this.recent)if(now-t>5000)this.recent.delete(k);
+        if(!this.recent.has(key)){this.recent.set(key,now);handlers.onPacket?.(bytes,profile);}
+        if(this.active===id)this.active=null;
+      }
+    });
+    this.demods=Object.keys(PROFILES).map(id=>new Demodulator(sampleRate,id,wrap(id)));
   }
-
-  setSensitivity(v) { for (const d of this.demods) d.setSensitivity(v); }
-
-  push(samples) { for (const d of this.demods) d.push(samples); }
+  setSensitivity(v){for(const d of this.demods)d.setSensitivity(v);}
+  push(samples){for(const d of this.demods)d.push(samples);}
 }

@@ -75,10 +75,10 @@ try{
  await assertIconHome();
  await p.locator('.universe-dock').getByRole('button',{name:'Transferir',exact:true}).click();
  await p.locator('.product-send .rx').waitFor();
- await p.locator('.product-dock').getByRole('button',{name:'Universo',exact:true}).click();
+ await p.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
  await p.locator('.universe-dock').getByRole('button',{name:'Receber',exact:true}).click();
  await p.locator('.product-receive .tx').waitFor();
- await p.locator('.product-dock').getByRole('button',{name:'Universo',exact:true}).click();
+ await p.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
  await p.locator('.universe-live').waitFor();
 
  await explore();
@@ -97,7 +97,7 @@ try{
   await assertIconHome();
   await assertScene(width+'x'+height);
   await p.locator('.universe-live .product-command-menu summary').click();
-  await p.locator('.universe-live .product-command').getByText('Conectar',{exact:true}).waitFor({state:'visible'});
+  await p.locator('.universe-live .product-command').getByText('Scan · cadeia e confirmações',{exact:true}).waitFor({state:'visible'});
   await p.screenshot({path:out+'/universe-commands-'+width+'x'+height+'.png'});
   await p.keyboard.press('Escape');
   assert.equal(await p.locator('.universe-live .product-command-menu').evaluate(e=>e.open),false);
@@ -108,82 +108,75 @@ try{
  await p.waitForFunction(()=>document.querySelector('.universe-scale').textContent.includes('Profundidade'),{},{timeout:5000});
  await p.getByRole('button',{name:'Centralizar'}).click();
  await p.waitForFunction(()=>document.querySelector('.universe-scale').textContent==='Escala cósmica');
- // Offline while the existing wallet and actual local genesis block remain accessible.
+ // Wallet and mining are transformations of the same canvas, including in offline mode.
  await ctx.setOffline(true);
+ await p.evaluate(()=>{window.qaCanvas=document.querySelector('.universe-canvas');});
  await p.getByRole('button',{name:'Carteira',exact:true}).click();
- await p.getByRole('button',{name:/Explorar universo/}).click();
+ await p.locator('.universe-wallet').waitFor();
+ assert.ok(await p.evaluate(()=>window.qaCanvas===document.querySelector('.universe-canvas')),'wallet must not remount the universe');
+ assert.equal(await p.locator('.phrase').textContent(),'','secret must not exist in the DOM before PIN');
+ await p.getByRole('button',{name:'Mostrar frase secreta'}).click();
+ await p.locator('.pin-sheet').waitFor();
+ for(const digit of '123456')await p.locator('.pin-sheet').getByRole('button',{name:digit,exact:true}).click();
+ await p.locator('.phrase:not(.blur)').waitFor();
+ assert.equal(await p.locator('.phrase>span').count(),9);
+ // Never record the secret phrase in screenshot artifacts.
+ await p.getByRole('button',{name:'Anotei no papel'}).click();
+ assert.equal(await p.locator('.phrase').textContent(),'');
+ await p.screenshot({path:out+'/wallet-integrated.png'});
+ await p.getByRole('button',{name:'Fechar carteira'}).click();
+ assert.equal(await p.locator('.phrase').count(),0,'secret panel must be destroyed');
+ assert.ok(await p.evaluate(()=>window.qaCanvas===document.querySelector('.universe-canvas')));
  await assertScene('offline-reentry-no-resize');
- await explore();
- await p.getByRole('button',{name:'Blocos',exact:true}).click();
+ await explore();await p.getByRole('button',{name:'Blocos',exact:true}).click();
  assert.match(await p.locator('.universe-list').innerText(),/#0/);
- // The original suite only exercised genesis. Mine actual blocks with the public controls.
- await p.getByRole('button',{name:'Blocos',exact:true}).click();
- await p.getByRole('button',{name:'Carteira',exact:true}).click();
- await p.locator('.sky-btn').click();
- await p.getByRole('button',{name:/Explorar universo/}).click();
- await p.waitForFunction(()=>{const el=document.querySelector('.universe-footer');return !!el&&Array.from(el.querySelectorAll('strong')).some(e=>/^#([3-9]|[1-9][0-9]+)$/.test(e.textContent.replace(/\./g,'')));},{},{timeout:65000});
- await explore();
- await p.getByRole('button',{name:'Blocos',exact:true}).click();
- assert.ok(await p.locator('.universe-list button').count()>=4,'real mined blocks missing');
- await p.getByRole('button',{name:'Blocos',exact:true}).click();
- await hideExplore();
- await p.setViewportSize({width:1440,height:900});
- await assertScene('live-mining-desktop');
- await p.setViewportSize({width:390,height:844});
- await assertScene('live-mining-mobile');
- await p.locator('.universe-footer summary').click();
- const headerRects=await p.evaluate(()=>{const b=document.querySelector('.universe-backup'),s=document.querySelector('.universe-scale');return {backupVisible:!b.hidden,backupBottom:b.getBoundingClientRect().bottom,scaleTop:s.getBoundingClientRect().top};});
- assert.ok(headerRects.backupVisible&&headerRects.scaleTop>=headerRects.backupBottom,'backup notice must not overlap cosmic scale: '+JSON.stringify(headerRects));
-
- await p.locator('.universe-footer summary').click();
- await p.locator('.universe-dock').getByRole('button',{name:'Mineração',exact:true}).click();
- await p.locator('.orb-stage').click(); // stop manual mining
- // Preserve wallet and mining controls; exercise the connected navigation in the actual compiled app.
- await p.locator('.product-dock').getByRole('button',{name:'Carteira',exact:true}).click();
- await p.locator('.product-actions').waitFor();
+ await p.getByRole('button',{name:'Blocos',exact:true}).click();await hideExplore();
+ await p.locator('.main-mine').click();
+ await p.waitForFunction(()=>document.querySelector('.main-mine')?.getAttribute('aria-pressed')==='true');
+ await p.waitForFunction(()=>{const el=document.querySelector('.universe-footer');return !!el&&Array.from(el.querySelectorAll('strong')).some(e=>/^#([3-9]|[1-9][0-9]+)$/.test(e.textContent.replace(/\./g,'')));},{},{timeout:90000});
+ assert.ok(await p.evaluate(()=>window.qaCanvas===document.querySelector('.universe-canvas')),'mining must not remount the universe');
+ await explore();await p.getByRole('button',{name:'Blocos',exact:true}).click();
+ assert.ok(await p.locator('.universe-list button').count()>=4);
+ await p.getByRole('button',{name:'Blocos',exact:true}).click();await hideExplore();
+ await p.setViewportSize({width:1440,height:900});await assertScene('live-mining-desktop');
+ await p.setViewportSize({width:390,height:844});await assertScene('live-mining-mobile');
+ await p.locator('.main-mine').click();
+ await p.waitForFunction(()=>document.querySelector('.main-mine')?.getAttribute('aria-pressed')==='false');
+ assert.equal(await p.locator('.screen.mine,.screen.home,.product-dock:visible').count(),0,'duplicate screens absent');
  const openCommand=async label=>{
-   const menu=p.locator('.product-command-menu');
-   assert.equal(await menu.evaluate(e=>e.open),false,'commands must be collapsed by default');
-   await menu.locator('summary').click();
-   await menu.locator('.product-command').getByText(label,{exact:true}).click();
+  const menu=p.locator('.product-command-menu');
+  assert.equal(await menu.evaluate(e=>e.open),false);
+  await menu.locator('summary').click();
+  await menu.locator('.product-command').getByText(label,{exact:true}).click();
  };
- assert.equal(await p.locator('.product-actions button').count(),2,'only payment actions at rest');
- await p.locator('.product-command-menu summary').click();
- await p.keyboard.press('Escape');
- assert.equal(await p.locator('.product-command-menu').evaluate(e=>e.open),false);
-
  for(const [width,height] of [[320,568],[390,844],[844,390],[1440,900]]){
-   await p.setViewportSize({width,height});
-   for(const [tile,selector] of [['Conectar','.product-connect'],['Transferir','.product-send'],['Receber','.product-receive'],['Mineração','.screen.mine'],['Confirmações','.product-confirmations'],['Cadeia','.screen.chain']]){
-     if(tile==='Transferir'||tile==='Receber')await p.locator('.product-actions').getByRole('button',{name:tile,exact:true}).click();else await openCommand(tile);
-     await p.locator(selector).waitFor({state:'visible'});
-     if(tile==='Receber')await p.locator('.product-receive .tx').waitFor();
-     if(tile==='Confirmações')assert.match(await p.locator(selector).innerText(),/Ainda não há transferências/);
-     await p.screenshot({path:out+'/product-'+tile+'-'+width+'x'+height+'.png',fullPage:true});
-     const overflow=await p.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth,items:[...document.querySelectorAll('main *')].filter(e=>e.getBoundingClientRect().right>innerWidth+1).slice(0,12).map(e=>({tag:e.tagName,cls:e.className,right:e.getBoundingClientRect().right}))}));
-     assert.ok(overflow.scroll<=overflow.width+1,tile+' '+width+' horizontal overflow '+JSON.stringify(overflow));
-     await p.locator('.product-dock').getByRole('button',{name:'Carteira',exact:true}).click();
+  await p.setViewportSize({width,height});
+  for(const [tile,selector] of [['Transferir','.product-send'],['Receber','.product-receive'],['Scan · cadeia e confirmações','.screen.chain']]){
+   if(tile.startsWith('Scan'))await openCommand(tile);else await p.locator('.universe-dock').getByRole('button',{name:tile,exact:true}).click();
+   await p.locator(selector).waitFor();
+   if(tile==='Receber')await p.locator('.product-receive .tx').waitFor();
+   if(tile.startsWith('Scan')){
+    await p.locator('.scan-history>summary').click();
+    assert.match(await p.locator('.product-confirmations').innerText(),/Ainda não há transferências/);
+    await p.locator('.scan-history>summary').click();
+    await p.locator('.screen.chain .nrow').first().click();
+    await p.locator('.chain-view .verdict').waitFor();
    }
-   await p.screenshot({path:out+'/product-wallet-'+width+'x'+height+'.png',fullPage:true});
+   assert.equal(await p.locator('.product-dock:visible').count(),0,'single return navigation');
+   await p.screenshot({path:out+'/unified-'+tile.split(' ')[0]+'-'+width+'x'+height+'.png',fullPage:true});
+   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),tile+' overflow '+width);
+   await p.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
+  }
+  await p.getByRole('button',{name:'Carteira',exact:true}).click();
+  assert.equal(await p.locator('.phrase').textContent(),'');
+  await p.screenshot({path:out+'/unified-wallet-'+width+'x'+height+'.png'});
+  await p.getByRole('button',{name:'Fechar carteira'}).click();
  }
- await openCommand('Conectar');
- await p.getByRole('button',{name:/Quero enviar/}).click();
- await p.locator('.product-send .rx').waitFor();
- await p.locator('.product-dock').getByRole('button',{name:'Carteira',exact:true}).click();
- await openCommand('Conectar');
- await p.getByRole('button',{name:/Quero receber/}).click();
- await p.locator('.product-receive .tx').waitFor();
- await p.locator('.product-dock').getByRole('button',{name:'Carteira',exact:true}).click();
- await openCommand('Cofre');
- await p.locator('.vault-page').waitFor();
- assert.ok(await p.locator('.phrase').evaluate(e=>e.classList.contains('blur')),'seed must remain hidden');
- await p.locator('.product-dock').getByRole('button',{name:'Carteira',exact:true}).click();
  await openCommand('Trancar');
  await p.locator('.genesis.locked').waitFor();
  await p.setViewportSize({width:390,height:844});
- assert.ok(await p.locator('body').evaluate(e=>e.classList.contains('auth-shell')));
+ assert.equal(await p.locator('.universe-live,.phrase,.pin-sheet,.product-dock:visible').count(),0);
  await p.screenshot({path:out+'/material-locked-mobile.png',fullPage:true});
- assert.equal(await p.locator('.product-dock:visible,.universe-live').count(),0,'locked wallet must not expose commands');
  assert.deepEqual(errors,[]);
  await ctx.close();
  // Real browser APIs with fake physical input. No claims of air-channel/hardware testing.
@@ -213,12 +206,12 @@ try{
  };
  await mediaCheck('send-listening',()=>window.qaMedia.requests===1&&window.qaMedia.tracks.some(t=>t.readyState==='live')&&document.querySelector('.rx-body')?.dataset.micState==='active');
  await ap.screenshot({path:out+'/sound-send-listening.png',fullPage:true});
- await ap.locator('.product-dock').getByRole('button',{name:'Universo',exact:true}).click();
+ await ap.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
  await ap.waitForFunction(()=>window.qaMedia.tracks.every(t=>t.readyState==='ended'));
  await ap.locator('.universe-dock').getByRole('button',{name:'Receber',exact:true}).click();
  await mediaCheck('receive-playing',()=>window.qaMedia.requests===2&&window.qaMedia.played>0&&window.qaMedia.tracks.some(t=>t.readyState==='live')&&document.querySelector('.rx-body')?.dataset.micState==='active');
  await ap.screenshot({path:out+'/sound-receive-active.png',fullPage:true});
- await ap.locator('.product-dock').getByRole('button',{name:'Universo',exact:true}).click();
+ await ap.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
  await ap.waitForFunction(()=>window.qaMedia.tracks.every(t=>t.readyState==='ended'));
  assert.deepEqual(ae,[]);
  await audio.close();

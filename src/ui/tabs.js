@@ -1,12 +1,12 @@
+import {handlePacket} from '../transport/delivery.js';
 import {materialIcon} from './material-icon.js';
-import {productActions} from './product-shell.js';
 // LUMEN v0.2 — as cinco telas sobre a Cadeia de Luz. Pouca palavra, dado preciso.
 import { h, svgIcon, toast, copyText, downloadBlob, pickFile, fmtTime, fmtDuration } from './dom.js';
 import { makeTransmitter, makeReceiver } from './channels.js';
-import {unlockSound} from '../transport/audio.js';
+import {unlockSound,playPacket} from '../transport/audio.js';
 import { drawNoteSeal, Constellation, MinerOrb, logoSVG, celebrate } from './visual.js';
 import { addressToText, shortHex } from '../core/address.js';
-import { decodePacket, encodeReceiveCode, encodePayment, encodeLocator, encodeBlocks, encodeAck, PKT } from '../core/packets.js';
+import { decodePacket, encodeReceiveCode, encodePayment, encodeLocator, encodeBlocks, encodeAck, encodePair, PKT } from '../core/packets.js';
 import { decodeTx } from '../core/tx.js';
 import { toHex, fromBase64, textDecoder } from '../core/bytes.js';
 import { COIN, fmtLMN, parseLMN, blockReward } from '../core/params.js';
@@ -75,26 +75,6 @@ function needWallet() {
 }
 
 /** Trata qualquer pacote que chegue por som/luz/texto/arquivo. */
-export async function handlePacket(ctx, bytes, origin) {
-  const { chain } = ctx;
-  const p = decodePacket(bytes);
-  if (p.type === PKT.TX || p.type === PKT.PAYMENT) {
-    // dependências não confirmadas primeiro (troco de pagamentos anteriores), o pagamento por último
-    // blocos que este aparelho não tinha (moedas mineradas offline por quem pagou) — conferidos um a um
-    if (p.blocks?.length) await chain.importBlocks(p.blocks);
-    for (const dep of (p.txs || []).slice(0, -1)) await chain.addTx(dep);
-    const r = await chain.addTx(p.tx);
-    let outputs = [];
-    try { outputs = decodeTx(p.tx).tx.outputs; } catch { /* inválida: o status já diz */ }
-    return { kind: 'tx', outputs, ...r };
-  }
-  if (p.type === PKT.BLOCKS) {
-    const c = await chain.importBlocks(p.blocks);
-    return { kind: 'blocks', counts: c };
-  }
-  return { kind: p.type === PKT.RECEIVE ? 'code' : p.type === PKT.LOCATOR ? 'locator' : 'other', packet: p, origin };
-}
-
 // ================================================================= SENHA
 
 /**
@@ -128,14 +108,17 @@ export function pinPad({ title, sub = '', onSubmit, keyTarget = window }) {
 }
 
 /** Pede a senha numa folha por cima da tela (para assinar, mostrar a frase, sair). */
-export function askPin(wallet, title) {
+export function askPin(wallet, title, cleanup) {
   return new Promise((resolve) => {
-    const close = (ok) => { pad.destroy(); sheet.classList.remove('open'); setTimeout(() => sheet.remove(), 250); resolve(ok); };
+    let finished=false;
+    const cancel=()=>close(false,true);
+    const close=(ok,immediate=false)=>{if(finished)return;finished=true;cleanup?.delete(cancel);pad.destroy();sheet.classList.remove('open');if(immediate)sheet.remove();else setTimeout(()=>sheet.remove(),250);resolve(ok);};
     const pad = pinPad({ title, onSubmit: async (p) => { if (await wallet.checkPin(p)) { close(true); return true; } return 'senha errada'; } });
     const sheet = h('div', { class: 'sheet', onclick: (e) => { if (e.target === sheet) close(false); } }, h('div', { class: 'sheet-in pin-sheet' }, pad.el,
       h('button', { class: 'link', onclick: () => close(false) }, 'cancelar')));
     document.body.append(sheet);
-    requestAnimationFrame(() => sheet.classList.add('open'));
+    cleanup?.add(cancel);
+    requestAnimationFrame(() => {if(!finished)sheet.classList.add('open');});
   });
 }
 
@@ -184,168 +167,29 @@ export function pinSetup(ctx, onDone) {
 // Uma tela, dois botões, um gesto: o céu é o minerador (toque para minerar), Receber e Enviar
 // abrem fluxos de uma etapa por vez. O resto (cadeia, cofre, passar o app) mora no menu ⋯.
 
-export function walletTab(ctx, refresh, cleanup) {
-  const { chain, wallet } = ctx;
-  if (!wallet.ready) return onboarding(ctx, refresh);
-  const m = getMiner(ctx);
-  const cores = navigator.hardwareConcurrency || 2;
-  const threads = Math.max(1, Math.min(cores - 1, 6));
-
-  const balB = h('b', {});
-  const balSub = h('em', { class: 'sub-bal' });
-  const reminder = h('div', {});
-  const sky = h('button', { class: 'sky-btn', 'aria-label': 'minerar' });
-  const hint = h('p', { class: 'sky-hint' });
-  const log = h('div', { class: 'mined-log' });
-  const hist = h('section', { class: 'history' });
-  let viz = null, skyMode = '', coinSig = '', showAll = false, lastRate = 0;
-
-  const coinsNow = () => {
-    const bal = wallet.balance(chain);
-    return [
-      ...bal.coins.spendable,
-      ...bal.coins.immature,
-      ...bal.coins.incoming.map((c) => ({ ...c, dim: true })),
-    ].map((c) => ({ ...c, id: c.key.replace(':', '').slice(0, 64), lmn: c.value / COIN, value: c.value / COIN }));
-  };
-  const mining = () => m.running && !m.auto;
-
-  const buildSky = (force) => {
-    const all = coinsNow();
-    const mode = mining() || !all.length ? 'orb' : 'stars';
-    const coins = mode === 'stars' ? all : [];
-    const sig = mode + ':' + coins.length;
-    if (!force && sig === `${skyMode}:${coinSig}`) return;
-    skyMode = mode; coinSig = String(coins.length);
-    viz?.destroy();
-    const c = h('canvas', { class: mode === 'orb' ? 'orb-canvas' : 'constellation' });
-    if (mode === 'orb') { viz = new MinerOrb(c); viz.running = mining(); }
-    else viz = new Constellation(c, coins, null);
-    sky.replaceChildren(c);
-    sky.classList.toggle('on', mining());
-  };
-
-  const paintHint = () => {
-    if (mining()) {
-      const target = compactToTarget(chain.nextBits(chain.tip));
-      const eta = lastRate ? fmtDuration(2 ** targetZeroBits(target) / lastRate) : '…';
-      hint.replaceChildren(h('b', {}, `${n(Math.round(lastRate))} hash/s`), ` · próximo bloco ≈ ${eta} · toque para parar`);
-    } else {
-      hint.textContent = coinsNow().length ? 'toque no céu para minerar' : 'toque no céu para acender sua primeira luz';
-    }
-  };
-
-  const update = () => {
-    const bal = wallet.balance(chain);
-    balB.textContent = fmtLMN(bal.spendable + bal.immature + bal.incoming, 4);
-    const sub = [];
-    if (bal.immature) {
-      const next = Math.min(...bal.coins.immature.map((c) => c.height + chain.net.coinbaseMaturity - (chain.height + 1)));
-      sub.push(`${fmtLMN(bal.immature)} amadurecendo · libera em ${Math.max(1, next)} ${next <= 1 ? 'bloco' : 'blocos'}`);
-    }
-    if (bal.incoming) sub.push(`${fmtLMN(bal.incoming)} a confirmar`);
-    balSub.textContent = sub.join(' · ');
-    // frase-semente: pedida na hora em que passa a importar (quando há moedas), não no primeiro segundo
-    const total = bal.spendable + bal.immature + bal.incoming;
-    reminder.replaceChildren(total > 0 && !wallet.state.backedUp
-      ? h('button', { class: 'confirm-hint', onclick: () => go('cofre') }, 'guarde suas 9 palavras: são a chave das suas moedas') : '');
-    paintHistory();
-    buildSky(false);
-    paintHint();
-  };
-
-  const paintHistory = () => {
-    const items = wallet.history(chain, 40);
-    if (!items.length) { hist.replaceChildren(); return; }
-    const icon = { minerado: 'mine', recebido: 'receive', enviado: 'send' };
-    const sign = { minerado: '+', recebido: '+', enviado: '−' };
-    const shown = showAll ? items : items.slice(0, 3);
-    hist.replaceChildren(
-      h('div', { class: 'h-list' }, ...shown.map((it) => h('div', { class: `h-row h-${it.kind} ${it.height == null ? 'pending' : ''}`, title: `txid ${it.txid}` },
-        h('span', { class: 'h-ico' }, svgIcon(icon[it.kind], 18)),
-        h('div', { class: 'h-main' },
-          h('b', {}, it.kind),
-          h('small', {}, it.height == null ? 'a confirmar' : `bloco #${n(it.height)}`)),
-        h('div', { class: 'h-val' },
-          h('b', {}, `${sign[it.kind]}${fmtLMN(it.value, 4)}`),
-          h('small', {}, new Date(it.time * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })))))),
-      items.length > 3 ? h('button', { class: 'link', onclick: () => { showAll = !showAll; paintHistory(); } }, showAll ? 'menos' : `ver tudo (${items.length})`) : '');
-  };
-
-  m.h = {
-    onTemplate: paintHint,
-    onRate: (r) => { if (r) lastRate = r; if (mining()) paintHint(); },
-    onFound: (r, tpl) => {
-      if (r.status !== 'aceito') return;
-      if (mining() && viz?.found) viz.found(r.hex);
-      log.prepend(h('div', { class: 'mined-row', title: r.hex }, h('i'), h('b', {}, `#${n(tpl.height)}`), h('code', {}, hashView(r.hex.slice(0, 14))), h('span', {}, `+${fmtLMN(tpl.reward + tpl.fees, 4)}`)));
-      while (log.childNodes.length > 3) log.lastChild.remove();
-    },
-    onStop: () => { buildSky(true); paintHint(); },
-  };
-
-  sky.onclick = async () => {
-    if (mining()) { m.stop(); m.optOut = true; buildSky(true); paintHint(); return; }
-    m.auto = false; m.optOut = false;
-    if (m.running) m.stop();
-    if (ctx.net?.running && ctx.net.connected > 0 && !ctx.net.synced) {
-      hint.textContent = 'baixando a cadeia…';
-      for (let i = 0; i < 40 && !ctx.net.synced; i++) await new Promise((r) => setTimeout(r, 500));
-      await new Promise((r) => setTimeout(r, 1500));
-    }
-    await m.start({ threads });
-    buildSky(true); paintHint();
-  };
-
-  const off = chain.onChange(() => update());
-  cleanup.add(off);
-  cleanup.add(() => viz?.destroy());
-  requestAnimationFrame(() => { buildSky(true); update(); });
-
-  return h('div', { class: 'screen home' },
-    h('div', { class: 'balance' }, h('small', {}, 'Minha carteira'), balB, h('span', {}, 'LMN'), balSub, reminder),
-    h('div', { class: 'sky' }, sky),
-    hint,
-    log,
-    productActions(),
-    h('button',{class:'universe-entry',onclick:()=>go('universo')},svgIcon('chain',20),h('span',{},'Explorar universo'),h('small',{},'Blocos ao vivo ›')),
-    hist,
-    h('div', { class: 'net-badge' }, h('i'), `rede de teste · moedas sem valor`));
-}
+// Wallet creation is the only entry screen; the authorized wallet lives in the universe.
+export function walletTab(ctx,refresh){return onboarding(ctx,refresh);}
 
 // ================================================================= COFRE (frase e backup)
 
-export function vaultTab(ctx, refresh) {
-  const { wallet } = ctx;
-  if (!wallet.ready) return needWallet();
-  const words = (wallet.phrase || '').split(' ').filter(Boolean);
-  const phrase = h('div', { class: 'phrase blur' }, ...words.map((w, i) => h('span', {}, h('i', {}, i + 1), w)));
-  const reveal = h('button', { class: 'cta', onclick: async () => {
-    if (!(await askPin(wallet, 'senha para mostrar as palavras'))) return;
-    phrase.classList.remove('blur');
-    reveal.replaceWith(done);
-  } }, svgIcon('eye', 18), 'mostrar minhas 9 palavras');
-  const done = h('button', { class: 'cta', onclick: () => { wallet.state.backedUp = true; wallet.save(); toast('frase guardada', 'ok'); go('luz'); } }, svgIcon('check', 18), 'anotei no papel');
-  const more = h('div', { class: 'row center wrap hidden' },
-    h('button', { class: 'icon-btn', title: 'Copiar frase', onclick: async () => { if (await askPin(wallet, 'senha para copiar as palavras')) copyText(wallet.phrase || ''); } }, svgIcon('copy', 18)),
-    h('button', { class: 'icon-btn', title: 'Exportar chaves (backup)', onclick: () => downloadBlob(new Blob([wallet.exportBackup()], { type: 'application/json' }), `lumen-chaves-${Date.now()}.json`) }, svgIcon('download', 18)),
-    h('button', { class: 'icon-btn', title: 'Importar chaves', onclick: async () => {
-      const f = await pickFile('.json,application/json'); if (!f) return;
-      try { wallet.importBackup(await f.text()); toast('chaves restauradas', 'ok'); refresh(); } catch (e) { toast(e.message, 'err'); }
-    } }, svgIcon('upload', 18)),
-  );
-  return h('div', { class: 'screen vault-page' },
-    h('h2', { class: 'title' }, 'cofre'),
-    h('p', { class: 'whisper' }, 'estas 9 palavras recuperam todas as suas moedas em qualquer aparelho · escreva no papel · nunca mostre a ninguém'),
-    phrase,
-    reveal,
-    h('button', { class: 'link', onclick: () => more.classList.toggle('hidden') }, 'mais opções'),
-    more,
-    h('button', { class: 'leave', onclick: async () => {
-      if (!(await askPin(wallet, 'senha para sair da carteira'))) return;
-      if (!confirm('Sair desta carteira apaga as chaves DESTE aparelho. Para voltar, você vai precisar das 9 palavras. Já guardou as 9 palavras?')) return;
-      wallet.wipe(); toast('carteira removida deste aparelho', 'ok'); go('luz');
-    } }, 'sair desta carteira'));
+export function vaultTab(ctx, refresh, cleanup=new Set()) {
+  const {wallet}=ctx;if(!wallet.ready)return needWallet();
+  let closed=false,shown=false;const phrase=h('div',{class:'phrase blur',hidden:true});
+  const hide=()=>{shown=false;phrase.replaceChildren();phrase.hidden=true;phrase.classList.add('blur');reveal.hidden=false;done.hidden=true;};
+  const reveal=h('button',{class:'material-command wallet-key-action','aria-label':'Mostrar frase secreta',title:'Mostrar frase secreta',onclick:async()=>{
+    if(closed||!(await askPin(wallet,'senha para mostrar as palavras',cleanup))||closed||wallet.locked)return;
+    phrase.replaceChildren(...(wallet.phrase||'').split(' ').filter(Boolean).map((w,i)=>h('span',{},h('i',{},i+1),w)));
+    shown=true;phrase.hidden=false;phrase.classList.remove('blur');reveal.hidden=true;done.hidden=false;
+  }},materialIcon('shield',26),h('span',{},'Frase secreta'));
+  const done=h('button',{class:'cta',hidden:true,onclick:()=>{if(!shown)return;wallet.state.backedUp=true;wallet.save();hide();toast('Frase guardada','ok');}},'Anotei no papel');
+  const more=h('details',{class:'wallet-advanced'},h('summary',{'aria-label':'Opções de segurança',title:'Opções de segurança'},materialIcon('menu',22)),
+    h('div',{class:'row center wrap'},
+      h('button',{class:'icon-btn',title:'Copiar frase',onclick:async()=>{if(!closed&&await askPin(wallet,'senha para copiar as palavras',cleanup)&&!closed&&!wallet.locked)copyText(wallet.phrase||'');}},svgIcon('copy',18)),
+      h('button',{class:'icon-btn',title:'Exportar chaves (backup)',onclick:async()=>{if(!closed&&await askPin(wallet,'senha para exportar chaves',cleanup)&&!closed&&!wallet.locked)downloadBlob(new Blob([wallet.exportBackup()],{type:'application/json'}),'lumen-chaves-'+Date.now()+'.json');}},svgIcon('download',18)),
+      h('button',{class:'icon-btn',title:'Importar chaves',onclick:async()=>{const f=await pickFile('.json,application/json');if(!f||closed)return;try{if(!(await askPin(wallet,'senha para importar chaves',cleanup))||closed)return;wallet.importBackup(await f.text());toast('Chaves restauradas','ok');refresh();}catch(e){toast(e.message,'err');}}},svgIcon('upload',18))),
+    h('button',{class:'leave',onclick:async()=>{if(closed||!(await askPin(wallet,'senha para sair da carteira',cleanup))||closed)return;if(!confirm('Sair apaga as chaves DESTE aparelho. Sem as 9 palavras, você pode perder acesso às moedas. Continuar?'))return;wallet.wipe();go('luz');}},'Remover carteira deste aparelho'));
+  cleanup.add(()=>{closed=true;hide();});
+  return h('div',{class:'vault-page wallet-security'},reveal,h('p',{class:'whisper wallet-secret-warning'},'Guarde suas 9 palavras em papel. Nunca compartilhe.'),phrase,done,more);
 }
 
 function onboarding(ctx, refresh) {
@@ -379,19 +223,26 @@ export function sendTab(ctx, refresh, cleanup) {
   const { chain, wallet } = ctx;
   if (!wallet.ready) return needWallet();
   void unlockSound();
-  let dest = null, destLoc = null, destOrigin=null, closed=false, epoch=0;
-  cleanup.add(()=>{closed=true;epoch++;});
+  let dest = null, destLoc = null, destOrigin=null, closed=false, epoch=0,pairPlayer=null,pairReady=Promise.resolve();
+  cleanup.add(()=>{closed=true;epoch++;pairPlayer?.stop();});
   const root = h('div', { class: 'screen flow product-send' });
   const labels = ['Destino', 'Valor', 'Entrega'];
 
   const stepDest = () => {
-    const token=++epoch;let paired=false;
+    const token=++epoch;let paired=false;pairPlayer?.stop();pairPlayer=null;pairReady=Promise.resolve();
     const rx = makeReceiver({
       onPacket: async (bytes,origin) => {
         if(closed||token!==epoch||paired)return;
         const p = decodePacket(bytes);
         if (p.type !== PKT.RECEIVE) { toast('isso não é um código de receber', 'err'); return; }
-        paired=true;dest = p.addrs[0]; destLoc = p.locator?.length ? p.locator : null;destOrigin=origin;rx.destroy();void stepValue();
+        paired=true;dest = p.addrs[0]; destLoc = p.locator?.length ? p.locator : null;destOrigin=origin;rx.destroy();
+        if(origin==='som'){
+          const address=dest.slice();
+          pairReady=(async()=>{await new Promise(r=>setTimeout(r,750));if(closed||token!==epoch)return;
+            try{const player=await playPacket(encodePair(address),'normal',{volume:.8});if(closed||token!==epoch){player.stop();return;}pairPlayer=player;await player.done;if(pairPlayer===player)pairPlayer=null;}catch{/* Manual delivery remains possible; no invented connection. */}
+          })();
+        }
+        void stepValue();
       },
     });
     cleanup.add(rx.destroy);
@@ -427,6 +278,7 @@ export function sendTab(ctx, refresh, cleanup) {
         sign.classList.add('busy'); sign.replaceChildren(h('i', { class: 'spinner' }), 'assinando');
         const { bytes, txidHex } = await wallet.pay(chain, dest, v, FEE);
         signed=true;
+        const saved=wallet.state.sent.find(x=>x.txidHex===txidHex);if(saved&&destLoc){saved.locator=destLoc.map(toHex);wallet.save();}
         const result=await chain.addTx(bytes);
         if(!['aceita','duplicada','confirmada'].includes(result.status))throw Error(result.reason||'Pagamento assinado ainda não aceito');
         if(!closed)transmit(bytes, v, txidHex, destOrigin==='som');
@@ -452,7 +304,7 @@ export function sendTab(ctx, refresh, cleanup) {
     cleanup.add(tx.destroy);
     const state = h('div', { class: 'pay-state' });
     let arrived = false;
-    const ackRx = makeReceiver({ onPacket: (ackBytes) => {
+    const ackRx = makeReceiver({ignoreSound:()=>tx.isPlaying(),onRepair:frame=>tx.repair(frame), onPacket: (ackBytes) => {
       try {
         const p = decodePacket(ackBytes);
         if (p.type === PKT.ACK && toHex(p.txid) === txidHex && !arrived) {
@@ -480,7 +332,7 @@ export function sendTab(ctx, refresh, cleanup) {
       h('p', { class: 'cue big' }, `tela com tela · ${fmtLMN(value)} LMN`),
       tx.el, ackRx.el, state,
       h('button', { class: 'link', onclick: () => { tx.destroy(); ackRx.destroy(); go('luz'); } }, 'pronto'));
-    if(automatic){void ackRx.startListening();void tx.startSound();}
+    if(automatic){void(async()=>{await pairReady;if(closed)return;await ackRx.startListening();if(!closed)await tx.startSound();})();}
   };
 
   // pagamentos assinados que ainda não confirmaram: dá para entregar de novo
@@ -489,7 +341,7 @@ export function sendTab(ctx, refresh, cleanup) {
     if (!sent.length) return '';
     return h('div', { class: 'ledger-mini' }, h('p', { class: 'whisper' }, 'esperando entrega'), ...sent.map((s) =>
       h('div', { class: 'lm-row' }, h('b', {}, `−${fmtLMN(s.amount)}`), h('span', {}, fmtTime(s.t)),
-        h('button', { class: 'link', onclick: () => transmit(fromBase64(s.bytes), s.amount, s.txidHex) }, 'entregar de novo'))));
+        h('button', { class: 'link', onclick: () => {destLoc=s.locator?.map(fromHexStr)||null;transmit(fromBase64(s.bytes), s.amount, s.txidHex,true);} }, 'entregar de novo'))));
   };
 
   stepDest();
@@ -506,13 +358,18 @@ export function receiveTab(ctx, refresh, cleanup) {
   const root = h('div', { class: 'screen flow product-receive' });
   const seen = new Set();
   void unlockSound();
-  let codeTx = null, rx = null, eye = null, ackTx = null, done = false, closed=false, generation=0, processing=0;
+  let codeTx = null, rx = null, eye = null, ackTx = null, done = false, closed=false, generation=0, processing=0,announceTimer=null,announceAddress=null,paired=false,quietUntil=0;
   cleanup.add(()=>{closed=true;generation++;});
-  const stopAll = () => { codeTx?.destroy(); codeTx = null; rx?.destroy(); rx = null; eye?.stop(); eye = null; ackTx?.destroy(); ackTx = null; };
+  const stopAll = () => { clearTimeout(announceTimer);announceTimer=null;announceAddress=null;paired=false;root.dataset.peerDetected='false';codeTx?.destroy(); codeTx = null; rx?.destroy(); rx = null; eye?.stop(); eye = null; ackTx?.destroy(); ackTx = null; };
   cleanup.add(stopAll);
 
   const accept = async (bytes, origin) => {
     if (done||closed||(origin==='som'&&codeTx?.isPlaying())) return;
+    if(origin==='som'){
+      const p=decodePacket(bytes);
+      if(p.type===PKT.PAIR){if(announceAddress&&toHex(p.addr)===toHex(announceAddress)){paired=true;root.dataset.peerDetected='true';clearTimeout(announceTimer);announceTimer=null;const cue=root.querySelector('.cue');if(cue)cue.textContent='Aguardando pagamento';}return;}
+      if(p.type===PKT.PAYMENT||p.type===PKT.TX){paired=true;root.dataset.peerDetected='true';clearTimeout(announceTimer);announceTimer=null;}
+    }
     processing++;let r;try{r=await handlePacket(ctx,bytes,origin);}finally{processing--;}
     if(closed||done)return;
     if (r.kind === 'code') { toast('código de recebimento detectado · use Enviar no outro aparelho', 'info'); return; }
@@ -533,13 +390,13 @@ export function receiveTab(ctx, refresh, cleanup) {
   };
 
   const stepWait = async () => {
-    stopAll();const token=++generation;
-    rx = makeReceiver({ onPacket: accept });
+    stopAll();const token=++generation;quietUntil=0;
+    rx = makeReceiver({ onPacket: accept,autoRepair:true,ignoreSound:()=>!!codeTx?.isPlaying(),onSignal:()=>{quietUntil=Date.now()+45000;} });
     root.replaceChildren(h('p',{class:'cue big'},'Preparando recebimento'),rx.el);
     const listening=rx.startListening();
     const addrs = await wallet.receiveAddresses(chain, 1);
     const text = await addressToText(addrs[0]);
-    if(closed||done||token!==generation)return;
+    if(closed||done||token!==generation)return;announceAddress=addrs[0].slice();
     codeTx = makeTransmitter(encodeReceiveCode(addrs, chain.locator(4)), { filename: 'lumen-endereco' });
     root.replaceChildren(
       h('p', { class: 'cue big' }, 'Aproxime os aparelhos'),
@@ -548,7 +405,15 @@ export function receiveTab(ctx, refresh, cleanup) {
       h('div', { class: 'row center wrap' },
         h('button', { class: 'addr', onclick: () => copyText(text), title: 'Copiar endereço','aria-label':'Copiar endereço '+text }, svgIcon('copy',18),shortHex(text, 8)),
         h('button', { class: 'material-command channel-shortcut', onclick: stepOther,title:'Receber por QR','aria-label':'Receber por QR' }, materialIcon('light',26))));
-    await listening;if(!closed&&!done&&token===generation)void codeTx.startSound();
+    const ready=await listening;
+    const announce=async()=>{
+      if(closed||done||paired||token!==generation||!codeTx||!rx?.isListening())return;
+      if(Date.now()<quietUntil){announceTimer=setTimeout(announce,Math.max(500,quietUntil-Date.now()));return;}
+      if(codeTx.isPlaying()){announceTimer=setTimeout(announce,1500);return;}
+      const ok=await codeTx.startSound();
+      if(ok&&!closed&&!done&&!paired&&token===generation)announceTimer=setTimeout(announce,12000);
+    };
+    if(ready&&!closed&&!done&&token===generation)void announce();
   };
 
   const stepOther = () => {
@@ -603,91 +468,6 @@ const fromHexStr = (hex) => Uint8Array.from(hex.match(/../g).map((x) => parseInt
 let miner = null;
 /** Um único minerador por aparelho (a aba Minerar e a confirmação automática usam o mesmo). */
 export function getMiner(ctx) { return (miner = miner || new Miner(ctx.chain, ctx.wallet, {})); }
-export function mineTab(ctx, refresh, cleanup) {
-  const { chain, wallet } = ctx;
-  if (!wallet.ready) return needWallet();
-  const cores = navigator.hardwareConcurrency || 2;
-  const threads = Math.max(1, Math.min(cores - 1, 6));
-  const canvas = h('canvas', { class: 'orb-canvas' });
-  const orb = new MinerOrb(canvas);
-  cleanup.add(() => orb.destroy());
-  const rate = h('b', {}, '0');
-  const sample = h('div', { class: 'stream' });
-  const found = h('div', { class: 'mined-log' });
-  const session = h('div', { class: 'session' });
-  let sessBlocks = 0, sessValue = 0;
-  const renderSession = () => { session.textContent = sessBlocks ? `nesta sessão · ${sessBlocks} ${sessBlocks === 1 ? 'bloco' : 'blocos'} · +${fmtLMN(sessValue, 4)} LMN` : ''; };
-  const label = h('span', { class: 'tap' }, 'toque na luz');
-  const info = h('div', { class: 'diff-val' });
-  let lastRate = 0;
-  const renderInfo = () => {
-    const next = chain.height + 1;
-    const target = compactToTarget(chain.nextBits(chain.tip));
-    const bits = targetZeroBits(target);
-    const eta = lastRate ? fmtDuration(2 ** bits / lastRate) : '—';
-    info.replaceChildren(
-      h('div', {}, h('b', {}, `#${n(next)}`), h('i', {}, ' próximo bloco')),
-      h('span', {}, `recompensa ${fmtLMN(blockReward(next, chain.net))} LMN`),
-      h('small', {}, `alvo ${bits} bits zero · seu tempo ≈ ${eta} · rede ≈ ${chain.net.blockTime} s`));
-  };
-  getMiner(ctx);
-  const sync = () => {
-    const on = !!miner.running;
-    orb.running = on;
-    label.replaceChildren(svgIcon(on?'stop':'play',23));
-    stage.setAttribute('aria-label',on?'Pausar mineração':'Iniciar mineração');stage.title=on?'Pausar mineração':'Iniciar mineração';
-    stage.classList.toggle('on', on);
-  };
-  miner.h = {
-    onTemplate: renderInfo,
-    onRate: (r, s) => {
-      if (r) lastRate = r;
-      rate.textContent = n(Math.round(r));
-      if (s) {
-        const z = s.match(/^0*/)[0].length;
-        sample.prepend(h('div', {}, h('span', { class: 'tgt' }, s.slice(0, z)), s.slice(z)));
-        while (sample.childNodes.length > 5) sample.lastChild.remove();
-      }
-    },
-    onFound: (r, tpl) => {
-      if (r.status !== 'aceito') { toast(`bloco recusado: ${r.reason}`, 'err'); return; }
-      const value = tpl.reward + tpl.fees;
-      orb.found(r.hex);
-      sessBlocks++; sessValue += value; renderSession();
-      found.prepend(h('div', { class: 'mined-row', title: r.hex },
-        h('i'),
-        h('b', {}, `#${n(tpl.height)}`),
-        h('code', {}, hashView(r.hex.slice(0, 16))),
-        h('span', {}, `+${fmtLMN(value, 4)}`),
-        h('small', {}, new Date().toLocaleTimeString('pt-BR'))));
-      while (found.childNodes.length > 8) found.lastChild.remove();
-      renderInfo();
-    },
-    onStop: sync,
-  };
-  const stage = h('button', { class: 'orb-stage', onclick: async () => {
-    if (miner.running && !miner.auto) { miner.stop(); miner.optOut = true; sync(); return; }
-    miner.auto = false; miner.optOut = false; // a pessoa assumiu: mineração completa
-    if (miner.running) miner.stop();
-    // Internet ligada: primeiro baixa a cadeia, para não minerar em cima de uma cadeia velha (galho perdido).
-    if (ctx.net?.running && ctx.net.connected > 0 && !ctx.net.synced) {
-      label.textContent = 'baixando a cadeia da internet…';
-      for (let i = 0; i < 40 && !ctx.net.synced; i++) await new Promise((r) => setTimeout(r, 500));
-      await new Promise((r) => setTimeout(r, 1500)); // deixa os blocos recebidos serem conferidos
-    }
-    miner.start({ threads });
-    sync();
-  } }, canvas, label);
-  renderInfo(); sync();
-
-  return h('div', { class: 'screen mine' },
-    h('h2',{class:'product-heading'},'Mineração'),
-    h('div', { class: 'readout' }, rate, h('span', {}, 'H/s')),
-    stage,
-    session,
-    h('details',{class:'mining-inspect'},h('summary',{title:'Detalhes da mineração','aria-label':'Detalhes da mineração'},materialIcon('stats',25)),h('div', { class: 'difficulty' }, info),h('div', { class: 'stream-wrap' }, sample),found));
-}
-
 // ================================================================= CADEIA
 
 export function chainTab(ctx, refresh, cleanup) {
@@ -808,6 +588,7 @@ export function chainTab(ctx, refresh, cleanup) {
   let stats = renderStats();
   renderList();
   renderSync();
+  if(ctx.scanBlock){const entry=chain.entries.get(ctx.scanBlock);ctx.scanBlock=null;if(entry)void inspect(entry);}
 
   // PASSAR O LUMEN para quem não tem: QR do endereço (quem tem internet) ou o próprio app como
   // arquivo único, pela folha de compartilhar do aparelho (Quick Share, Bluetooth, AirDrop) —
@@ -833,12 +614,11 @@ export function chainTab(ctx, refresh, cleanup) {
         h('button', { class: 'link', onclick: shareApp }, 'enviar o app como arquivo'))));
 
   return h('div', { class: 'screen chain' },
-    h('h2', { class: 'title' }, 'cadeia de luz'),
+    h('h2',{class:'title'},'LUMEN Scan'),
     stats,
-    netBox,
-    syncBox,
-    passBox,
-    h('div', { class: 'panel' }, h('p', { class: 'cue' }, 'últimos blocos'), list),
-    detail);
+    h('div',{class:'panel'},h('p',{class:'cue'},'Últimos blocos'),list),detail,
+    h('details',{class:'scan-option'},h('summary',{},'Internet'),netBox),
+    h('details',{class:'scan-option'},h('summary',{},'Sincronizar blocos'),syncBox),
+    h('details',{class:'scan-option'},h('summary',{},'Compartilhar LUMEN'),passBox));
 }
 
