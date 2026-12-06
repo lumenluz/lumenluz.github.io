@@ -12,7 +12,7 @@ const server=createServer(async(req,res)=>{try{
   res.end(await readFile(file));
 }catch{res.writeHead(404);res.end();}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port;
-const browser=await chromium.launch({headless:true});
+const browser=await chromium.launch({headless:true,args:['--use-fake-device-for-media-stream']});
 const deadline=setTimeout(()=>{console.error('universe browser timeout');process.exit(1);},360000);
 try{
  const ctx=await browser.newContext({viewport:{width:1902,height:857},deviceScaleFactor:1,hasTouch:true,isMobile:false,reducedMotion:'no-preference'});
@@ -149,5 +149,32 @@ try{
  assert.equal(await p.locator('.product-dock:visible,.universe-live').count(),0,'locked wallet must not expose commands');
  assert.deepEqual(errors,[]);
  await ctx.close();
+ // Real browser APIs with fake physical input. No claims of air-channel/hardware testing.
+ const audio=await browser.newContext({viewport:{width:390,height:844},permissions:['microphone']});
+ await audio.addInitScript(()=>{
+   localStorage.setItem('lumen.net.v','2');localStorage.setItem('lumen.net.on','0');
+   window.qaMedia={requests:0,tracks:[],played:0};
+   const real=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+   navigator.mediaDevices.getUserMedia=opts=>{window.qaMedia.requests++;return real(opts).then(s=>{window.qaMedia.tracks.push(...s.getAudioTracks());return s;});};
+   const play=AudioBufferSourceNode.prototype.start;
+   AudioBufferSourceNode.prototype.start=function(...args){window.qaMedia.played++;return play.apply(this,args);};
+ });
+ await audio.route('**/*',r=>r.request().url().startsWith(url)?r.continue():r.abort());
+ const ap=await audio.newPage();const ae=[];ap.on('pageerror',e=>ae.push(e.message));
+ await ap.goto(url);await ap.getByRole('button',{name:'acender',exact:true}).click();
+ for(let i=0;i<2;i++){await ap.getByText(i?'repita a senha':'crie uma senha de 6 números',{exact:true}).waitFor();for(const digit of '123456')await ap.getByRole('button',{name:digit,exact:true}).click();}
+ await ap.locator('.universe-dock').getByRole('button',{name:'Transferir',exact:true}).click();
+ await ap.waitForFunction(()=>window.qaMedia.requests===1&&window.qaMedia.tracks.some(t=>t.readyState==='live')&&document.querySelector('.rx .status')?.textContent==='Microfone ativo',{},{timeout:15000});
+ await ap.screenshot({path:out+'/sound-send-listening.png',fullPage:true});
+ await ap.locator('.product-dock').getByRole('button',{name:'Universo',exact:true}).click();
+ await ap.waitForFunction(()=>window.qaMedia.tracks.every(t=>t.readyState==='ended'));
+ await ap.locator('.universe-dock').getByRole('button',{name:'Receber',exact:true}).click();
+ await ap.waitForFunction(()=>window.qaMedia.requests===2&&window.qaMedia.played>0&&window.qaMedia.tracks.some(t=>t.readyState==='live'),{},{timeout:15000});
+ await ap.screenshot({path:out+'/sound-receive-active.png',fullPage:true});
+ await ap.locator('.product-dock').getByRole('button',{name:'Universo',exact:true}).click();
+ await ap.waitForFunction(()=>window.qaMedia.tracks.every(t=>t.readyState==='ended'));
+ assert.deepEqual(ae,[]);
+ await audio.close();
+ console.log('✓ Browser audio: initial tap requests microphone; receive plays code; leaving releases tracks.');
  console.log('✓ Compiled app: fresh wallet, PIN, real local genesis, full viewport at four sizes, deep zoom, return to wallet, offline navigation');
 }finally{clearTimeout(deadline);await browser.close();await new Promise(r=>server.close(r));}
