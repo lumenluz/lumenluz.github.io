@@ -143,7 +143,12 @@ export function makeReceiver({ onPacket }) {
     };
     return h('div', { class: 'rx-mic' },
       h('div', { class: 'spectrum-wrap' }, canvas, btn),
-      pills(Object.keys(PROFILES).map((id) => ({ value: id, label: PROFILE_NAMES[id] })), profile, (v) => { profile = v; prefs.profile = v; savePrefs(); setStatus(`perfil ${PROFILE_NAMES[v]} · toque no microfone`, ''); }));
+      pills(Object.keys(PROFILES).map((id) => ({ value: id, label: PROFILE_NAMES[id] })), profile, (v) => {
+        if (mic) { mic.stop(); mic = null; spectrum?.destroy(); spectrum = null; btn.classList.remove('live'); }
+        profile = v; prefs.profile = v; savePrefs();
+        setStatus(`perfil ${PROFILE_NAMES[v]} · use o mesmo perfil nos dois aparelhos e toque no microfone`, '');
+      }),
+      h('small', { class: 'whisper' }, 'os dois aparelhos precisam usar o mesmo perfil de áudio'));
   };
 
   const renderCam = () => {
