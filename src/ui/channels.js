@@ -67,7 +67,7 @@ export function makeTransmitter(packet, { filename = 'lumen', beforeSound } = {}
         if (info) info.textContent = frames.length > 1 ? `enviando parte ${i + 1} de ${frames.length}` : 'enviando…';
         const current = await playPacket(frames[i], p, { volume: 0.8, onProgress: x => { if (token === epoch) ring?.style.setProperty('--p', (i + x) / frames.length); } });
         if (token !== epoch || destroyed) { current.stop(); return false; }
-        player = current; await current.done; player = null;
+        player = current; await current.done; if (player === current) player = null;
       }
       if (info) info.textContent = 'som enviado · aguardando resposta';
       return true;
@@ -123,12 +123,12 @@ export function makeTransmitter(packet, { filename = 'lumen', beforeSound } = {}
     (v) => { mode = v; render(); });
   const el = h('div', { class: 'tx' }, body, picker);
   render();
-  return { el, repair, startSound: () => playSequence(), destroy: () => { destroyed = true; stopAll(); } };
+  return { el, repair, isPlaying: () => active, startSound: () => playSequence(), destroy: () => { destroyed = true; stopAll(); } };
 }
 
 // ------------------------------------------------------------------ RECEPTOR
 
-export function makeReceiver({ onPacket, onRepair, autoRepair = false }) {
+export function makeReceiver({ onPacket, onRepair, autoRepair = false, ignoreSound }) {
   let mode = 'mic';
   let profile = PROFILES[prefs.profile] ? prefs.profile : 'normal';
   const fragments = new FragmentReceiver();
@@ -159,6 +159,7 @@ export function makeReceiver({ onPacket, onRepair, autoRepair = false }) {
     }, delay);
   };
   const deliver = (bytes, origin) => {
+    if (origin === 'som' && (ignoreSound?.() || repairPlayer)) return;
     const token = generation;
     deliverQueue = deliverQueue.then(async () => {
       if (destroyed || token !== generation) return;
@@ -192,7 +193,7 @@ export function makeReceiver({ onPacket, onRepair, autoRepair = false }) {
             if (s.state === 'data') { setProg(s.progress); setStatus(`${s.bytes} B · ${(s.progress * 100).toFixed(0)}%`, 'live'); }
           },
           onError: (msg) => { setProg(0); setStatus(msg.toLowerCase(), 'warn'); },
-          onPacket: (bytes) => { setProg(1); setStatus('recebido · CRC ok', 'ok'); deliver(bytes, 'som'); },
+          onPacket: (bytes) => { if (token !== generation || ignoreSound?.() || repairPlayer) return; deliver(bytes, 'som'); },
         });
         mic = receiver;
         receiver.setSensitivity(0.0004);
