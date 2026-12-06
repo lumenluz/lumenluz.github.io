@@ -13,7 +13,7 @@ const server=createServer(async(req,res)=>{try{
 }catch{res.writeHead(404);res.end();}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port;
 const browser=await chromium.launch({headless:true});
-const deadline=setTimeout(()=>{console.error('universe browser timeout');process.exit(1);},220000);
+const deadline=setTimeout(()=>{console.error('universe browser timeout');process.exit(1);},360000);
 try{
  const ctx=await browser.newContext({viewport:{width:1902,height:857},deviceScaleFactor:1,hasTouch:true,isMobile:false,reducedMotion:'no-preference'});
  await ctx.addInitScript(()=>{localStorage.setItem('lumen.net.v','2');localStorage.setItem('lumen.net.on','0');});
@@ -89,6 +89,34 @@ try{
  await assertScene('live-mining-mobile');
  await p.getByRole('button',{name:'Mineração ›',exact:true}).click();
  await p.locator('.orb-stage').click(); // stop manual mining
+ // Preserve wallet and mining controls; exercise the connected navigation in the actual compiled app.
+ await p.locator('.product-dock').getByRole('button',{name:'Carteira',exact:true}).click();
+ await p.locator('.product-actions').waitFor();
+ for(const [width,height] of [[320,568],[390,844],[844,390],[1440,900]]){
+   await p.setViewportSize({width,height});
+   for(const [tile,selector] of [['Conectar','.product-connect'],['Transferir','.product-send'],['Receber','.product-receive'],['Mineração','.screen.mine'],['Confirmações','.product-confirmations'],['Cadeia','.screen.chain']]){
+     await p.locator('.product-actions').getByRole('button',{name:new RegExp('^'+tile)}).click();
+     await p.locator(selector).waitFor({state:'visible'});
+     if(tile==='Receber')await p.locator('.product-receive .tx').waitFor();
+     if(tile==='Confirmações')assert.match(await p.locator(selector).innerText(),/Ainda não há transferências/);
+     assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),tile+' '+width+' horizontal overflow');
+     await p.screenshot({path:out+'/product-'+tile+'-'+width+'x'+height+'.png',fullPage:true});
+     await p.locator('.product-dock').getByRole('button',{name:'Carteira',exact:true}).click();
+   }
+   await p.screenshot({path:out+'/product-wallet-'+width+'x'+height+'.png',fullPage:true});
+ }
+ await p.locator('.product-actions').getByRole('button',{name:/^Conectar/}).click();
+ await p.getByRole('button',{name:/Quero enviar/}).click();
+ await p.locator('.product-send .rx').waitFor();
+ await p.locator('.product-dock').getByRole('button',{name:'Carteira',exact:true}).click();
+ await p.locator('.product-actions').getByRole('button',{name:/^Conectar/}).click();
+ await p.getByRole('button',{name:/Quero receber/}).click();
+ await p.locator('.product-receive .tx').waitFor();
+ await p.locator('.product-dock').getByRole('button',{name:'Carteira',exact:true}).click();
+ await p.locator('.product-dock').getByRole('button',{name:'Cofre',exact:true}).click();
+ await p.locator('.vault-page').waitFor();
+ assert.ok(await p.locator('.phrase').evaluate(e=>e.classList.contains('blur')),'seed must remain hidden');
+ await p.locator('.product-dock').getByRole('button',{name:'Carteira',exact:true}).click();
  assert.deepEqual(errors,[]);
  await ctx.close();
  console.log('✓ Compiled app: fresh wallet, PIN, real local genesis, full viewport at four sizes, deep zoom, return to wallet, offline navigation');
