@@ -15,7 +15,7 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1
 const browser=await chromium.launch({headless:true});
 const deadline=setTimeout(()=>{console.error('universe browser timeout');process.exit(1);},150000);
 try{
- const ctx=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:1,hasTouch:true,isMobile:true,reducedMotion:'reduce'});
+ const ctx=await browser.newContext({viewport:{width:1902,height:857},deviceScaleFactor:1,hasTouch:true,isMobile:false,reducedMotion:'no-preference'});
  await ctx.addInitScript(()=>{localStorage.setItem('lumen.net.v','2');localStorage.setItem('lumen.net.on','0');});
  await ctx.route('**/*',r=>r.request().url().startsWith(url)?r.continue():r.abort());
  const p=await ctx.newPage();const errors=[];p.on('pageerror',e=>errors.push(e.message));
@@ -27,6 +27,28 @@ try{
  await p.getByRole('button',{name:/Explorar universo/}).click({timeout:20000});
  await p.locator('.universe-live').waitFor({timeout:10000});
  await p.getByText('Rede de teste · LMN sem valor',{exact:true}).waitFor();
+ // Regression: check the FIRST entry at the user's desktop size, before any resize.
+ // Inspect the backing buffer and rendered pixels, not just the CSS rectangle.
+ async function assertScene(name){
+   await p.waitForTimeout(500);
+   const stats=await p.locator('.universe-canvas').evaluate(c=>{
+     const r=c.getBoundingClientRect(),g=c.getContext('2d'),w=c.width,h=c.height;
+     const pixels=g.getImageData(0,0,w,h).data;
+     let dx=0,dy=0,count=0,bright=0;
+     const at=(x,y)=>{const i=(y*w+x)*4;return (pixels[i]+pixels[i+1]+pixels[i+2])/3;};
+     for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){
+       const v=at(x,y);dx+=Math.abs(v-at(x+1,y));dy+=Math.abs(v-at(x,y+1));if(v>75)bright++;count++;
+     }
+     return {w,h,cssW:r.width,cssH:r.height,dx:dx/Math.max(1,count),dy:dy/Math.max(1,count),bright,aspectError:Math.abs((w/h)/(r.width/r.height)-1)};
+   });
+   await p.screenshot({path:out+'/'+name+'.png'});
+   console.log('PIXELS '+name+' '+JSON.stringify(stats));
+   assert.ok(stats.w>=100&&stats.h>=100&&stats.aspectError<.025,name+' invalid backing buffer '+JSON.stringify(stats));
+   assert.ok(stats.dy>.025&&stats.dx>.025&&stats.dy/stats.dx>.08,name+' blank or vertically stretched render '+JSON.stringify(stats));
+   assert.ok(stats.bright>20,name+' no discernible stars or blocks');
+ }
+ await assertScene('first-entry-desktop-no-resize');
+
  await p.getByRole('button',{name:'Blocos',exact:true}).click();
  await p.locator('.universe-list button').first().click();
  assert.match(await p.locator('.universe-detail').innerText(),/Bloco #0/);
@@ -38,7 +60,7 @@ try{
   const box=await p.locator('.universe-canvas').boundingBox();
   assert.ok(Math.abs(box.x)<1&&Math.abs(box.y)<1&&Math.abs(box.width-width)<1&&Math.abs(box.height-height)<1,'canvas must fill viewport');
   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'horizontal overflow');
-  await p.screenshot({path:out+'/'+width+'x'+height+'.png'});
+  await assertScene(width+'x'+height);
  }
  await p.setViewportSize({width:390,height:844});
  for(let i=0;i<15;i++)await p.getByRole('button',{name:'Aproximar'}).click();
@@ -49,6 +71,7 @@ try{
  await ctx.setOffline(true);
  await p.getByRole('button',{name:'‹ Carteira',exact:true}).click();
  await p.getByRole('button',{name:/Explorar universo/}).click();
+ await assertScene('offline-reentry-no-resize');
  await p.getByRole('button',{name:'Blocos',exact:true}).click();
  assert.match(await p.locator('.universe-list').innerText(),/#0/);
  assert.deepEqual(errors,[]);
