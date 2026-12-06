@@ -65,7 +65,7 @@ export class AcousticLink {
     if(this.closed||this.connected)return;
     if(this.attempt>=5){this.state('retry',{reason:'Conexão não confirmada'});return;}
     const profile=this.attempt++===0?this.profile:'robusto';
-    void this.talk(LINK.ACCEPT,'accept',profile,()=>{this.state('ready-listen');this.after(19000,()=>this.acceptAgain());});
+    void this.talk(LINK.ACCEPT,'accept',profile,()=>{this.state('ready-listen');this.after(32000,()=>this.acceptAgain());});
   }
   retry(){
     if(this.closed||this.sending)return;
@@ -85,7 +85,7 @@ export class AcousticLink {
         void this.talk(LINK.REPLY,'reply',this.profile,()=>{this.state('offer-listen');this.after(30000,()=>{this.nonce=null;this.peerOffer=null;this.state('discover');});});
       }else if(this.nonce&&bytesEqual(msg.nonce,this.nonce)&&msg.kind===LINK.OFFER&&!this.connected){
         if(this.peerOffer&&!bytesEqual(this.peerOffer.addrs[0],msg.offer.addrs[0]))return true;
-        this.peerOffer=msg.offer;this.profile=linkProfile(profile,this.quality());this.attempt=0;this.acceptAgain();
+        const first=!this.peerOffer;this.peerOffer=msg.offer;this.profile=linkProfile(profile,this.quality());if(first)this.attempt=0;this.acceptAgain();
       }else if(this.nonce&&bytesEqual(msg.nonce,this.nonce)&&msg.kind===LINK.READY&&this.peerOffer&&!this.connected){
         this.clear();this.connected=true;this.state('connected');this.onConnected(this.peerOffer);
       }
