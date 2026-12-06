@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict';
+import {sceneBlocks,sceneSignature,randomFor,zoomParts,projectBlock} from '../src/ui/universe-model.js';
+const entry=(h,id)=>({hex:id,txs:[{}],header:{time:100+h},bytes:new Uint8Array(80)});
+let entries=[entry(0,'genesis'),entry(1,'one'),entry(2,'two')];
+const chain={height:2,tipHex:'two',entryAt:h=>entries[h]};
+const miner={running:false,template:null,workers:[],hashrate:0};
+const first=sceneBlocks(chain,miner);
+assert.deepEqual(first.map(x=>x.height),[2,1,0]);
+assert.equal(first.some(x=>x.candidate),false);
+miner.running=true;miner.template={height:3,txs:[{}]};miner.templateTip='two';
+assert.equal(sceneBlocks(chain,miner).some(x=>x.candidate),false,'no actual active worker');
+miner.workers=[{}];
+assert.equal(sceneBlocks(chain,miner)[0].candidate,true);
+assert.equal(sceneBlocks(chain,miner)[0].hash,null);
+entries[2]=entry(2,'newtip');chain.tipHex='newtip';
+const changed=sceneBlocks(chain,miner);
+assert.equal(changed.some(x=>x.candidate),false,'stale candidate hidden after reorg');
+assert.notEqual(sceneSignature(first),sceneSignature(changed));
+assert.equal(sceneBlocks(chain,miner,1).length,1);
+const a=randomFor('one'),b=randomFor('one'),c=randomFor('two');
+assert.equal(a(),b());assert.notEqual(a(),c());
+for(const z of [-1e9,-1000,-10,0,10,1000,1e9]){const p=zoomParts(z);assert.ok(p.scale>=1&&p.scale<=3.0000001);const q=projectBlock(first[0],0,100,100,300,z,0,0);assert.ok(Number.isFinite(q.x)&&Number.isFinite(q.y)&&q.size>0);}
+assert.deepEqual(entries.map(e=>e.hex),['genesis','one','newtip']);
+console.log('✓ Universo: dados reais, candidato local, reorganização, textura determinística, zoom profundo e leitura sem mutação');
