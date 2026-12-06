@@ -1,7 +1,7 @@
 // LUMEN v0.2 — ponto de entrada (Cadeia de Luz, rede de teste).
 import { h, svgIcon } from './ui/dom.js';
 import { logoSVG, Cosmos, celebrate } from './ui/visual.js';
-import { walletTab, sendTab, receiveTab, mineTab, chainTab, getMiner } from './ui/tabs.js';
+import { walletTab, sendTab, receiveTab, mineTab, chainTab, vaultTab, getMiner } from './ui/tabs.js';
 import { Chain, memoryChainStore } from './core/chain.js';
 import { indexedDbChainStore } from './core/store.js';
 import { KeyWallet, localKeyStore } from './core/keys.js';
@@ -14,6 +14,13 @@ const TABS = [
   { id: 'receber', label: 'Receber', icon: 'receive', view: receiveTab },
   { id: 'minerar', label: 'Minerar', icon: 'mine', view: mineTab },
   { id: 'cadeia', label: 'Cadeia', icon: 'audit', view: chainTab },
+  { id: 'cofre', label: 'Cofre', icon: 'vault', view: vaultTab },
+];
+// Menu ⋯ — o que não é do dia a dia aparece só quando pedido.
+const MENU = [
+  { id: 'minerar', label: 'mineração', sub: 'velocidade, alvo, blocos achados', icon: 'mine' },
+  { id: 'cadeia', label: 'cadeia', sub: 'blocos, sincronizar, internet, passar o app', icon: 'audit' },
+  { id: 'cofre', label: 'cofre', sub: 'suas 9 palavras e backup', icon: 'vault' },
 ];
 
 const fromHash = location.hash.slice(1);
@@ -22,24 +29,32 @@ const cleanup = new Set();
 const sky = h('canvas', { class: 'cosmos', 'aria-hidden': 'true' });
 const cosmos = new Cosmos(sky);
 const main = h('main', { class: 'view' }, h('div', { class: 'loading' }, h('i'), 'acendendo a cadeia…'));
-const balanceEl = h('span', {});
 const heightEl = h('span', { class: 'net' });
-const dock = h('nav', { class: 'dock hidden' });
+const menuBtn = h('button', { class: 'menu-btn hidden', title: 'mais', onclick: () => openMenu() }, h('i'), h('i'), h('i'));
+const brandBtn = h('button', { class: 'brand', onclick: () => show('luz'), html: `${logoSVG(26)}<b>LUMEN</b>` });
 let ctx = null;
 
 document.body.prepend(sky);
 document.getElementById('app').append(
   h('header', { class: 'top' },
-    h('button', { class: 'brand', onclick: () => show('luz'), html: `${logoSVG(26)}<b>LUMEN</b>` }),
-    h('div', { class: 'top-r' }, heightEl, balanceEl)),
-  main, dock);
+    brandBtn,
+    h('div', { class: 'top-r' }, heightEl, menuBtn)),
+  main);
+
+function openMenu() {
+  const close = () => { sheet.classList.remove('open'); setTimeout(() => sheet.remove(), 250); };
+  const sheet = h('div', { class: 'sheet', onclick: (e) => { if (e.target === sheet) close(); } },
+    h('div', { class: 'sheet-in' }, ...MENU.map((it) => h('button', { class: 'sheet-item', onclick: () => { close(); show(it.id); } },
+      svgIcon(it.icon, 20), h('div', {}, h('b', {}, it.label), h('small', {}, it.sub))))));
+  document.body.append(sheet);
+  requestAnimationFrame(() => sheet.classList.add('open'));
+}
 
 function updateHeader() {
   if (!ctx) return;
   const { chain, wallet } = ctx;
-  const bal = wallet.ready ? wallet.balance(chain) : null;
-  balanceEl.textContent = bal ? `${fmtLMN(bal.spendable + bal.immature + bal.incoming, 2)} LMN` : '';
-  balanceEl.title = bal ? `disponível ${fmtLMN(bal.spendable)} · amadurecendo ${fmtLMN(bal.immature)} · a confirmar ${fmtLMN(bal.incoming)}` : '';
+  menuBtn.classList.toggle('hidden', !wallet.ready);
+  heightEl.classList.toggle('hidden', !wallet.ready);
   const ns = ctx.netStatus;
   const on = ns?.running;
   heightEl.replaceChildren(h('i'), h('span', { class: 'net-id' }, `${NET.id} · `), `#${chain.height.toLocaleString('pt-BR')}`, h('span', {}, on ? ` · internet ${ns.connected}/${ns.relays.length}` : ' · offline'), getMiner(ctx).auto && getMiner(ctx).running ? h('span', { class: 'confirming' }, ' · confirmando') : '');
@@ -50,8 +65,7 @@ function updateHeader() {
 function render(animate = false) {
   for (const fn of cleanup) { try { fn(); } catch { /* ok */ } }
   cleanup.clear();
-  dock.replaceChildren(...TABS.map((t) => h('button', { class: `dock-btn ${t.id === current ? 'on' : ''}`, title: t.label, onclick: () => show(t.id) }, svgIcon(t.icon, 22), h('span', {}, t.label))));
-  dock.classList.toggle('hidden', !ctx.wallet.ready);
+  brandBtn.classList.toggle('away', current !== 'luz'); // fora do início, a marca vira "voltar"
   const tab = TABS.find((t) => t.id === current);
   main.replaceChildren(h('div', { class: animate ? 'enter' : '' }, tab.view(ctx, render, cleanup)));
   updateHeader();
@@ -127,7 +141,6 @@ addEventListener('lumen:go', (e) => show(e.detail));
   chain.onChange(() => {
     updateHeader();
     watchWallet();
-    if (current === 'luz' && wallet.ready) { clearTimeout(timer); timer = setTimeout(render, 400); }
   });
   render();
 })();

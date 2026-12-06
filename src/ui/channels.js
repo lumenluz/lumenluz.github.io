@@ -93,10 +93,12 @@ export function makeTransmitter(packet, { filename = 'lumen' } = {}) {
   };
 
   const render = () => { stopAll(); body.replaceChildren(mode === 'som' ? renderSom() : mode === 'luz' ? renderLuz() : renderTexto()); };
-  const el = h('div', { class: 'tx' },
-    modes([{ value: 'luz', label: 'Luz', icon: 'light' }, { value: 'som', label: 'Som', icon: 'sound' }, { value: 'texto', label: 'Texto', icon: 'text' }], mode,
-      (v) => { mode = v; prefs.txMode = v; savePrefs(); render(); }),
-    body);
+  // Um canal na tela (o escolhido); os outros só aparecem em "outro jeito".
+  const picker = modes([{ value: 'luz', label: 'Luz', icon: 'light' }, { value: 'som', label: 'Som', icon: 'sound' }, { value: 'texto', label: 'Texto', icon: 'text' }], mode,
+    (v) => { mode = v; prefs.txMode = v; savePrefs(); render(); });
+  picker.classList.add('hidden');
+  const other = h('button', { class: 'link other-way', onclick: () => { picker.classList.toggle('hidden'); other.classList.add('hidden'); } }, 'outro jeito');
+  const el = h('div', { class: 'tx' }, body, picker, other);
   render();
   return { el, destroy: stopAll };
 }
@@ -164,7 +166,7 @@ export function makeReceiver({ onPacket }) {
         });
         try { await cam.start(devId); } catch { await cam.start(); } // câmera salva sumiu: volta ao padrão
         btn.classList.add('live');
-        setStatus('aponte para o QR do outro aparelho', 'live');
+        setStatus('', 'live');
         swap.style.display = (await CameraReceiver.cameras()).length > 1 ? '' : 'none';
       } catch (e) { cam = null; btn.classList.remove('live'); setStatus(`toque para ligar a câmera · ${e.message}`, 'warn'); }
     };
@@ -207,14 +209,15 @@ export function makeReceiver({ onPacket }) {
     body.replaceChildren(mode === 'mic' ? renderMic() : mode === 'cam' ? renderCam() : mode === 'file' ? renderFile() : renderText());
   };
 
-  const el = h('div', { class: 'rx' },
-    modes([
-      { value: 'cam', label: 'Luz', icon: 'camera' },
-      { value: 'mic', label: 'Som', icon: 'mic' },
-      { value: 'file', label: 'Gravação', icon: 'file' },
-      { value: 'text', label: 'Texto', icon: 'text' },
-    ], mode, (v) => { mode = v; prefs.rxMode = v; savePrefs(); render(); }),
-    body, bar, status);
+  const picker = modes([
+    { value: 'cam', label: 'Luz', icon: 'camera' },
+    { value: 'mic', label: 'Som', icon: 'mic' },
+    { value: 'file', label: 'Gravação', icon: 'file' },
+    { value: 'text', label: 'Texto', icon: 'text' },
+  ], mode, (v) => { mode = v; prefs.rxMode = v; savePrefs(); render(); });
+  picker.classList.add('hidden');
+  const other = h('button', { class: 'link other-way', onclick: () => { picker.classList.toggle('hidden'); other.classList.add('hidden'); } }, 'outro jeito');
+  const el = h('div', { class: 'rx' }, body, bar, status, picker, other);
   render();
   return { el, destroy: stopAll };
 }
