@@ -24,7 +24,8 @@ try{
    await p.getByText(round?'repita a senha':'crie uma senha de 6 números',{exact:true}).waitFor({timeout:20000});
    for(const digit of '123456')await p.getByRole('button',{name:digit,exact:true}).click();
  }
- await p.getByRole('button',{name:/Explorar universo/}).click({timeout:20000});
+ // Unlock/setup now lands directly in the immersive home, not a separate preview.
+ await p.locator('.universe-live').waitFor({timeout:20000});
  await p.locator('.universe-live').waitFor({timeout:10000});
  await p.getByText('Rede de teste · LMN sem valor',{exact:true}).waitFor();
  // Regression: check the FIRST entry at the user's desktop size, before any resize.
@@ -48,6 +49,15 @@ try{
    assert.ok(stats.bright>20,name+' no discernible stars or blocks');
  }
  await assertScene('first-entry-desktop-no-resize');
+ assert.equal(await p.locator('.universe-live .product-command-menu').evaluate(e=>e.open),false);
+ assert.match(await p.locator('.universe-eyebrow').innerText(),/SALDO DISPONÍVEL/);
+ await p.locator('.universe-dock').getByRole('button',{name:'Transferir',exact:true}).click();
+ await p.locator('.product-send .rx').waitFor();
+ await p.locator('.product-dock').getByRole('button',{name:'Universo',exact:true}).click();
+ await p.locator('.universe-dock').getByRole('button',{name:'Receber',exact:true}).click();
+ await p.locator('.product-receive .tx').waitFor();
+ await p.locator('.product-dock').getByRole('button',{name:'Universo',exact:true}).click();
+ await p.locator('.universe-live').waitFor();
 
  await p.getByRole('button',{name:'Blocos',exact:true}).click();
  await p.locator('.universe-list button').first().click();
@@ -61,6 +71,11 @@ try{
   assert.ok(Math.abs(box.x)<1&&Math.abs(box.y)<1&&Math.abs(box.width-width)<1&&Math.abs(box.height-height)<1,'canvas must fill viewport');
   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'horizontal overflow');
   await assertScene(width+'x'+height);
+  await p.locator('.universe-live .product-command-menu summary').click();
+  await p.locator('.universe-live .product-command').getByText('Conectar',{exact:true}).waitFor({state:'visible'});
+  await p.screenshot({path:out+'/universe-commands-'+width+'x'+height+'.png'});
+  await p.keyboard.press('Escape');
+  assert.equal(await p.locator('.universe-live .product-command-menu').evaluate(e=>e.open),false);
  }
  await p.setViewportSize({width:390,height:844});
  for(let i=0;i<15;i++)await p.getByRole('button',{name:'Aproximar'}).click();
@@ -129,6 +144,9 @@ try{
  await p.locator('.vault-page').waitFor();
  assert.ok(await p.locator('.phrase').evaluate(e=>e.classList.contains('blur')),'seed must remain hidden');
  await p.locator('.product-dock').getByRole('button',{name:'Carteira',exact:true}).click();
+ await openCommand('Trancar');
+ await p.locator('.genesis.locked').waitFor();
+ assert.equal(await p.locator('.product-dock:visible,.universe-live').count(),0,'locked wallet must not expose commands');
  assert.deepEqual(errors,[]);
  await ctx.close();
  console.log('✓ Compiled app: fresh wallet, PIN, real local genesis, full viewport at four sizes, deep zoom, return to wallet, offline navigation');
