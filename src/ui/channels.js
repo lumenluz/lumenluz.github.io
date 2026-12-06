@@ -1,3 +1,4 @@
+import {packetArchive,ARCHIVE_MAX_BYTES} from '../transport/archive.js';
 import {fragmentPacket, FragmentReceiver, isFragmentFrame, isRepairFrame, decodeRepair, FRAGMENT_BYTES, MAX_TRANSFER_BYTES} from '../transport/fragments.js';
 import {materialIcon} from './material-icon.js';
 // LUMEN — transmissor e receptor (Som · Luz · Texto). Mínimo de palavras: o gesto explica.
@@ -94,7 +95,17 @@ export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, g
       ring,
       profilesPanel(pills(Object.keys(PROFILES).map((id) => ({ value: id, label: PROFILE_NAMES[id] })), profile, (v) => { stopAll();profile = v; prefs.profile = v; savePrefs(); upd(); mark(); })),
       h('div', { class: 'row center' }, info,
-        h('button', { class: 'icon-btn', title: 'Baixar áudio .wav (fita, rádio, arquivo)', onclick: () => {if(segmented()){toast('Para arquivos grandes use texto ou QR','info');return;}downloadBlob(packetToWav(packet, profile, { volume: 0.8, repeat: 2 }), `${filename}-${profile}.wav`);} }, svgIcon('download', 18))));
+        h('button',{class:'icon-btn',title:'Baixar gravação WAV para rádio ou fita','aria-label':'Baixar gravação WAV',onclick:async e=>{
+          if(playing||destroyed)return;
+          const button=e.currentTarget,token=epoch;button.disabled=true;
+          try{
+            const result=await packetArchive(packet,{profile,repeat:2,cancelled:()=>destroyed||token!==epoch||playing,onProgress:v=>{info.textContent='Preparando gravação · '+Math.round(v*100)+'%';}});
+            if(destroyed||token!==epoch)return;
+            downloadBlob(result.blob,filename+'-'+profile+'.wav');
+            info.textContent='Gravação pronta · '+fmtDuration(result.seconds)+' · entrega não confirmada';
+          }catch(err){if(!destroyed&&token===epoch)info.textContent=err.message;}
+          finally{button.disabled=false;}
+        }},svgIcon('download',18))));
   };
 
   const renderLuz = () => {
@@ -129,10 +140,11 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
   let profile = PROFILES[prefs.profile] ? prefs.profile : 'normal';
   const fragments=new FragmentReceiver();let repairTimer=null,repairPlayer=null,repairCount=0,destroyed=false,queue=Promise.resolve(),starting=null;
   let mic = null, cam = null, spectrum = null, startListening=null, generation=0;
+  let measured={rms:0,toneFraction:0,samples:0,sampleRate:0},lastTone=0;
   const body = h('div', { class: 'rx-body' });
   const status = h('div', { class: 'status' });
   const bar = h('div', { class: 'line' }, h('i'));
-  const setStatus = (msg, kind = '') => { const c=`status ${kind}`;if(status.className!==c)status.className=c;if(status.textContent!==msg)status.textContent=msg; };
+  const setStatus = (msg, kind = '') => { const c=`status ${kind}`;if(status.className!==c)status.className=c;if(status.textContent!==msg)status.textContent=msg;measured.status=msg;if(kind==='err'||kind==='warn')measured.lastError=msg; };
   const setProg = (p) => { bar.firstChild.style.width = `${(p * 100).toFixed(1)}%`; };
   const setMicState=value=>{body.dataset.micState=value;onState?.(value);};
   const stopAll = () => { generation++;clearTimeout(repairTimer);repairPlayer?.stop();repairPlayer=null;starting=null;mic?.stop();mic=null;cam?.stop();cam=null;spectrum?.destroy();spectrum=null;setMicState('off'); };
@@ -175,11 +187,12 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
       const token=generation;
       setMicState('requesting');setStatus('Permita o microfone','live');
       const receiver=new MicReceiver({
-        onCapture:({samples,sampleRate,rms})=>{if(token===generation){body.dataset.samples=String(samples);body.dataset.sampleRate=String(sampleRate);body.dataset.rms=rms.toFixed(5);}},
-        onFrame:(mag,rms,frac,best)=>{if(token===generation)spectrum?.feed(mag,rms,frac,best);},
+        suspendDecoding:()=>!!(ignoreSound?.()||repairPlayer),
+        onCapture:({samples,sampleRate,rms,settings})=>{if(token===generation){measured={...measured,samples,sampleRate,rms,settings};body.dataset.samples=String(samples);body.dataset.sampleRate=String(sampleRate);body.dataset.rms=rms.toFixed(5);}},
+        onFrame:(mag,rms,frac,best)=>{if(token===generation){if(best>=0&&frac>.35){measured.toneFraction=frac;measured.rms=rms;lastTone=performance.now();}spectrum?.feed(mag,rms,frac,best);}},
         onStatus:s=>{if(token!==generation)return;if(ignoreSound?.()||repairPlayer)return;if(s.state==='sync'){onSignal?.();onState?.('signal');setStatus('Sinal detectado','live');}if(s.state==='data'){setProg(s.progress);setStatus('Recebendo · '+Math.round(s.progress*100)+'%','live');}},
         onError:msg=>{if(token===generation){setProg(0);setStatus(msg,'warn');}},
-        onPacket:(bytes,p)=>{if(token===generation&&!ignoreSound?.()&&!repairPlayer){setProg(1);setStatus('Dados recebidos · verificando','live');deliver(bytes,'som',p);}},
+        onPacket:(bytes,p)=>{if(token===generation&&!ignoreSound?.()&&!repairPlayer){measured.profile=p;measured.packets=(measured.packets||0)+1;setProg(1);setStatus('Dados recebidos · verificando','live');deliver(bytes,'som',p);}},
       });
       mic=receiver;receiver.setSensitivity(.0004);
       try{
@@ -231,12 +244,14 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
     const btn = h('button', { class: 'drop' }, svgIcon('file', 28), h('span', {}, '.wav · .mp3 · gravação'));
     btn.onclick = async () => {
       const f = await pickFile('audio/*,.wav');
-      if (!f) return;
-      setStatus(`lendo ${f.name}…`, 'live');
+      if(!f||destroyed)return;
+      if(f.size>64*1024*1024){setStatus('Arquivo maior que 64 MB','err');return;}
+      const token=generation;
+      setStatus('Lendo gravação…','live');
       let found = 0;
       try {
-        const dur = await decodeAudioFile(f, { onPacket: (bytes) => { found++; deliver(bytes, 'arquivo'); } });
-        setStatus(found ? `${found} pacote(s) · ${dur.toFixed(1)} s` : `nada encontrado · ${dur.toFixed(1)} s`, found ? 'ok' : 'warn');
+        const dur=await decodeAudioFile(f,{onPacket:bytes=>{if(!destroyed&&token===generation){found++;deliver(bytes,'arquivo');}}});
+        await queue;if(!destroyed&&token===generation)setStatus(found?found+' quadros lidos · '+dur.toFixed(1)+' s · verifique a validação':'Nenhum sinal válido encontrado',found?'ok':'warn');
       } catch (e) { setStatus(e.message, 'err'); }
     };
     return btn;
@@ -267,7 +282,11 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
     { value: 'file', label: 'Gravação', icon: 'file' },
     { value: 'text', label: 'Texto', icon: 'text' },
   ], mode, (v) => { mode = v; render();onMode?.(v); });
-  const el = h('div', { class: 'rx'+(guided?' guided-channel':'') }, body, bar, status, guided?h('details',{class:'channel-alternatives'},h('summary',{},'Outros meios'),picker):picker);
+  const reading=h('pre',{class:'audio-diagnostic-reading'});
+  const snapshot=()=>({sampleRate:measured.sampleRate,samples:measured.samples,levelDbfs:measured.rms>0?Math.round(20*Math.log10(measured.rms)):null,toneFraction:performance.now()-lastTone<2500?Number(measured.toneFraction.toFixed(2)):null,profile:measured.profile||null,packets:measured.packets||0,settings:measured.settings||{},status:measured.status||'',lastError:measured.lastError||''});
+  const refreshDiagnostic=()=>{const d=snapshot();reading.textContent='Amostras: '+d.samples+' · '+d.sampleRate+' Hz\nNível: '+(d.levelDbfs===null?'sem sinal':d.levelDbfs+' dBFS')+'\nPerfil: '+(d.profile||'não detectado')+'\nPacotes válidos: '+d.packets+'\n'+(d.lastError||d.status);};
+  const diagnostic=h('details',{class:'audio-diagnostic',ontoggle:()=>{if(diagnostic.open)refreshDiagnostic();}},h('summary',{},'Diagnóstico de áudio'),reading,h('button',{class:'link',onclick:refreshDiagnostic},'Atualizar leitura'),h('button',{class:'link',onclick:()=>downloadBlob(new Blob([JSON.stringify(snapshot(),null,2)],{type:'application/json'}),'lumen-diagnostico.json')},'Exportar diagnóstico'));
+  const el = h('div', { class: 'rx'+(guided?' guided-channel':'') }, body, bar, status, guided?h('details',{class:'channel-alternatives'},h('summary',{},'Outros meios'),picker,diagnostic):picker);
   render();
-  return { el, destroy:()=>{destroyed=true;stopAll();}, startListening:()=>mode==='mic'&&startListening?startListening():Promise.resolve(false), isListening:()=>!!mic?.running };
+  return { el, destroy:()=>{destroyed=true;stopAll();}, startListening:()=>mode==='mic'&&startListening?startListening():Promise.resolve(false), isListening:()=>!!mic?.running,selectFile:()=>{if(!destroyed)picker.querySelector('[aria-label="Gravação"]')?.click();},quality:()=>({...measured,toneFraction:performance.now()-lastTone<2500?measured.toneFraction:0}) };
 }

@@ -7,7 +7,7 @@ const dist=resolve('dist'),out=resolve('qa-acoustic');await mkdir(out,{recursive
 const server=createServer(async(req,res)=>{try{const p=new URL(req.url,'http://localhost').pathname,file=resolve(dist,'.'+(p==='/'?'/index.html':p));if(!file.startsWith(dist+'/'))throw Error('path');res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.webmanifest':'application/manifest+json','.svg':'image/svg+xml'})[extname(file)]||'application/octet-stream');res.end(await readFile(file));}catch{res.writeHead(404);res.end();}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port;
 const browser=await chromium.launch({headless:true,args:['--autoplay-policy=no-user-gesture-required','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
-const deadline=setTimeout(()=>{console.error('acoustic browser deadline');process.exit(1);},720000);
+const deadline=setTimeout(()=>{console.error('acoustic browser deadline');process.exit(1);},840000);
 const traces=[],errors=[];let a,b;
 try{
  const setup=async name=>{
@@ -27,7 +27,7 @@ try{
         const buf=this.buffer;if(this.context!==wire&&buf&&buf.duration>1&&buf.numberOfChannels){
           const ch=buf.getChannelData(0),u=new Uint8Array(ch.length*2),v=new DataView(u.buffer);for(let i=0;i<ch.length;i++)v.setInt16(i*2,Math.round(Math.max(-1,Math.min(1,ch[i]))*32767),true);
           let str='';for(let i=0;i<u.length;i+=16384)str+=String.fromCharCode(...u.subarray(i,i+16384));
-          void window.qaForwardWave({rate:buf.sampleRate,seconds:buf.duration,pcm:btoa(str)}).catch(e=>console.error('WIRE',e));
+          void window.qaForwardWave({rate:buf.sampleRate,seconds:buf.duration,pcm:btoa(str),phase:document.querySelector('.conversation-flow')?.dataset.phase,linkPhase:document.querySelector('.conversation-flow')?.dataset.linkPhase}).catch(e=>console.error('WIRE',e));
         }return original.apply(this,args);
       };
    });
@@ -35,9 +35,12 @@ try{
    return{ctx,p,name,frames:0};
  };
  a=await setup('A');b=await setup('B');
+ const lost=new Set();
  for(const [from,to] of [[a,b],[b,a]])await from.p.exposeFunction('qaForwardWave',async frame=>{
-   const n=++from.frames,drop=from.name==='B'&&n===1||from.name==='A'&&n===3;
-   traces.push({from:from.name,n,seconds:frame.seconds,drop});console.log('WIRE',JSON.stringify(traces.at(-1)));
+   const n=++from.frames,key=frame.phase==='send'?'payment':frame.linkPhase;
+   const target=from.name==='B'&&['announce','ready'].includes(key)||from.name==='A'&&['accept','payment'].includes(key);
+   const drop=target&&!lost.has(key);if(drop)lost.add(key);
+   traces.push({from:from.name,n,seconds:frame.seconds,phase:frame.phase,linkPhase:frame.linkPhase,drop,key});console.log('WIRE',JSON.stringify(traces.at(-1)));
    if(!drop)await to.p.evaluate(f=>window.qaReceiveWave(f),frame);
  });
  for(const d of [a,b]){
@@ -55,10 +58,10 @@ try{
  await b.p.locator('.universe-dock').getByRole('button',{name:'Receber',exact:true}).click();
  await b.p.waitForFunction(()=>document.querySelector('.rx-body')?.dataset.micState==='active');
  await b.p.waitForFunction(()=>document.querySelector('.product-receive')?.dataset.phase==='announce',{},{timeout:15000});
- assert.equal(await b.p.locator('.conversation-content>.tx:visible').count(),1);
+ assert.equal(await b.p.locator('.conversation-content>.link-pulse:visible').count(),1);
  assert.equal(await b.p.locator('.conversation-content>.rx:visible').count(),0,'announce must not show the microphone at the same time');
- await a.p.locator('input.amount').waitFor({timeout:65000});
- await b.p.waitForFunction(()=>document.querySelector('.product-receive')?.dataset.peerDetected==='true',{},{timeout:25000});
+ await a.p.locator('input.amount').waitFor({timeout:150000});
+ await b.p.waitForFunction(()=>{const e=document.querySelector('.product-receive');return e?.dataset.peerDetected==='true'&&e.dataset.phase==='payment'&&e.dataset.linkPhase==='connected';},{},{timeout:25000});
  assert.equal(await a.p.locator('.product-send').getAttribute('data-phase'),'amount');
  assert.equal(await b.p.locator('.product-receive').getAttribute('data-phase'),'payment');
  assert.equal(await b.p.locator('.conversation-content>.tx:visible').count(),0);
@@ -70,7 +73,7 @@ try{
  await a.p.waitForFunction(()=>document.querySelector('.product-send')?.dataset.phase==='send',{},{timeout:20000});
  assert.equal(await a.p.locator('.conversation-content>.tx:visible').count(),1);
  assert.equal(await a.p.locator('.conversation-content>.rx:visible').count(),0);
- await a.p.waitForFunction(()=>document.querySelector('.product-send')?.dataset.phase==='listen',{},{timeout:420000});
+ await a.p.waitForFunction(()=>document.querySelector('.product-send')?.dataset.phase==='listen',{},{timeout:480000});
  assert.equal(await a.p.locator('.conversation-content>.tx:visible').count(),0);
  assert.equal(await a.p.locator('.conversation-content>.rx:visible').count(),1);
  await b.p.locator('.received').waitFor({timeout:420000});
@@ -79,13 +82,13 @@ try{
  await b.p.waitForFunction(()=>document.querySelector('.product-receive')?.dataset.phase==='received');
  assert.equal(await a.p.locator('.product-send').getAttribute('data-phase'),'receipt');
  for(const d of [a,b])assert.equal(await d.p.locator('.conversation-content > :visible').count(),1,'only one action/result after receipt');
- assert.ok(traces.some(x=>x.from==='B'&&x.n===1&&x.drop),'first discovery lost');
- assert.ok(traces.some(x=>x.from==='A'&&x.n===3&&x.drop),'payment fragment lost');
+ assert.ok(lost.has('announce')&&lost.has('accept')&&lost.has('ready'),'lost initial probe, acceptance and readiness must recover');
+ assert.ok(lost.has('payment'),'payment fragment lost');
  assert.ok(traces.filter(x=>x.from==='B'&&!x.drop).length>=3,'repeat discovery, repair, ACK');
  await a.p.screenshot({path:out+'/browser-sent-receipt.png',fullPage:true});
  await b.p.screenshot({path:out+'/browser-payment-received.png',fullPage:true});
  assert.deepEqual(errors,[]);
- console.log('BROWSER LINK SUCCESS: real independent compiled applications, PCM bridge, lost announcement and fragment, signature/PIN, accepted value, unauthenticated receipt');
+ console.log('BROWSER LINK SUCCESS: real independent compiled applications, PCM bridge, lost probe, acceptance, readiness and fragment, signature/PIN, accepted value, unauthenticated receipt');
  await writeFile(out+'/browser-link.json',JSON.stringify({passed:true,traces},null,2));
 }catch(e){
  console.error('BROWSER LINK FAILED',e.message,JSON.stringify(traces),errors);

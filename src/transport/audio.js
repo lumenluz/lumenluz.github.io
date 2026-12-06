@@ -18,7 +18,7 @@ async function runningContext(ctx, timeout = 4000) {
   } finally { clearTimeout(timer); }
 }
 export function unlockSound() {
-  try { return runningContext(audioContext()).then(()=>true,()=>false); }
+  try { duplexSession();return runningContext(audioContext()).then(()=>true,()=>false); }
   catch { return Promise.resolve(false); }
 }
 export function microphoneError(e) {
@@ -134,10 +134,20 @@ export class MicReceiver {
       await runningContext(ctx);
       check();
       this.source = ctx.createMediaStreamSource(stream);
-      this.demod = profileId === 'auto' ? new AutoDemodulator(ctx.sampleRate, this.h) : new Demodulator(ctx.sampleRate, profileId, this.h);
-      if (this.sensitivity) this.demod.setSensitivity(this.sensitivity);
-      let total=0,lastReport=0,energy=0,count=0;
-      const feed=samples=>{if(!this.running||token!==this.generation)return;total+=samples.length;for(const x of samples){energy+=x*x;count++;}if(total-lastReport>=ctx.sampleRate/4){this.h.onCapture?.({samples:total,sampleRate:ctx.sampleRate,rms:Math.sqrt(energy/Math.max(1,count))});lastReport=total;energy=count=0;}this.demod.push(samples);};
+      const newDemod=()=>{const d=profileId==='auto'?new AutoDemodulator(ctx.sampleRate,this.h):new Demodulator(ctx.sampleRate,profileId,this.h);if(this.sensitivity)d.setSensitivity(this.sensitivity);return d;};
+      this.demod=newDemod();
+      const raw=stream.getAudioTracks()[0]?.getSettings?.()||{};
+      const settings={echoCancellation:raw.echoCancellation,noiseSuppression:raw.noiseSuppression,autoGainControl:raw.autoGainControl,channelCount:raw.channelCount};
+      let total=0,lastReport=0,energy=0,count=0,paused=false,first;
+      const captured=new Promise(resolve=>{first=resolve;});
+      const feed=samples=>{
+        if(!this.running||token!==this.generation||!samples.length)return;
+        first();total+=samples.length;for(const x of samples){energy+=x*x;count++;}
+        if(total-lastReport>=ctx.sampleRate/4){this.h.onCapture?.({samples:total,sampleRate:ctx.sampleRate,rms:Math.sqrt(energy/Math.max(1,count)),settings});lastReport=total;energy=count=0;}
+        if(this.h.suspendDecoding?.()){paused=true;return;}
+        if(paused){paused=false;this.demod=newDemod();}
+        this.demod.push(samples);
+      };
       try {
         if (!ctx.audioWorklet) throw new Error('sem AudioWorklet');
         await prepareWorklet(ctx); check();
@@ -152,8 +162,9 @@ export class MicReceiver {
       this.source.connect(this.node);
       this.mute = ctx.createGain(); this.mute.gain.value = 0;
       this.node.connect(this.mute); this.mute.connect(ctx.destination);
-      this.running = true;
-      return ctx.sampleRate;
+      this.running=true;
+      let captureTimer;try{await Promise.race([captured,new Promise((_,reject)=>{captureTimer=setTimeout(()=>reject(Error('Microfone autorizado, mas sem amostras de áudio. Tente novamente.')),5000);})]);}finally{clearTimeout(captureTimer);}
+      check();return ctx.sampleRate;
     } catch (e) {
       if (token === this.generation) this.stop();
       else stream?.getTracks().forEach(t => t.stop());

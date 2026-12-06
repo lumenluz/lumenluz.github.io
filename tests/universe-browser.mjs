@@ -62,10 +62,11 @@ try{
  assert.equal(await p.locator('.universe-live .product-command-menu').evaluate(e=>e.open),false);
  assert.match(await p.locator('.universe-eyebrow').innerText(),/SALDO DISPONÍVEL/);
  const assertIconHome=async()=>{
-   const order=await p.locator('.universe-dock > button').evaluateAll(es=>es.map(e=>({label:e.getAttribute('aria-label'),text:e.innerText,rect:e.getBoundingClientRect().toJSON()})));
-   assert.deepEqual(order.map(e=>e.label),['Transferir','Mineração','Receber']);
+   const order=await p.locator('.universe-dock button').evaluateAll(es=>es.map(e=>({label:e.getAttribute('aria-label'),text:e.innerText,rect:e.getBoundingClientRect().toJSON()})));
+   assert.deepEqual(order.map(e=>e.label),['Mineração','Transferir','Receber']);
    assert.ok(order.every(e=>!e.text.trim()&&e.rect.width>=44&&e.rect.height>=44),'large icon-only primary actions');
-   assert.ok(order[0].rect.x<order[1].rect.x&&order[1].rect.x<order[2].rect.x,'mining centered between payments');
+   assert.ok(order[1].rect.x<order[2].rect.x&&Math.abs(order[1].rect.y-order[2].rect.y)<2&&Math.abs(order[1].rect.x+order[1].rect.width-order[2].rect.x)<15,'adjacent interlocking transfer keys');
+   assert.ok(order[0].rect.y<order[1].rect.y,'mining separate above transfer pair');
    const wallet=await p.locator('.universe-top .universe-back').boundingBox();
    assert.ok(wallet.x>await p.evaluate(()=>innerWidth/2)&&wallet.y<100&&wallet.width>=44,'wallet at top right');
    assert.equal(await p.locator('.universe-stat-panel:visible,.universe-controls:visible').count(),0,'diagnostics collapsed');
@@ -158,7 +159,7 @@ try{
   for(const [tile,selector] of [['Transferir','.product-send'],['Receber','.product-receive'],['Scan · cadeia e confirmações','.screen.chain']]){
    if(tile.startsWith('Scan'))await openCommand(tile);else await p.locator('.universe-dock').getByRole('button',{name:tile,exact:true}).click();
    await p.locator(selector).waitFor();
-   if(tile==='Receber')await p.locator('.product-receive .tx').waitFor();
+   if(tile==='Receber')await p.locator('.product-receive .tx').waitFor({state:'attached'});
    if(tile.startsWith('Scan')){
     await p.locator('.scan-history>summary').click();
     assert.match(await p.locator('.product-confirmations').innerText(),/Ainda não há transferências/);

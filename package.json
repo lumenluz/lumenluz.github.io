@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "node scripts/serve.mjs 5173",
     "build": "node scripts/build-standalone.mjs",
-    "test": "node tests/chain.test.mjs && node tests/lock.test.mjs && node tests/nostr.test.mjs && node tests/modem.test.mjs && node tests/universe.test.mjs",
+    "test": "node tests/chain.test.mjs && node tests/lock.test.mjs && node tests/nostr.test.mjs && node tests/modem.test.mjs && node tests/universe.test.mjs && node tests/session-lock.mjs",
     "test:acoustic": "node tests/acoustic-lab.mjs",
     "test:acoustic:browser": "npm run build && node tests/acoustic-browser.mjs"
   },
