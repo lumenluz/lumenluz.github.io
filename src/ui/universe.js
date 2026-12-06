@@ -1,4 +1,5 @@
 import { h, svgIcon } from './dom.js';
+import {productCommands} from './product-shell.js';
 import { NEBULA, ACCRETION } from './universe-art.js';
 import { sceneBlocks, sceneSignature, randomFor, wrap } from './universe-model.js';
 
@@ -38,7 +39,8 @@ export function universeView(ctx, miner, onNavigate, cleanup){
   const title=h('div',{class:'universe-wordmark'},brand,h('span',{},'LUMEN'));
   const network=h('div',{class:'universe-network'},'Rede de teste · LMN sem valor');
   const balance=h('strong',{class:'universe-balance-value'},'—');
-  const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},title,h('small',{class:'universe-eyebrow'},'CARTEIRA DE TESTE'),h('div',{class:'universe-balance'},balance,h('small',{},'LMN'))),network);
+  const pending=h('small',{class:'universe-pending'}),backup=h('button',{class:'universe-backup',hidden:true,onclick:()=>onNavigate('cofre')},'Guardar minhas palavras');
+  const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},title,h('small',{class:'universe-eyebrow'},'SALDO DISPONÍVEL'),h('div',{class:'universe-balance'},balance,h('small',{},'LMN')),pending,backup),network);
   const height=h('strong',{},'—'),rate=h('strong',{},'—'),status=h('small',{},'');
   const details=h('div',{class:'universe-detail',role:'status','aria-live':'polite'});
   const markers=h('div',{class:'universe-markers'});
@@ -53,9 +55,13 @@ export function universeView(ctx, miner, onNavigate, cleanup){
     h('button',{class:'universe-control','aria-label':'Afastar',onclick:()=>change(-.65)},'−'),
     h('button',{class:'universe-control','aria-label':'Centralizar',onclick:()=>{target=zoom=px=py=gx=gy=0;invalidate();}},'⌾'),listButton);
   const foot=h('div',{class:'universe-footer'},h('div',{},h('small',{},'MINERAÇÃO LOCAL'),rate,status),h('div',{},h('small',{},'ALTURA LOCAL'),height),h('button',{class:'universe-miner',onclick:()=>onNavigate('minerar')},'Mineração ›'));
-  const dock=h('nav',{class:'universe-dock','aria-label':'Navegação do LUMEN'},h('button',{class:'on',onclick:()=>{target=zoom=px=py=gx=gy=0;invalidate();}},svgIcon('chain',20),'Universo'),h('button',{onclick:()=>onNavigate('minerar')},svgIcon('mine',20),'Mineração'),back,h('button',{onclick:()=>onNavigate('cadeia')},svgIcon('audit',20),'Cadeia'));
+  const dock=h('nav',{class:'universe-dock','aria-label':'Navegação do LUMEN'},
+    h('button',{onclick:()=>onNavigate('enviar')},svgIcon('send',22),'Transferir'),
+    h('button',{onclick:()=>onNavigate('receber')},svgIcon('receive',22),'Receber'),
+    back,productCommands());
+
   root.append(canvas,top,markers,scaleLabel,controls,details,list,foot,dock);
-  if(!g){details.textContent='Visualização indisponível neste aparelho. Use a carteira ou a lista da cadeia.';root.append(h('button',{class:'universe-control',onclick:()=>onNavigate('cadeia')},'Abrir cadeia'));return root;}
+  if(!g){details.textContent='Visualização indisponível. Use Carteira ou Operações.';return root;}
   const tiles=new Map(),tex=new Image(),ring=new Image();
   tex.onload=ring.onload=()=>invalidate();tex.onerror=ring.onerror=()=>{details.textContent='Textura cósmica indisponível. A carteira e os blocos continuam acessíveis.';invalidate();};
   tex.src=NEBULA;ring.src=ACCRETION;
@@ -69,7 +75,8 @@ export function universeView(ctx, miner, onNavigate, cleanup){
   function refresh(){
     if(disposed||document.hidden)return;
     const next=sceneBlocks(chain,miner),sig=sceneSignature(next);
-    const bal=wallet.balance(chain);const val=bal.spendable+bal.immature+bal.incoming;const text=(val/100000000).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:4});if(balance.textContent!==text)balance.textContent=text;
+    const bal=wallet.balance(chain);const val=bal.spendable;const text=(val/100000000).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:4});if(balance.textContent!==text)balance.textContent=text;
+    const held=bal.immature+bal.incoming;pending.textContent=held?number(held/100000000)+' LMN pendentes ou em maturação':'';backup.hidden=!(val+held>0&&!wallet.state.backedUp);
     if(sig!==signature){blocks=next;signature=sig;
       if(selected){const b=blocks.find(x=>x.id===selected);if(b)show(b);else{selected=null;details.replaceChildren();}}
       markers.replaceChildren();markerNodes=blocks.slice(0,3).map(b=>{const el=h('button',{class:'universe-marker'+(b.candidate?' candidate':''),onclick:()=>show(b)},'#'+number(b.height),h('small',{},b.candidate?'Minerando':'Validado'));markers.append(el);return el;});
