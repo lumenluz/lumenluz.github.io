@@ -1,4 +1,5 @@
 import {h,svgIcon} from './dom.js';
+import {materialIcon} from './material-icon.js';
 import {fmtLMN} from '../core/params.js';
 import {NEBULA} from './universe-art.js';
 import {CORE_ART} from './core-art.js';
@@ -9,14 +10,14 @@ export function installProductArt(){
 }
 const go=id=>dispatchEvent(new CustomEvent('lumen:go',{detail:id}));
 export function productNav(active){
-  const route=(id,label,icon)=>h('button',{class:'dock-btn'+(active===id?' on':''),'aria-current':active===id?'page':null,onclick:()=>go(id)},svgIcon(icon,22),h('span',{},label));
+  const route=(id,label,icon)=>h('button',{class:'dock-btn material-command'+(active===id?' on':''),'aria-label':label,title:label,'aria-current':active===id?'page':null,onclick:()=>go(id)},materialIcon(icon,27));
   const details=productCommands();
-  const nav=h('nav',{class:'dock product-dock','aria-label':'Navegação principal'},route('luz','Carteira','wallet'),route('universo','Universo','star'),details);
+  const nav=h('nav',{class:'dock product-dock','aria-label':'Navegação principal'},route('luz','Carteira','wallet'),route('universo','Universo','universe'),details);
   return nav;
 }
-export function productCommands(){
+export function productCommands(compact=false){
   const commands=[['conectar','Conectar','sound'],['enviar','Transferir','send'],['receber','Receber','receive'],['minerar','Mineração','mine'],['confirmacoes','Confirmações','shield'],['cadeia','Cadeia','audit'],['cofre','Cofre','vault'],['trancar','Trancar','shield']];
-  const summary=h('summary',{class:'dock-btn product-trigger'},svgIcon('plus',24),h('span',{},'Operações'));
+  const summary=h('summary',{class:'dock-btn product-trigger material-command','aria-label':'Operações',title:'Operações'},materialIcon('menu',compact?24:27));
   const panel=h('div',{class:'product-command-panel'},...commands.map(([id,label,icon])=>h('button',{class:'product-command',onclick:()=>{details.open=false;go(id);}},svgIcon(icon,22),h('span',{},label))));
   const details=h('details',{class:'product-command-menu',onkeydown:e=>{if(e.key==='Escape'){e.stopPropagation();details.open=false;summary.focus();}}},summary,panel);
   return details;
@@ -24,7 +25,7 @@ export function productCommands(){
 export function productActions(){
   return h('section',{class:'product-actions','aria-label':'Operações da carteira'},...[
     ['enviar','Transferir','send'],['receber','Receber','receive']
-  ].map(([id,label,icon])=>h('button',{class:'product-tile',onclick:()=>go(id)},svgIcon(icon,23),h('b',{},label))));
+  ].map(([id,label,icon])=>h('button',{class:'product-tile material-command','aria-label':label,title:label,onclick:()=>go(id)},materialIcon(icon,38))));
 }
 export function connectTab(){
   // Routing only: no fabricated connection, identity or successful handshake.
