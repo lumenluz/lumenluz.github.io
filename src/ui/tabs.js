@@ -439,16 +439,16 @@ export function sendTab(ctx, refresh, cleanup) {
     cleanup.add(tx.destroy);
     const state = h('div', { class: 'pay-state' });
     let arrived = false;
-    const eye = eyeCam((ackBytes) => {
+    const ackRx = makeReceiver({ onPacket: (ackBytes) => {
       try {
         const p = decodePacket(ackBytes);
         if (p.type === PKT.ACK && toHex(p.txid) === txidHex && !arrived) {
-          arrived = true; eye.stop(); eye.el.remove(); paint();
-          celebrate({ kind: 'enviado', amount: fmtLMN(value, 4), title: 'chegou', proof: 'na outra carteira' });
+          arrived = true; ackRx.destroy(); paint();
+          celebrate({ kind: 'enviado', amount: fmtLMN(value), title: 'recebido por som', proof: 'confirmação acústica da outra carteira' });
         }
-      } catch { /* não é o recebido */ }
-    }, 'esperando o "recebido" da outra tela');
-    cleanup.add(eye.stop);
+      } catch { /* pacote não é uma confirmação */ }
+    } });
+    cleanup.add(ackRx.destroy);
     const paint = () => {
       const height = txidHex ? chain.txLoc.get(txidHex) : undefined;
       const st = ctx.netStatus;
@@ -457,7 +457,7 @@ export function sendTab(ctx, refresh, cleanup) {
       state.replaceChildren(
         h('div', {}, h('i', { class: 'ok' }), 'assinado'),
         !proof.complete ? h('div', {}, h('i', { class: 'off' }), 'quem recebe está muito atrás: sincronize antes (menu ⋯ → cadeia)') : '',
-        h('div', {}, h('i', { class: arrived ? 'ok' : 'wait' }), arrived ? 'chegou na outra carteira' : 'entregando pelo QR…'),
+        h('div', {}, h('i', { class: arrived ? 'ok' : 'wait' }), arrived ? 'recebido pela outra carteira' : 'aguardando confirmação por som…'),
         pub || online ? h('div', {}, h('i', { class: pub ? 'ok' : 'wait' }), pub ? 'na internet' : 'publicando…') : '',
         h('div', {}, h('i', { class: height !== undefined ? 'ok' : 'wait' }), height !== undefined ? `confirmado · bloco #${n(height)}` : 'confirmando…'));
     };
@@ -466,8 +466,8 @@ export function sendTab(ctx, refresh, cleanup) {
     cleanup.add(() => clearInterval(iv));
     root.replaceChildren(steps(2, labels),
       h('p', { class: 'cue big' }, `tela com tela · ${fmtLMN(value)} LMN`),
-      tx.el, eye.el, state,
-      h('button', { class: 'link', onclick: () => { tx.destroy(); eye.stop(); go('luz'); } }, 'pronto'));
+      tx.el, ackRx.el, state,
+      h('button', { class: 'link', onclick: () => { tx.destroy(); ackRx.destroy(); go('luz'); } }, 'pronto'));
   };
 
   // pagamentos assinados que ainda não confirmaram: dá para entregar de novo
@@ -492,14 +492,14 @@ export function receiveTab(ctx, refresh, cleanup) {
   if (!wallet.ready) return needWallet();
   const root = h('div', { class: 'screen flow' });
   const seen = new Set();
-  let codeTx = null, rx = null, eye = null, ackQR = null, done = false;
-  const stopAll = () => { codeTx?.destroy(); codeTx = null; rx?.destroy(); rx = null; eye?.stop(); eye = null; ackQR?.stop(); ackQR = null; };
+  let codeTx = null, rx = null, eye = null, ackTx = null, done = false;
+  const stopAll = () => { codeTx?.destroy(); codeTx = null; rx?.destroy(); rx = null; eye?.stop(); eye = null; ackTx?.destroy(); ackTx = null; };
   cleanup.add(stopAll);
 
   const accept = async (bytes, origin) => {
     if (done) return;
     const r = await handlePacket(ctx, bytes, origin);
-    if (r.kind === 'code') { eye?.say('isso é um código de receber · quem paga usa Enviar'); return; }
+    if (r.kind === 'code') { toast('código de recebimento detectado · use Enviar no outro aparelho', 'info'); return; }
     if (r.kind === 'blocks') { toast(`blocos: ${Object.entries(r.counts).map(([k, v]) => `${v} ${k}`).join(' · ')}`, 'ok'); return; }
     if (r.kind !== 'tx') return;
     const key = `${r.txidHex}:${r.status}`;
@@ -521,20 +521,20 @@ export function receiveTab(ctx, refresh, cleanup) {
     const addrs = await wallet.receiveAddresses(chain, 1);
     const text = await addressToText(addrs[0]);
     codeTx = makeTransmitter(encodeReceiveCode(addrs, chain.locator(4)), { filename: 'lumen-endereco' });
-    eye = eyeCam(accept, 'esperando o pagamento');
+    rx = makeReceiver({ onPacket: accept });
     root.replaceChildren(
-      h('p', { class: 'cue big' }, 'tela com tela com quem vai pagar'),
+      h('p', { class: 'cue big' }, 'aproxime os aparelhos · envie o código por som'),
       codeTx.el,
-      eye.el,
+      rx.el,
       h('div', { class: 'row center wrap' },
         h('button', { class: 'addr', onclick: () => copyText(text), title: 'copiar endereço' }, shortHex(text, 8)),
-        h('button', { class: 'link', onclick: stepOther }, 'receber por som ou texto')));
+        h('button', { class: 'link', onclick: stepOther }, 'usar QR como alternativa')));
   };
 
   const stepOther = () => {
     stopAll();
-    rx = makeReceiver({ onPacket: accept });
-    root.replaceChildren(h('p', { class: 'cue big' }, 'receba o pagamento'), rx.el, h('button', { class: 'link', onclick: stepWait }, 'voltar'));
+    eye = eyeCam(accept, 'esperando pagamento por QR');
+    root.replaceChildren(h('p', { class: 'cue big' }, 'receba o pagamento por QR'), eye.el, h('button', { class: 'link', onclick: stepWait }, 'voltar ao som'));
   };
 
   // sucesso: o valor, a prova, a confirmação ao vivo — e o "recebido" pela luz para quem pagou
@@ -551,15 +551,14 @@ export function receiveTab(ctx, refresh, cleanup) {
     paint();
     const iv = setInterval(paint, 1200);
     cleanup.add(() => clearInterval(iv));
-    const ack = h('canvas', { class: 'qr ack-qr' });
-    requestAnimationFrame(() => { ackQR = animateQR(ack, encodeAck(fromHexStr(txidHex)), { fps: 5 }); });
+    ackTx = makeTransmitter(encodeAck(fromHexStr(txidHex)), { filename: 'lumen-recebido' });
     root.replaceChildren(h('div', { class: 'received' },
       h('div', { class: 'r-glow' }),
       h('small', {}, 'recebido'),
       h('b', {}, `+${fmtLMN(value, 4)}`),
       h('span', {}, 'LMN'),
       st,
-      h('div', { class: 'ack' }, ack, h('p', { class: 'whisper' }, 'mantenha tela com tela: quem pagou vê que chegou')),
+      h('div', { class: 'ack' }, ackTx.el, h('p', { class: 'whisper' }, 'toque para transmitir a confirmação por som; o outro aparelho deve continuar ouvindo')),
       h('button', { class: 'cta', onclick: () => go('luz') }, 'pronto')));
   };
 

@@ -27,8 +27,17 @@ export class Cosmos {
     addEventListener('resize', () => this._resize());
     addEventListener('pointermove', (e) => { this.tx = (e.clientX / innerWidth - 0.5); this.ty = (e.clientY / innerHeight - 0.5); });
     addEventListener('deviceorientation', (e) => { if (e.gamma != null) { this.tx = e.gamma / 90; this.ty = (e.beta - 45) / 90; } });
-    const loop = () => { this._draw(); requestAnimationFrame(loop); };
-    requestAnimationFrame(loop);
+    // O fundo é decorativo: 30 FPS reduzem trabalho contínuo em celulares sem
+    // comprometer a animação. Em segundo plano, não redesenhamos o canvas.
+    this.lastFrame = 0;
+    const loop = (now) => {
+      if (!document.hidden && now - this.lastFrame >= 1000 / 30) {
+        this._draw();
+        this.lastFrame = now;
+      }
+      this.raf = requestAnimationFrame(loop);
+    };
+    this.raf = requestAnimationFrame(loop);
   }
 
   _resize() {
