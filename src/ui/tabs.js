@@ -440,6 +440,7 @@ export function sendTab(ctx, refresh, cleanup) {
         h('div', { class: 'pills' }, ...[5, 10].map((x) => x * COIN).filter((x) => x + FEE <= avail).map((x) => quick(x)), avail > FEE ? quick(avail - FEE, 'tudo') : null),
         after,
         sign,
+        destSession ? h('p', { class: 'whisper' }, `confira o código no outro aparelho: ${destSession.fingerprint}`) : '',
         h('div', { class: 'dest' }, 'para ', h('code', { title: destText }, shortHex(destText, 6)), h('button', { class: 'link', onclick: () => { dest = null; stepDest(); } }, 'trocar'))));
     input.focus();
   };
@@ -559,6 +560,7 @@ export function receiveTab(ctx, refresh, cleanup) {
     root.replaceChildren(
       h('p', { class: 'cue big' }, 'aproxime os aparelhos · envie o código por som'),
       codeTx.el,
+      session ? h('p', { class: 'whisper' }, `código da sessão: ${session.fingerprint}`) : '',
       rx.el,
       h('div', { class: 'row center wrap' },
         h('button', { class: 'addr', onclick: () => copyText(text), title: 'copiar endereço' }, shortHex(text, 8)),
@@ -569,7 +571,7 @@ export function receiveTab(ctx, refresh, cleanup) {
   const stepOther = () => {
     receiveEpoch++; stopAll();
     eye = eyeCam(accept, 'esperando pagamento por QR');
-    root.replaceChildren(h('p', { class: 'cue big' }, 'receba o pagamento por QR'), eye.el, h('button', { class: 'link', onclick: stepWait }, 'voltar ao som'));
+    root.replaceChildren(h('p', { class: 'cue big' }, 'receba o pagamento por QR'), eye.el, h('button', { class: 'link', onclick: () => stepWait() }, 'voltar ao som'));
   };
 
   // sucesso: o valor, a prova, a confirmação ao vivo — e o "recebido" pela luz para quem pagou
