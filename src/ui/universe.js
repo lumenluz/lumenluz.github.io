@@ -1,6 +1,6 @@
 import { h, svgIcon } from './dom.js';
 import { NEBULA, ACCRETION } from './universe-art.js';
-import { sceneBlocks, sceneSignature, randomFor, wrap, zoomParts, projectBlock } from './universe-model.js';
+import { sceneBlocks, sceneSignature, randomFor, wrap } from './universe-model.js';
 
 const TAU=Math.PI*2;
 const number=v=>Number(v).toLocaleString('pt-BR');
@@ -68,7 +68,7 @@ export function universeView(ctx, miner, onNavigate, cleanup){
   };
   function refresh(){
     if(disposed||document.hidden)return;
-    const next=sceneBlocks(chain,miner,9),sig=sceneSignature(next);
+    const next=sceneBlocks(chain,miner),sig=sceneSignature(next);
     const bal=wallet.balance(chain);const val=bal.spendable+bal.immature+bal.incoming;const text=(val/100000000).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:4});if(balance.textContent!==text)balance.textContent=text;
     if(sig!==signature){blocks=next;signature=sig;
       if(selected){const b=blocks.find(x=>x.id===selected);if(b)show(b);else{selected=null;details.replaceChildren();}}
@@ -119,7 +119,7 @@ export function universeView(ctx, miner, onNavigate, cleanup){
     layer(index,Math.exp(f*step),1-blend,cx,cy);layer(index+1,Math.exp((f-1)*step),blend,cx,cy);
     drawHole(cx+wrap(px*.22+w/2,w)-w/2,cy+wrap(py*.22+hh/2,hh)-hh/2,extent*(.85+.24*Math.sin(f*Math.PI)),-.32+Math.sin(index*.7)*.22);
     const local=.82+.55*Math.sin(f*Math.PI),ax=wrap(px*.34+w/2,w)-w/2,ay=wrap(py*.34+hh/2,hh)-hh/2;
-    let n=0;positions=blocks.map(b=>{const i=n,z=b.candidate?0:i*.21,x=b.candidate?.43:Math.cos(i*1.27+.6)*(.45+i*.055),y=b.candidate?-.31:Math.sin(i*1.27+.6)*(.25+i*.018);if(!b.candidate)n++;const rad=extent*.79*local/(1+z*.65);return {block:b,x:cx+x*rad+ax,y:cy+y*rad+ay,size:Math.max(9,Math.min(32,24*local/(1+z*.55)))};});
+    let n=0;positions=blocks.slice(0,10).map(b=>{const i=n,z=b.candidate?0:i*.21,x=b.candidate?.43:Math.cos(i*1.27+.6)*(.45+i*.055),y=b.candidate?-.31:Math.sin(i*1.27+.6)*(.25+i*.018);if(!b.candidate)n++;const rad=extent*.79*local/(1+z*.65);return {block:b,x:cx+x*rad+ax,y:cy+y*rad+ay,size:Math.max(9,Math.min(32,24*local/(1+z*.55)))};});
     for(const p of [...positions].reverse()){
       if(p.x<-100||p.x>w+100||p.y<-100||p.y>hh+100)continue;
       const image=cached(tiles,p.block.id,k=>texture(k,p.block.candidate),24),s=p.size*2.65;
