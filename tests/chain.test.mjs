@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { Chain, memoryChainStore } from '../src/core/chain.js';
 import { KeyWallet, memoryKeyStore } from '../src/core/keys.js';
 import { NETWORKS, COIN, blockReward } from '../src/core/params.js';
-import { encodeBlock, encodeHeader, hashMeetsTarget, merkleRoot } from '../src/core/block.js';
+import { encodeBlock, encodeHeader, decodeBlock, hashMeetsTarget, merkleRoot } from '../src/core/block.js';
 import { encodeTx, txidOf, sighash, decodeTx } from '../src/core/tx.js';
 import { wotsSign } from '../src/core/wots.js';
 import { encodeLocator, encodeBlocks, encodeTxPacket, encodePayment, encodeReceiveCode, decodePacket } from '../src/core/packets.js';
@@ -269,4 +269,61 @@ await test('MODO AVIÃO: moedas mineradas offline — o pagamento leva a prova e
   assert.equal(P.chain.txLoc.has(txidHex), true, 'quem pagou vê confirmado');
 });
 
+
+await test('núcleo: recusa entradas repetidas, bytes excedentes e conflito com saída já gasta', async () => {
+  const P=await device('duplicate-input'),Q=await device('duplicate-input-peer');
+  await mine(P,5);await sync(P,Q);
+  const coin=P.wallet.coins(P.chain).spendable[0];
+  const [h,i]=coin.key.split(':');const addr=await Q.wallet.newAddress();
+  const input={prevTxid:fromHex(h),prevIndex:+i,sig:new Uint8Array(304)};
+  const bad=encodeTx({coinbase:null,inputs:[input,input],outputs:[{value:coin.value*2,addr}]});
+  const rejected=await Q.chain.addTx(bad);assert.equal(rejected.status,'inválida');assert.match(rejected.reason,/entrada repetida/);
+  const good=await P.wallet.pay(P.chain,addr,COIN,1000);
+  const trailing=new Uint8Array(good.bytes.length+1);trailing.set(good.bytes);
+  assert.equal((await Q.chain.addTx(trailing)).status,'inválida');
+  assert.equal((await P.chain.addTx(good.bytes)).status,'aceita');
+  const other={coinbase:null,inputs:[input],outputs:[{value:coin.value-1,addr}]};
+  await mine(P,1);await sync(P,Q);
+  const conflict=await Q.chain.addTx(encodeTx(other));assert.equal(conflict.status,'conflito');
+  assert.ok(!Q.chain.pendingTx.has(conflict.txidHex));
+});
+
+await test('saldo pendente: o troco que já foi gasto não reaparece no total',async()=>{
+  const P=await device('pending-balance'),Q=await device('pending-balance-peer');await mine(P,5);
+  const addr=await Q.wallet.newAddress(),coin=P.wallet.coins(P.chain).spendable[0];
+  const totalBefore=P.wallet.balance(P.chain).spendable;
+  const a=await P.wallet.pay(P.chain,addr,totalBefore-2*COIN-1000,1000);assert.equal((await P.chain.addTx(a.bytes)).status,'aceita');
+  const b=await P.wallet.pay(P.chain,addr,COIN,1000);assert.equal((await P.chain.addTx(b.bytes)).status,'aceita');
+  const after=P.wallet.balance(P.chain);
+  assert.equal(after.spendable+after.incoming,COIN-1000);
+  const spent=P.chain._mempoolSpent();
+  assert.ok([...spent.keys()].some(k=>k.startsWith(a.txidHex+':')),'second payment really spends prior pending change');
+  assert.ok(after.coins.incoming.every(u=>!spent.has(u.key)));
+});
+
+await test('recuperação de armazenamento: assinatura alterada não vira bloco confiável após reiniciar',async()=>{
+  const P=await device('disk-corruption'),Q=await device('disk-peer');await mine(P,5);
+  const tx=await P.wallet.pay(P.chain,await Q.wallet.newAddress(),COIN,1000);assert.equal((await P.chain.addTx(tx.bytes)).status,'aceita');await mine(P,1);
+  const all=P.chain.allBlocks(),last=decodeBlock(all.at(-1));
+  assert.ok(last.txs.length>1);
+  last.txs[1].tx.inputs[0].sig[40]^=1;
+  const corrupt=encodeBlock(last.header,last.txs.map(t=>encodeTx(t.tx)));
+  const recovered=await new Chain({loadBlocks:async()=>[...all.slice(0,-1),corrupt],saveBlock:async()=>{}},{net:NET,clock:()=>P.now}).init();
+  assert.equal(recovered.height,P.chain.height-1);assert.ok(!recovered.txLoc.has(tx.txidHex));
+});
+
+await test('isolamento prolongado: três ilhas com blocos concorrentes reconciliam todo o UTXO',async()=>{
+  const P=await device('island-1'),Q=await device('island-2',7),R=await device('island-3',13);
+  await mine(P,5);await sync(P,Q);await sync(P,R);
+  // Accelerated test-network time: several independent branches before reconnecting.
+  for(const [d,count] of [[P,3],[Q,5],[R,4]]){d.now+=3600;await mine(d,count);}
+  assert.equal(new Set([P.chain.tipHex,Q.chain.tipHex,R.chain.tipHex]).size,3);
+  const archive=[...P.chain.allBlocks(),...Q.chain.allBlocks(),...R.chain.allBlocks()];
+  for(const d of [R,P,Q]){d.now+=3600;await d.chain.importBlocks([...archive].reverse());await d.chain.importBlocks(archive);}
+  assert.equal(P.chain.tipHex,Q.chain.tipHex);assert.equal(Q.chain.tipHex,R.chain.tipHex);
+  const fingerprint=c=>JSON.stringify([...c.utxo].sort(([a],[b])=>a.localeCompare(b)).map(([k,u])=>[k,u.value,u.addrHex,u.height,u.coinbase]));
+  assert.equal(fingerprint(P.chain),fingerprint(Q.chain));assert.equal(fingerprint(Q.chain),fingerprint(R.chain));
+  for(const d of [P,Q,R])assert.ok([...d.chain.utxo.values()].reduce((sum,u)=>sum+u.value,0)<=d.chain.supplyAt(d.chain.height));
+});
 console.log(`\n${passed} testes passaram.`);
+

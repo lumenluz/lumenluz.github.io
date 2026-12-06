@@ -158,12 +158,12 @@ export class KeyWallet {
     for (const [k, u] of chain.utxo) {
       if (!this.isMine(u.addrHex)) continue;
       const item = { key: k, ...u, confirmations: chain.height - u.height + 1 };
-      if (spentInMempool.has(k)) continue;
+      if (spentInMempool.has(k)||this.state.keys[u.addrHex]?.used) continue;
       if (u.coinbase && chain.height + 1 - u.height < chain.net.coinbaseMaturity) out.immature.push(item);
       else out.spendable.push(item);
     }
     for (const m of chain.mempool.values()) {
-      m.tx.outputs.forEach((o, i) => { if (this.isMine(toHex(o.addr))) out.incoming.push({ key: outKey(m.txidHex, i), value: o.value, addrHex: toHex(o.addr), unconfirmed: true }); });
+      m.tx.outputs.forEach((o, i) => { if (this.isMine(toHex(o.addr))&&!spentInMempool.has(outKey(m.txidHex,i))&&!this.state.keys[toHex(o.addr)]?.used) out.incoming.push({ key: outKey(m.txidHex, i), value: o.value, addrHex: toHex(o.addr), unconfirmed: true }); });
     }
     return out;
   }
@@ -181,16 +181,17 @@ export class KeyWallet {
    * Usa também saídas recebidas ainda pendentes (mempool), para poder passar adiante offline.
    */
   async pay(chain, toAddr, amount, fee = 0) {
-    if (!(amount > 0)) throw new Error('Valor precisa ser maior que zero');
+    if(!Number.isSafeInteger(amount)||amount<=0||!Number.isSafeInteger(fee)||fee<0||!Number.isSafeInteger(amount+fee))throw new Error('Valor ou taxa inválida');
     if (this.isMine(toHex(toAddr))) throw new Error('Esse endereço é da sua própria carteira');
     const c = this.coins(chain);
     const pool = [...c.spendable, ...c.incoming].sort((a, b) => b.value - a.value);
-    const picked = [];
+    const picked = [],pickedAddresses=new Set();
     let total = 0;
     for (const u of pool) {
       if (total >= amount + fee) break;
       const key = this.state.keys[u.addrHex];
-      if (key.used) continue; // chave já assinou: não reutiliza
+      if(key.used||pickedAddresses.has(u.addrHex))continue;
+      pickedAddresses.add(u.addrHex); // one WOTS signature per key, including within one payment
       picked.push(u); total += u.value;
       if (picked.length >= 50) break;
     }

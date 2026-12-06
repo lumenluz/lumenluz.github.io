@@ -52,9 +52,9 @@ const WORKER_URL = (() => {
 export class Miner {
   constructor(chain, wallet, handlers = {}) {
     this.chain = chain; this.wallet = wallet; this.h = handlers;
-    this.workers = []; this.running = false; this.rates = new Map();this.epoch=0;this.roundEpoch=0;
+    this.workers = []; this.running = false; this.rates = new Map();this.epoch=0;this.roundEpoch=0;this.submitting=false;
     // Recomeça o bloco quando a ponta muda OU quando chega um pagamento novo (entra já neste bloco).
-    chain.onChange((ev) => { if (this.running && this.template && (ev.type === 'tx' ? this.chain.mempool.has(ev.txidHex) : (ev.type === 'block' || ev.type === 'sync') && this.chain.tipHex !== this.templateTip)) this._round(); });
+    chain.onChange((ev) => { if (this.running && !this.submitting && this.template && (ev.type === 'tx' ? this.chain.mempool.has(ev.txidHex) : (ev.type === 'block' || ev.type === 'sync') && this.chain.tipHex !== this.templateTip)) this._round(); });
   }
 
   get hashrate() { let s = 0; for (const v of this.rates.values()) s += v; return s; }
@@ -68,8 +68,8 @@ export class Miner {
   }
 
   async _round() {
+    if(!this.running||this.submitting)return;
     this._kill();
-    if (!this.running) return;
     const token=++this.roundEpoch;const generation=this.epoch;
     const addr=this.addr||await this.wallet.minerAddress();
     if(!this.running||token!==this.roundEpoch||generation!==this.epoch)return;
@@ -90,10 +90,11 @@ export class Miner {
           this.roundId = null; this._kill();
           const header = new Uint8Array(m.header);
           const bytes = encodeBlock(decodeHeaderLite(header, tpl.header), tpl.txs);
-          const r = await this.chain.addBlock(bytes);
-          if (r.status === 'aceito') this.addr = null; // próxima recompensa vai para outra chave
-          this.h.onFound?.(r, tpl);
-          if (this.running&&generation===this.epoch) this._round();
+          // Retire this address before chain listeners can start another template.
+          this.addr=null;this.submitting=true;
+          let r;try{r=await this.chain.addBlock(bytes);}finally{this.submitting=false;}
+          this.h.onFound?.(r,tpl);
+          if(this.running)void this._round();
         }
         if (m.type === 'exhausted') this._round();
       };

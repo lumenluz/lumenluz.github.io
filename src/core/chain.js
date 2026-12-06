@@ -162,14 +162,12 @@ export class Chain {
     const merkle = await merkleRoot(txs.map((t) => t.txid));
     if (!bytesEqual(merkle, blk.header.merkle)) return { status: 'inválido', hex, reason: 'raiz das transações não confere' };
     if (new Set(txs.map((t) => t.txidHex)).size !== txs.length) return { status: 'inválido', hex, reason: 'transação repetida no bloco' };
-    if (!trusted) {
+    {
       const sigErr = await this._checkSigs(txs);
       if (sigErr) return { status: 'inválido', hex, reason: sigErr };
     }
     this.entries.set(hex, entry);
     for (const t of txs) this.allOutputs.set(t.txidHex, t.tx.outputs);
-    if (save) await this.store.saveBlock(hex, bytes, entry.height);
-
     let tipChanged = false;
     if (entry.work > this.tip.work) {
       if (entry.prevHex === this.tipHex) {
@@ -181,6 +179,7 @@ export class Chain {
       tipChanged = this.tipHex === hex || this.best.includes(hex);
       await this._revalidateMempool();
     }
+    if(save&&entry.status==='valid')await this.store.saveBlock(hex,bytes,entry.height);
     const result = { status: entry.status === 'invalid' ? 'inválido' : 'aceito', hex, tipChanged, reason: entry.invalidReason };
 
     const waiting = this.orphans.get(hex);
@@ -239,15 +238,17 @@ export class Chain {
         removed.add(k);
         added.delete(k);
         sumIn += u.value;
+        if(!Number.isSafeInteger(sumIn)||sumIn>this.net.maxSupply)return {err:'soma de entradas fora do limite'};
       }
       const sumOut = t.tx.outputs.reduce((s, o) => s + o.value, 0);
+      if(!Number.isSafeInteger(sumOut)||sumOut>this.net.maxSupply)return {err:'soma de saídas fora do limite'};
       if (sumOut > sumIn) return { err: 'transação cria valor do nada' };
       fees += sumIn - sumOut;
       t.tx.outputs.forEach((o, i) => added.set(outKey(t.txidHex, i), { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: entry.height, coinbase: false }));
     }
     const cb = entry.txs[0];
     const cbOut = cb.tx.outputs.reduce((s, o) => s + o.value, 0);
-    if (cbOut > blockReward(entry.height, this.net) + fees) return { err: 'recompensa maior que a permitida' };
+    if (!Number.isSafeInteger(cbOut)||cbOut>this.net.maxSupply||cbOut > blockReward(entry.height, this.net) + fees) return { err: 'recompensa maior que a permitida' };
     cb.tx.outputs.forEach((o, i) => added.set(outKey(cb.txidHex, i), { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: entry.height, coinbase: true }));
     return {
       fees,
@@ -371,13 +372,15 @@ export class Chain {
 
   async _addTx(bytes, { quiet = false, noRetry = false } = {}) {
     let tx;
-    try { ({ tx } = decodeTx(bytes)); } catch (e) { return { status: 'inválida', reason: e.message }; }
+    try { const decoded=decodeTx(bytes);if(decoded.off!==bytes.length)throw Error('Bytes sobrando na transação');tx=decoded.tx; } catch (e) { return { status: 'inválida', reason: e.message }; }
     if (tx.coinbase) return { status: 'inválida', reason: 'coinbase só existe dentro de bloco' };
     const txid = await txidOf(tx);
     const txidHex = toHex(txid);
     if (this.txLoc.has(txidHex)) return { status: 'confirmada', txidHex, height: this.txLoc.get(txidHex) };
     if (this.mempool.has(txidHex)) return { status: 'duplicada', txidHex };
     const spent = this._mempoolSpent();
+    const ownInputs=new Set();
+    for(const inp of tx.inputs){const k=outKey(toHex(inp.prevTxid),inp.prevIndex);if(ownInputs.has(k))return {status:'inválida',txidHex,reason:'entrada repetida'};ownInputs.add(k);}
     const addrs = [];
     let sumIn = 0;
     for (const inp of tx.inputs) {
@@ -385,6 +388,8 @@ export class Chain {
       if (spent.has(k)) return { status: 'conflito', txidHex, reason: 'gasta uma saída que outra transação pendente já gastou (tentativa de gasto duplo)' };
       const u = this._findOutput(k);
       if (!u) {
+        const previous=toHex(inp.prevTxid);
+        if(this.txLoc.has(previous))return {status:'conflito',txidHex,reason:'saída já gasta ou inexistente na cadeia local'};
         this.pendingTx.set(txidHex, bytes);
         if (!quiet) this._emit({ type: 'tx', txidHex });
         return { status: 'pendente', txidHex, reason: 'este aparelho ainda não conhece as moedas gastas — sincronize a cadeia com quem pagou' };
@@ -392,8 +397,10 @@ export class Chain {
       if (u.coinbase && this.height + 1 - u.height < this.net.coinbaseMaturity) return { status: 'inválida', txidHex, reason: 'recompensa ainda não amadureceu' };
       addrs.push(u.addr);
       sumIn += u.value;
+      if(!Number.isSafeInteger(sumIn)||sumIn>this.net.maxSupply)return {status:'inválida',txidHex,reason:'soma de entradas fora do limite'};
     }
     const sumOut = tx.outputs.reduce((s, o) => s + o.value, 0);
+    if(!Number.isSafeInteger(sumOut)||sumOut>this.net.maxSupply)return {status:'inválida',txidHex,reason:'soma de saídas fora do limite'};
     if (sumOut > sumIn) return { status: 'inválida', txidHex, reason: 'gasta mais do que tem' };
     const err = await verifyTxSigs(tx, txid, addrs);
     if (err) return { status: 'inválida', txidHex, reason: err };
