@@ -164,12 +164,16 @@ try{
  await ap.goto(url);await ap.getByRole('button',{name:'acender',exact:true}).click();
  for(let i=0;i<2;i++){await ap.getByText(i?'repita a senha':'crie uma senha de 6 números',{exact:true}).waitFor();for(const digit of '123456')await ap.getByRole('button',{name:digit,exact:true}).click();}
  await ap.locator('.universe-dock').getByRole('button',{name:'Transferir',exact:true}).click();
- await ap.waitForFunction(()=>window.qaMedia.requests===1&&window.qaMedia.tracks.some(t=>t.readyState==='live')&&document.querySelector('.rx .status')?.textContent==='Microfone ativo',{},{timeout:15000});
+ const mediaCheck=async(name,condition)=>{
+   try{await ap.waitForFunction(condition,{},{timeout:15000});}
+   catch(e){console.error('AUDIO DIAGNOSTIC '+name+' '+JSON.stringify(await ap.evaluate(()=>({requests:window.qaMedia.requests,played:window.qaMedia.played,tracks:window.qaMedia.tracks.map(t=>({state:t.readyState,muted:t.muted,enabled:t.enabled})),hardware:document.querySelector('.rx-body')?.dataset.micState,status:document.querySelector('.rx .status')?.textContent,secure:isSecureContext,activation:navigator.userActivation?.hasBeenActive,transmit:document.querySelector('.tx .meta')?.textContent}))),ae);await ap.screenshot({path:out+'/FAILED-'+name+'.png',fullPage:true});throw e;}
+ };
+ await mediaCheck('send-listening',()=>window.qaMedia.requests===1&&window.qaMedia.tracks.some(t=>t.readyState==='live')&&document.querySelector('.rx-body')?.dataset.micState==='active');
  await ap.screenshot({path:out+'/sound-send-listening.png',fullPage:true});
  await ap.locator('.product-dock').getByRole('button',{name:'Universo',exact:true}).click();
  await ap.waitForFunction(()=>window.qaMedia.tracks.every(t=>t.readyState==='ended'));
  await ap.locator('.universe-dock').getByRole('button',{name:'Receber',exact:true}).click();
- await ap.waitForFunction(()=>window.qaMedia.requests===2&&window.qaMedia.played>0&&window.qaMedia.tracks.some(t=>t.readyState==='live'),{},{timeout:15000});
+ await mediaCheck('receive-playing',()=>window.qaMedia.requests===2&&window.qaMedia.played>0&&window.qaMedia.tracks.some(t=>t.readyState==='live')&&document.querySelector('.rx-body')?.dataset.micState==='active');
  await ap.screenshot({path:out+'/sound-receive-active.png',fullPage:true});
  await ap.locator('.product-dock').getByRole('button',{name:'Universo',exact:true}).click();
  await ap.waitForFunction(()=>window.qaMedia.tracks.every(t=>t.readyState==='ended'));
