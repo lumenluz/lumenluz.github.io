@@ -1,3 +1,4 @@
+import {packetArchive,ARCHIVE_MAX_BYTES} from '../transport/archive.js';
 import {fragmentPacket, FragmentReceiver, isFragmentFrame, isRepairFrame, decodeRepair, FRAGMENT_BYTES, MAX_TRANSFER_BYTES} from '../transport/fragments.js';
 import {materialIcon} from './material-icon.js';
 // LUMEN — transmissor e receptor (Som · Luz · Texto). Mínimo de palavras: o gesto explica.
@@ -94,7 +95,17 @@ export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, g
       ring,
       profilesPanel(pills(Object.keys(PROFILES).map((id) => ({ value: id, label: PROFILE_NAMES[id] })), profile, (v) => { stopAll();profile = v; prefs.profile = v; savePrefs(); upd(); mark(); })),
       h('div', { class: 'row center' }, info,
-        h('button', { class: 'icon-btn', title: 'Baixar áudio .wav (fita, rádio, arquivo)', onclick: () => {if(segmented()){toast('Para arquivos grandes use texto ou QR','info');return;}downloadBlob(packetToWav(packet, profile, { volume: 0.8, repeat: 2 }), `${filename}-${profile}.wav`);} }, svgIcon('download', 18))));
+        h('button',{class:'icon-btn',title:'Baixar gravação WAV para rádio ou fita','aria-label':'Baixar gravação WAV',onclick:async e=>{
+          if(playing||destroyed)return;
+          const button=e.currentTarget,token=epoch;button.disabled=true;
+          try{
+            const result=await packetArchive(packet,{profile,repeat:2,cancelled:()=>destroyed||token!==epoch||playing,onProgress:v=>{info.textContent='Preparando gravação · '+Math.round(v*100)+'%';}});
+            if(destroyed||token!==epoch)return;
+            downloadBlob(result.blob,filename+'-'+profile+'.wav');
+            info.textContent='Gravação pronta · '+fmtDuration(result.seconds)+' · entrega não confirmada';
+          }catch(err){if(!destroyed&&token===epoch)info.textContent=err.message;}
+          finally{button.disabled=false;}
+        }},svgIcon('download',18))));
   };
 
   const renderLuz = () => {
@@ -233,12 +244,14 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
     const btn = h('button', { class: 'drop' }, svgIcon('file', 28), h('span', {}, '.wav · .mp3 · gravação'));
     btn.onclick = async () => {
       const f = await pickFile('audio/*,.wav');
-      if (!f) return;
-      setStatus(`lendo ${f.name}…`, 'live');
+      if(!f||destroyed)return;
+      if(f.size>64*1024*1024){setStatus('Arquivo maior que 64 MB','err');return;}
+      const token=generation;
+      setStatus('Lendo gravação…','live');
       let found = 0;
       try {
-        const dur = await decodeAudioFile(f, { onPacket: (bytes) => { found++; deliver(bytes, 'arquivo'); } });
-        setStatus(found ? `${found} pacote(s) · ${dur.toFixed(1)} s` : `nada encontrado · ${dur.toFixed(1)} s`, found ? 'ok' : 'warn');
+        const dur=await decodeAudioFile(f,{onPacket:bytes=>{if(!destroyed&&token===generation){found++;deliver(bytes,'arquivo');}}});
+        await queue;if(!destroyed&&token===generation)setStatus(found?found+' quadros lidos · '+dur.toFixed(1)+' s · verifique a validação':'Nenhum sinal válido encontrado',found?'ok':'warn');
       } catch (e) { setStatus(e.message, 'err'); }
     };
     return btn;
@@ -275,5 +288,5 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
   const diagnostic=h('details',{class:'audio-diagnostic',ontoggle:()=>{if(diagnostic.open)refreshDiagnostic();}},h('summary',{},'Diagnóstico de áudio'),reading,h('button',{class:'link',onclick:refreshDiagnostic},'Atualizar leitura'),h('button',{class:'link',onclick:()=>downloadBlob(new Blob([JSON.stringify(snapshot(),null,2)],{type:'application/json'}),'lumen-diagnostico.json')},'Exportar diagnóstico'));
   const el = h('div', { class: 'rx'+(guided?' guided-channel':'') }, body, bar, status, guided?h('details',{class:'channel-alternatives'},h('summary',{},'Outros meios'),picker,diagnostic):picker);
   render();
-  return { el, destroy:()=>{destroyed=true;stopAll();}, startListening:()=>mode==='mic'&&startListening?startListening():Promise.resolve(false), isListening:()=>!!mic?.running,quality:()=>({...measured,toneFraction:performance.now()-lastTone<2500?measured.toneFraction:0}) };
+  return { el, destroy:()=>{destroyed=true;stopAll();}, startListening:()=>mode==='mic'&&startListening?startListening():Promise.resolve(false), isListening:()=>!!mic?.running,selectFile:()=>{if(!destroyed)picker.querySelector('[aria-label="Gravação"]')?.click();},quality:()=>({...measured,toneFraction:performance.now()-lastTone<2500?measured.toneFraction:0}) };
 }
