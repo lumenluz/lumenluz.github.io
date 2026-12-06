@@ -5,6 +5,7 @@ import { drawNoteSeal, Constellation, MinerOrb, logoSVG, celebrate } from './vis
 import { addressToText, shortHex } from '../core/address.js';
 import { decodePacket, encodeReceiveCode, encodePayment, encodeLocator, encodeBlocks, encodeAck, PKT } from '../core/packets.js';
 import { decodeTx } from '../core/tx.js';
+import { createReceiptSession, readReceiptSession, isSessionHello, isSessionReceipt } from '../transport/session.js';
 import { toHex, fromBase64, textDecoder } from '../core/bytes.js';
 import { COIN, fmtLMN, parseLMN, blockReward } from '../core/params.js';
 import { targetZeroBits, compactToTarget } from '../core/block.js';
@@ -376,15 +377,22 @@ function onboarding(ctx, refresh) {
 export function sendTab(ctx, refresh, cleanup) {
   const { chain, wallet } = ctx;
   if (!wallet.ready) return needWallet();
-  let dest = null, destLoc = null, destProfile = null;
+  let dest = null, destLoc = null, destProfile = null, destSession = null, sendClosed = false;
+  cleanup.add(() => { sendClosed = true; });
   const root = h('div', { class: 'screen flow' });
   const labels = ['para quem', 'quanto', 'entregar'];
 
   const stepDest = () => {
+    destSession = null;
+    let paired = false;
     const rx = makeReceiver({
       onPacket: async (bytes, origin, profile) => {
-        const p = decodePacket(bytes);
+        if (paired || sendClosed) return;
+        const session = isSessionHello(bytes) ? await readReceiptSession(bytes) : null;
+        const p = session || decodePacket(bytes);
+        if (paired || sendClosed) return;
         if (p.type !== PKT.RECEIVE) { toast('isso não é um código de receber', 'err'); return; }
+        paired = true; destSession = session;
         dest = p.addrs[0]; destLoc = p.locator?.length ? p.locator : null; destProfile = origin === 'som' ? profile : null; rx.destroy(); stepValue();
       },
     });
@@ -420,7 +428,7 @@ export function sendTab(ctx, refresh, cleanup) {
         const { bytes, txidHex } = await wallet.pay(chain, dest, v, FEE);
         const result = await chain.addTx(bytes);
         if (!['aceita', 'duplicada', 'confirmada'].includes(result.status)) throw new Error(result.reason || 'Pagamento ainda não validado');
-        transmit(bytes, v, txidHex);
+        if (!sendClosed) transmit(bytes, v, txidHex, destSession);
       } catch (e) { toast(e.message, 'err'); } finally {
         authorizing = false; sign.disabled = false; sign.classList.remove('busy'); sign.replaceChildren(svgIcon('shield', 18), 'assinar');
       }
@@ -432,11 +440,12 @@ export function sendTab(ctx, refresh, cleanup) {
         h('div', { class: 'pills' }, ...[5, 10].map((x) => x * COIN).filter((x) => x + FEE <= avail).map((x) => quick(x)), avail > FEE ? quick(avail - FEE, 'tudo') : null),
         after,
         sign,
+        destSession ? h('p', { class: 'whisper' }, `confira o código no outro aparelho: ${destSession.fingerprint}`) : '',
         h('div', { class: 'dest' }, 'para ', h('code', { title: destText }, shortHex(destText, 6)), h('button', { class: 'link', onclick: () => { dest = null; stepDest(); } }, 'trocar'))));
     input.focus();
   };
 
-  const transmit = (bytes, value, txidHex) => {
+  const transmit = (bytes, value, txidHex, receiptSession = null) => {
     const pkg = txidHex ? chain.packageFor(txidHex) : [];
     // Sem internet, quem recebe pode não ter os blocos das moedas que você gasta: o pagamento
     // leva junto os blocos que faltam a ele (sabemos quais pelo ponto que veio no código de receber).
@@ -444,9 +453,16 @@ export function sendTab(ctx, refresh, cleanup) {
     const tx = makeTransmitter(encodePayment(pkg.length ? pkg : [bytes], proof.blocks), { filename: 'lumen-pagamento', preferredProfile: destProfile, beforeSound: profile => ackRx.startListening(profile) });
     cleanup.add(tx.destroy);
     const state = h('div', { class: 'pay-state' });
-    let arrived = false;
-    const ackRx = makeReceiver({ ignoreSound: () => tx.isPlaying(), onRepair: (frame, origin) => { if (origin === 'som') void tx.repair(frame).catch(e => toast(e.message, 'err')); }, onPacket: (ackBytes) => {
+    let arrived = false, verified = false;
+    const ackRx = makeReceiver({ ignoreSound: () => tx.isPlaying(), onRepair: (frame, origin) => { if (origin === 'som' && !verified) void tx.repair(frame).catch(e => toast(e.message, 'err')); }, onPacket: async (ackBytes) => {
       try {
+        if (isSessionReceipt(ackBytes)) {
+          if (receiptSession && !verified && await receiptSession.verify(ackBytes, fromHexStr(txidHex)) && !sendClosed) {
+            verified = true; arrived = true; paint();
+            toast('Recibo da sessão verificado · liquidação depende da cadeia', 'ok');
+          }
+          return;
+        }
         const p = decodePacket(ackBytes);
         if (p.type === PKT.ACK && toHex(p.txid) === txidHex && !arrived) {
           arrived = true; paint();
@@ -463,7 +479,7 @@ export function sendTab(ctx, refresh, cleanup) {
       state.replaceChildren(
         h('div', {}, h('i', { class: 'ok' }), 'assinado'),
         !proof.complete ? h('div', {}, h('i', { class: 'off' }), 'quem recebe está muito atrás: sincronize antes (menu ⋯ → cadeia)') : '',
-        h('div', {}, h('i', { class: 'wait' }), arrived ? 'sinal de recebimento · não autenticado' : 'aguardando sinal por som…'),
+        h('div', {}, h('i', { class: verified ? 'ok' : 'wait' }), verified ? 'recibo da sessão verificado' : arrived ? 'sinal de recebimento · não autenticado' : 'aguardando sinal por som…'),
         pub || online ? h('div', {}, h('i', { class: pub ? 'ok' : 'wait' }), pub ? 'na internet' : 'publicando…') : '',
         h('div', {}, h('i', { class: height !== undefined ? 'ok' : 'wait' }), height !== undefined ? `confirmado · bloco #${n(height)}` : 'confirmando…'));
     };
@@ -498,7 +514,7 @@ export function receiveTab(ctx, refresh, cleanup) {
   if (!wallet.ready) return needWallet();
   const root = h('div', { class: 'screen flow' });
   const seen = new Set();
-  let codeTx = null, rx = null, eye = null, ackTx = null, done = false, processing = 0, closed = false, receiveEpoch = 0;
+  let codeTx = null, rx = null, eye = null, ackTx = null, done = false, processing = 0, closed = false, receiveEpoch = 0, receiptSession = null;
   cleanup.add(() => { closed = true; receiveEpoch++; });
   const stopAll = () => { codeTx?.destroy(); codeTx = null; rx?.destroy(); rx = null; eye?.stop(); eye = null; ackTx?.destroy(); ackTx = null; };
   cleanup.add(stopAll);
@@ -517,7 +533,10 @@ export function receiveTab(ctx, refresh, cleanup) {
     seen.add(key);
     let mine = 0;
     for (const o of r.outputs || []) if (wallet.isMine(toHex(o.addr))) mine += o.value;
-    if (mine && (r.status === 'aceita' || r.status === 'duplicada' || r.status === 'confirmada')) { success(mine, r.txidHex, origin === 'som' ? profile : null); return; }
+    if (mine && (r.status === 'aceita' || r.status === 'duplicada' || r.status === 'confirmada')) {
+      const matching = receiptSession && r.outputs.some(o => o.value > 0 && toHex(o.addr) === toHex(receiptSession.address));
+      void success(mine, r.txidHex, origin === 'som' ? profile : null, matching ? receiptSession : null); return;
+    }
     const why = {
       aceita: 'pagamento válido, mas não é para esta carteira',
       pendente: 'este aparelho está atrás na cadeia · conecte à internet ou sincronize (menu ⋯ → cadeia)',
@@ -526,31 +545,37 @@ export function receiveTab(ctx, refresh, cleanup) {
     toast(why, r.status === 'pendente' ? 'info' : 'err', 7000);
   };
 
-  const stepWait = async () => {
-    stopAll();
+  const stepWait = async (legacy = false) => {
+    stopAll(); receiptSession = null;
     const token = ++receiveEpoch;
     const addrs = await wallet.receiveAddresses(chain, 1);
     const text = await addressToText(addrs[0]);
+    const locator = chain.locator(4);
+    let session = null;
+    if (!legacy) { try { session = await createReceiptSession(addrs[0], locator); } catch (e) { console.warn('Recibo de sessão indisponível', e.message); } }
     if (closed || done || token !== receiveEpoch) return;
+    receiptSession = session;
     rx = makeReceiver({ onPacket: accept, autoRepair: true, ignoreSound: () => codeTx?.isPlaying() });
-    codeTx = makeTransmitter(encodeReceiveCode(addrs, chain.locator(4)), { filename: 'lumen-endereco', beforeSound: profile => rx.startListening(profile) });
+    codeTx = makeTransmitter(session?.hello || encodeReceiveCode(addrs, locator), { filename: 'lumen-endereco', beforeSound: profile => rx.startListening(profile) });
     root.replaceChildren(
       h('p', { class: 'cue big' }, 'aproxime os aparelhos · envie o código por som'),
       codeTx.el,
+      session ? h('p', { class: 'whisper' }, `código da sessão: ${session.fingerprint}`) : '',
       rx.el,
       h('div', { class: 'row center wrap' },
         h('button', { class: 'addr', onclick: () => copyText(text), title: 'copiar endereço' }, shortHex(text, 8)),
-        h('button', { class: 'link', onclick: stepOther }, 'usar QR como alternativa')));
+        h('button', { class: 'link', onclick: stepOther }, 'usar QR como alternativa'),
+        h('button', { class: 'link', onclick: () => stepWait(!!session) }, session ? 'modo compatível antigo' : 'tentar sessão segura')));
   };
 
   const stepOther = () => {
     receiveEpoch++; stopAll();
     eye = eyeCam(accept, 'esperando pagamento por QR');
-    root.replaceChildren(h('p', { class: 'cue big' }, 'receba o pagamento por QR'), eye.el, h('button', { class: 'link', onclick: stepWait }, 'voltar ao som'));
+    root.replaceChildren(h('p', { class: 'cue big' }, 'receba o pagamento por QR'), eye.el, h('button', { class: 'link', onclick: () => stepWait() }, 'voltar ao som'));
   };
 
   // sucesso: o valor, a prova, a confirmação ao vivo — e o "recebido" pela luz para quem pagou
-  const success = (value, txidHex, automaticProfile = null) => {
+  const success = async (value, txidHex, automaticProfile = null, session = null) => {
     if (done || closed) return;
     done = true;
     stopAll();
@@ -564,14 +589,17 @@ export function receiveTab(ctx, refresh, cleanup) {
     paint();
     const iv = setInterval(paint, 1200);
     cleanup.add(() => clearInterval(iv));
-    ackTx = makeTransmitter(encodeAck(fromHexStr(txidHex)), { filename: 'lumen-recebido', preferredProfile: automaticProfile });
+    let ack = encodeAck(fromHexStr(txidHex)), signed = false;
+    if (session) { try { ack = await session.receipt(fromHexStr(txidHex)); signed = true; } catch (e) { console.warn('Recibo não assinado:', e.message); } }
+    if (closed) return;
+    ackTx = makeTransmitter(ack, { filename: 'lumen-recebido', preferredProfile: automaticProfile });
     root.replaceChildren(h('div', { class: 'received' },
       h('div', { class: 'r-glow' }),
       h('small', {}, 'recebido'),
       h('b', {}, `+${fmtLMN(value, 4)}`),
       h('span', {}, 'LMN'),
       st,
-      h('div', { class: 'ack' }, ackTx.el, h('p', { class: 'whisper' }, 'sinal de recebimento por som · toque para repetir se necessário')),
+      h('div', { class: 'ack' }, ackTx.el, h('p', { class: 'whisper' }, signed ? 'recibo de sessão · toque para repetir se necessário' : 'sinal de recebimento por som · toque para repetir se necessário')),
       h('button', { class: 'cta', onclick: () => go('luz') }, 'pronto')));
     if (automaticProfile) { const timer = setTimeout(() => { if (!closed) void ackTx?.startSound(); }, 1500); cleanup.add(() => clearTimeout(timer)); }
   };

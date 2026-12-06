@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import { createReceiptSession, readReceiptSession, isSessionHello, isSessionReceipt } from '../src/transport/session.js';
+import { encodeAck } from '../src/core/packets.js';
+const addr = Uint8Array.from({length:20},(_,i)=>i+1);
+const locator = [new Uint8Array(8).fill(9)];
+const tx = new Uint8Array(32).fill(42), other = new Uint8Array(32).fill(43);
+let now=1000; const clock=()=>now;
+const receiver=await createReceiptSession(addr,locator,{clock});
+const sender=await readReceiptSession(receiver.hello,{clock});
+assert.equal(isSessionHello(receiver.hello),true);
+assert.deepEqual(sender.addrs,[addr]); assert.deepEqual(sender.locator,locator);
+assert.equal(sender.fingerprint, receiver.fingerprint);
+const [r1,r2]=await Promise.all([receiver.receipt(tx),receiver.receipt(tx)]);
+assert.deepEqual(r1,r2); assert.equal(isSessionReceipt(r1),true);
+assert.equal(await sender.verify(r1,tx),true);
+assert.equal(await sender.verify(r1,other),false);
+assert.equal(await sender.verify(encodeAck(tx),tx),false);
+await assert.rejects(()=>receiver.receipt(other),/outro pagamento/);
+for(let i=0;i<r1.length;i++){const bad=r1.slice();bad[i]^=1;assert.equal(await sender.verify(bad,tx),false);}
+for(let i=0;i<receiver.hello.length;i++) await assert.rejects(()=>readReceiptSession(receiver.hello.slice(0,i)));
+const badHello=receiver.hello.slice();badHello[badHello.length-1]^=1;
+const altered=await readReceiptSession(badHello,{clock});assert.notEqual(altered.fingerprint, sender.fingerprint);assert.equal(await altered.verify(r1,tx),false);
+const foreign=await createReceiptSession(addr,locator,{clock});
+assert.equal(await sender.verify(await foreign.receipt(tx),tx),false);
+const wrongAddress=receiver.hello.slice();wrongAddress[87+5]^=1;
+const changed=await readReceiptSession(wrongAddress,{clock});assert.equal(await changed.verify(r1,tx),false);
+now+=31*60_000;assert.equal(await sender.verify(r1,tx),false);await assert.rejects(()=>receiver.receipt(tx),/expirada/);
+console.log('✓ recibos: sessão, transação, alteração de bytes, endereço, replay cruzado, expiração e assinatura única por operação');
