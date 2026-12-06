@@ -13,7 +13,7 @@ const server=createServer(async(req,res)=>{try{
 }catch{res.writeHead(404);res.end();}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port;
 const browser=await chromium.launch({headless:true});
-const deadline=setTimeout(()=>{console.error('universe browser timeout');process.exit(1);},150000);
+const deadline=setTimeout(()=>{console.error('universe browser timeout');process.exit(1);},220000);
 try{
  const ctx=await browser.newContext({viewport:{width:1902,height:857},deviceScaleFactor:1,hasTouch:true,isMobile:false,reducedMotion:'no-preference'});
  await ctx.addInitScript(()=>{localStorage.setItem('lumen.net.v','2');localStorage.setItem('lumen.net.on','0');});
@@ -74,6 +74,21 @@ try{
  await assertScene('offline-reentry-no-resize');
  await p.getByRole('button',{name:'Blocos',exact:true}).click();
  assert.match(await p.locator('.universe-list').innerText(),/#0/);
+ // The original suite only exercised genesis. Mine actual blocks with the public controls.
+ await p.getByRole('button',{name:'Blocos',exact:true}).click();
+ await p.getByRole('button',{name:'‹ Carteira',exact:true}).click();
+ await p.locator('.sky-btn').click();
+ await p.getByRole('button',{name:/Explorar universo/}).click();
+ await p.waitForFunction(()=>{const el=document.querySelector('.universe-footer');return !!el&&Array.from(el.querySelectorAll('strong')).some(e=>/^#([3-9]|[1-9][0-9]+)$/.test(e.textContent.replace(/\./g,'')));},{},{timeout:65000});
+ await p.getByRole('button',{name:'Blocos',exact:true}).click();
+ assert.ok(await p.locator('.universe-list button').count()>=4,'real mined blocks missing');
+ await p.getByRole('button',{name:'Blocos',exact:true}).click();
+ await p.setViewportSize({width:1440,height:900});
+ await assertScene('live-mining-desktop');
+ await p.setViewportSize({width:390,height:844});
+ await assertScene('live-mining-mobile');
+ await p.getByRole('button',{name:'Mineração ›',exact:true}).click();
+ await p.locator('.orb-stage').click(); // stop manual mining
  assert.deepEqual(errors,[]);
  await ctx.close();
  console.log('✓ Compiled app: fresh wallet, PIN, real local genesis, full viewport at four sizes, deep zoom, return to wallet, offline navigation');
