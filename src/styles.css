@@ -801,3 +801,32 @@ body.single-return .top .net{font-size:10px}
 
 .universe-live.wallet-open .universe-brand-area .universe-balance,.universe-live.wallet-open .universe-brand-area .universe-eyebrow,.universe-live.wallet-open .universe-pending,.universe-live.wallet-open .universe-backup{visibility:hidden}
 .scan-option{margin:8px 0;background:#171a1dc4;border-radius:16px}.scan-option>summary{padding:14px;cursor:pointer}.scan-option>.panel{margin:0}
+
+
+/* One action at a time. The hidden media endpoint remains attached only for protocol continuity. */
+.conversation-flow{display:grid;justify-items:center;align-content:start;gap:14px;padding-top:clamp(18px,6vh,52px);width:100%;min-width:0}
+.conversation-flow .conversation-title{font:400 clamp(20px,5.6vw,29px)/1.2 var(--sans);letter-spacing:-.025em;text-align:center;margin:0;color:#e6e0d5}
+.conversation-note{font:12px/1.4 var(--sans);color:#b8b1a4;text-align:center;margin:0;max-width:32ch}
+.conversation-note:empty,.conversation-extra:empty{display:none}
+.conversation-content{display:grid;justify-items:center;width:100%;min-width:0}
+.conversation-content>[hidden],.conversation-extra [hidden]{display:none!important}
+.conversation-content>.tx,.conversation-content>.rx{width:100%;max-width:390px;margin:0;min-width:0;background:none;border:0;box-shadow:none;padding:0}
+.conversation-content .tx-body,.conversation-content .rx-body{min-height:0}
+.conversation-content .spectrum-wrap{height:clamp(132px,26vh,224px);min-height:0}
+.conversation-content .tx-sound{gap:10px}
+.conversation-content .emit{margin:0 auto}
+.conversation-content .audio-options:not([open]){display:none}
+.conversation-content .rx-mic .whisper{display:none}
+.conversation-content .channel-alternatives{margin:8px auto 0;width:100%;text-align:center}
+.channel-alternatives>summary,.conversation-options>summary,.conversation-pending>summary{font:12px var(--sans);color:#a9a294;cursor:pointer;min-height:44px;display:grid;place-items:center}
+.conversation-extra{display:grid;justify-items:center;gap:6px;width:100%;max-width:390px}
+.conversation-extra .conversation-warning{font:11px/1.4 var(--sans);color:#cfba8d;text-align:center}
+.conversation-extra .conversation-options,.conversation-extra .conversation-pending{width:100%}
+.conversation-extra .link{min-height:44px}
+.conversation-content .conversation-result,.conversation-content .received{display:grid;justify-items:center;gap:12px;max-width:100%;padding:16px 0}
+.conversation-result>strong{font:350 clamp(28px,9vw,46px) var(--sans);color:#e6e0d5}
+.conversation-flow .pay-state{width:100%;text-align:center;display:grid;justify-items:center}
+.conversation-flow .center-panel{margin:0;min-width:0;max-width:390px}
+.universe-reward-state{position:absolute;left:50%;bottom:max(144px,calc(env(safe-area-inset-bottom) + 136px));transform:translateX(-50%);display:flex;align-items:center;gap:7px;color:#e0ceb0;font:12px var(--sans);pointer-events:none;white-space:nowrap;text-shadow:0 2px 10px #000}
+.universe-reward-state:empty{display:none}
+@media(max-height:480px) and (orientation:landscape){.universe-reward-state{left:auto;right:16px;bottom:112px;transform:none}.conversation-flow{padding-top:12px}}
