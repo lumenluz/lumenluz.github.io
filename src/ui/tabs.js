@@ -376,16 +376,16 @@ function onboarding(ctx, refresh) {
 export function sendTab(ctx, refresh, cleanup) {
   const { chain, wallet } = ctx;
   if (!wallet.ready) return needWallet();
-  let dest = null, destLoc = null;
+  let dest = null, destLoc = null, destProfile = null;
   const root = h('div', { class: 'screen flow' });
   const labels = ['para quem', 'quanto', 'entregar'];
 
   const stepDest = () => {
     const rx = makeReceiver({
-      onPacket: async (bytes) => {
+      onPacket: async (bytes, origin, profile) => {
         const p = decodePacket(bytes);
         if (p.type !== PKT.RECEIVE) { toast('isso não é um código de receber', 'err'); return; }
-        dest = p.addrs[0]; destLoc = p.locator?.length ? p.locator : null; rx.destroy(); stepValue();
+        dest = p.addrs[0]; destLoc = p.locator?.length ? p.locator : null; destProfile = origin === 'som' ? profile : null; rx.destroy(); stepValue();
       },
     });
     cleanup.add(rx.destroy);
@@ -441,11 +441,11 @@ export function sendTab(ctx, refresh, cleanup) {
     // Sem internet, quem recebe pode não ter os blocos das moedas que você gasta: o pagamento
     // leva junto os blocos que faltam a ele (sabemos quais pelo ponto que veio no código de receber).
     const proof = destLoc ? chain.blocksAfterLocator(destLoc, 24_000) : { blocks: [], complete: true };
-    const tx = makeTransmitter(encodePayment(pkg.length ? pkg : [bytes], proof.blocks), { filename: 'lumen-pagamento', beforeSound: () => ackRx.startListening() });
+    const tx = makeTransmitter(encodePayment(pkg.length ? pkg : [bytes], proof.blocks), { filename: 'lumen-pagamento', preferredProfile: destProfile, beforeSound: profile => ackRx.startListening(profile) });
     cleanup.add(tx.destroy);
     const state = h('div', { class: 'pay-state' });
     let arrived = false;
-    const ackRx = makeReceiver({ ignoreSound: () => tx.isPlaying(), onRepair: (frame) => { if (!arrived) void tx.repair(frame).catch(e => toast(e.message, 'err')); }, onPacket: (ackBytes) => {
+    const ackRx = makeReceiver({ ignoreSound: () => tx.isPlaying(), onRepair: (frame, origin) => { if (origin === 'som') void tx.repair(frame).catch(e => toast(e.message, 'err')); }, onPacket: (ackBytes) => {
       try {
         const p = decodePacket(ackBytes);
         if (p.type === PKT.ACK && toHex(p.txid) === txidHex && !arrived) {
@@ -463,7 +463,7 @@ export function sendTab(ctx, refresh, cleanup) {
       state.replaceChildren(
         h('div', {}, h('i', { class: 'ok' }), 'assinado'),
         !proof.complete ? h('div', {}, h('i', { class: 'off' }), 'quem recebe está muito atrás: sincronize antes (menu ⋯ → cadeia)') : '',
-        h('div', {}, h('i', { class: arrived ? 'ok' : 'wait' }), arrived ? 'sinal de recebimento · não autenticado' : 'aguardando sinal por som…'),
+        h('div', {}, h('i', { class: 'wait' }), arrived ? 'sinal de recebimento · não autenticado' : 'aguardando sinal por som…'),
         pub || online ? h('div', {}, h('i', { class: pub ? 'ok' : 'wait' }), pub ? 'na internet' : 'publicando…') : '',
         h('div', {}, h('i', { class: height !== undefined ? 'ok' : 'wait' }), height !== undefined ? `confirmado · bloco #${n(height)}` : 'confirmando…'));
     };
@@ -503,7 +503,7 @@ export function receiveTab(ctx, refresh, cleanup) {
   const stopAll = () => { codeTx?.destroy(); codeTx = null; rx?.destroy(); rx = null; eye?.stop(); eye = null; ackTx?.destroy(); ackTx = null; };
   cleanup.add(stopAll);
 
-  const accept = async (bytes, origin) => {
+  const accept = async (bytes, origin, profile) => {
     if (done || closed) return;
     processing++;
     let r;
@@ -517,7 +517,7 @@ export function receiveTab(ctx, refresh, cleanup) {
     seen.add(key);
     let mine = 0;
     for (const o of r.outputs || []) if (wallet.isMine(toHex(o.addr))) mine += o.value;
-    if (mine && (r.status === 'aceita' || r.status === 'duplicada' || r.status === 'confirmada')) { success(mine, r.txidHex, origin === 'som'); return; }
+    if (mine && (r.status === 'aceita' || r.status === 'duplicada' || r.status === 'confirmada')) { success(mine, r.txidHex, origin === 'som' ? profile : null); return; }
     const why = {
       aceita: 'pagamento válido, mas não é para esta carteira',
       pendente: 'este aparelho está atrás na cadeia · conecte à internet ou sincronize (menu ⋯ → cadeia)',
@@ -533,7 +533,7 @@ export function receiveTab(ctx, refresh, cleanup) {
     const text = await addressToText(addrs[0]);
     if (closed || done || token !== receiveEpoch) return;
     rx = makeReceiver({ onPacket: accept, autoRepair: true, ignoreSound: () => codeTx?.isPlaying() });
-    codeTx = makeTransmitter(encodeReceiveCode(addrs, chain.locator(4)), { filename: 'lumen-endereco', beforeSound: () => rx.startListening() });
+    codeTx = makeTransmitter(encodeReceiveCode(addrs, chain.locator(4)), { filename: 'lumen-endereco', beforeSound: profile => rx.startListening(profile) });
     root.replaceChildren(
       h('p', { class: 'cue big' }, 'aproxime os aparelhos · envie o código por som'),
       codeTx.el,
@@ -550,7 +550,7 @@ export function receiveTab(ctx, refresh, cleanup) {
   };
 
   // sucesso: o valor, a prova, a confirmação ao vivo — e o "recebido" pela luz para quem pagou
-  const success = (value, txidHex, automatic = false) => {
+  const success = (value, txidHex, automaticProfile = null) => {
     if (done || closed) return;
     done = true;
     stopAll();
@@ -564,7 +564,7 @@ export function receiveTab(ctx, refresh, cleanup) {
     paint();
     const iv = setInterval(paint, 1200);
     cleanup.add(() => clearInterval(iv));
-    ackTx = makeTransmitter(encodeAck(fromHexStr(txidHex)), { filename: 'lumen-recebido' });
+    ackTx = makeTransmitter(encodeAck(fromHexStr(txidHex)), { filename: 'lumen-recebido', preferredProfile: automaticProfile });
     root.replaceChildren(h('div', { class: 'received' },
       h('div', { class: 'r-glow' }),
       h('small', {}, 'recebido'),
@@ -573,7 +573,7 @@ export function receiveTab(ctx, refresh, cleanup) {
       st,
       h('div', { class: 'ack' }, ackTx.el, h('p', { class: 'whisper' }, 'sinal de recebimento por som · toque para repetir se necessário')),
       h('button', { class: 'cta', onclick: () => go('luz') }, 'pronto')));
-    if (automatic) { const timer = setTimeout(() => { if (!closed) void ackTx?.startSound(); }, 1500); cleanup.add(() => clearTimeout(timer)); }
+    if (automaticProfile) { const timer = setTimeout(() => { if (!closed) void ackTx?.startSound(); }, 1500); cleanup.add(() => clearTimeout(timer)); }
   };
 
   // pagamento que chega pela internet enquanto o código está na tela
