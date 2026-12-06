@@ -67,3 +67,8 @@ A revisão de UI não integra o protocolo experimental de pagamento; confirmaç�
 ### PROD-019 — universo persistente
 - Carteira, cofre e mineração não são mais páginas: carteira abre no próprio canvas, frase só entra no DOM após PIN e sai ao fechar; mineração inicia/pausa diretamente. Animação de blocos só com workers ativos, respeita movimento reduzido. Scan reúne blocos e confirmações; opções técnicas recolhidas. Transferências permanecem independentes; só retorno pelo cabeçalho.
 - Testes de identidade do canvas, 9 palavras protegidas sem captura de segredo, mineração offline real, cancelamento de rodadas, quatro resoluções e caminho acústico completo adaptado. Base: revisão acústica 92696b7 (matriz e dois browsers aprovados). Nova composição requer execução de todas as suítes; nenhum teste físico alegado.
+
+### PROD-020 — comunicação como conversa
+- Emissão, espera/escuta, valor, envio, resposta e resultado se substituem no mesmo ambiente. Apenas o painel da etapa atual aparece; microfone/estado de fragmentos podem continuar em segundo plano quando o protocolo exige. Reenvio não assina novamente. Recibo acústico não autenticado não equivale a confirmação de pagamento/finalidade. Alternativas e erros contextuais, sem TX/RX simultâneos visíveis.
+- Mineração: núcleo transforma em candidato facetado somente com template/worker real; bloco aceito sai para a órbita e recebe indicação de altura. Pausa cancela atividade, respeita movimento reduzido.
+- Testes E2E verificam estados e exclusividade visual em dois browsers com perda de anúncio e fragmento, e a regressão verifica mineração ativa/pausada. Sem teste físico ou promessa de duração instantânea.

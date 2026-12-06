@@ -77,7 +77,7 @@ try{
  await p.locator('.product-send .rx').waitFor();
  await p.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
  await p.locator('.universe-dock').getByRole('button',{name:'Receber',exact:true}).click();
- await p.locator('.product-receive .tx').waitFor();
+ await p.locator('.product-receive .tx').waitFor({state:'attached'});
  await p.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
  await p.locator('.universe-live').waitFor();
 
@@ -133,6 +133,9 @@ try{
  await p.getByRole('button',{name:'Blocos',exact:true}).click();await hideExplore();
  await p.locator('.main-mine').click();
  await p.waitForFunction(()=>document.querySelector('.main-mine')?.getAttribute('aria-pressed')==='true');
+ await p.waitForFunction(()=>document.querySelector('.universe-live')?.classList.contains('mining-active'),{},{timeout:20000});
+ assert.match(await p.locator('.universe-mine-state').innerText(),/Minerando/);
+ await p.screenshot({path:out+'/candidate-forming.png'});
  await p.waitForFunction(()=>{const el=document.querySelector('.universe-footer');return !!el&&Array.from(el.querySelectorAll('strong')).some(e=>/^#([3-9]|[1-9][0-9]+)$/.test(e.textContent.replace(/\./g,'')));},{},{timeout:90000});
  assert.ok(await p.evaluate(()=>window.qaCanvas===document.querySelector('.universe-canvas')),'mining must not remount the universe');
  await explore();await p.getByRole('button',{name:'Blocos',exact:true}).click();
@@ -142,6 +145,7 @@ try{
  await p.setViewportSize({width:390,height:844});await assertScene('live-mining-mobile');
  await p.locator('.main-mine').click();
  await p.waitForFunction(()=>document.querySelector('.main-mine')?.getAttribute('aria-pressed')==='false');
+ assert.equal(await p.locator('.universe-live.mining-active').count(),0);
  assert.equal(await p.locator('.screen.mine,.screen.home,.product-dock:visible').count(),0,'duplicate screens absent');
  const openCommand=async label=>{
   const menu=p.locator('.product-command-menu');

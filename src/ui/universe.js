@@ -44,9 +44,10 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     h('summary',{'aria-label':'Indicadores da rede',title:'Indicadores da rede',class:'material-command'},materialIcon('stats',24)),
     h('div',{class:'universe-stat-panel'},h('div',{},h('small',{},'MINERAÇÃO LOCAL'),rate,status),h('div',{},h('small',{},'ALTURA LOCAL'),height),scaleLabel));
   const primary=(route,name,glyph)=>h('button',{class:'material-command main-'+glyph,'aria-label':name,title:name,onclick:()=>onNavigate(route)},materialIcon(glyph,45));
-  let miningBusy=false, miningError='', miningIntent=0;
+  let miningBusy=false, miningError='', miningIntent=0, miningBlend=0, foundAt=0, foundId=null, foundHeight=null;
   const mine=h('button',{class:'material-command main-mine','aria-label':'Mineração','aria-pressed':'false',title:'Iniciar mineração',onclick:()=>void toggleMining()},materialIcon('mine',38));
   const mineState=h('div',{class:'universe-mine-state',role:'status','aria-live':'polite'});
+  const rewardState=h('div',{class:'universe-reward-state',role:'status','aria-live':'polite'});
   const dock=h('nav',{class:'universe-dock','aria-label':'Comandos do LUMEN'},primary('enviar','Transferir','send'),mine,primary('receber','Receber','receive'));
   const walletContent=h('div',{class:'universe-wallet-content'});
   const walletPanel=h('section',{class:'universe-wallet',hidden:true,'aria-label':'Minha carteira'},h('header',{},materialIcon('wallet',30),h('b',{},'Minha carteira'),h('button',{class:'material-command wallet-close','aria-label':'Fechar carteira',onclick:()=>toggleWallet(false)},'×')),walletContent);
@@ -85,7 +86,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     finally{if(token===miningIntent){miningBusy=false;refresh();invalidate();}}
   }
   root.lumenOpen=id=>{if(id==='luz'||id==='cofre')toggleWallet(true);else closeWallet();};
-  root.append(canvas,top,markers,exploration,details,list,foot,mineState,dock,walletPanel);
+  root.append(canvas,top,markers,exploration,details,list,foot,mineState,rewardState,dock,walletPanel);
   cleanup.add(()=>{miningIntent++;closeWallet();});
   if(!g){details.textContent='Visualização indisponível. Use Carteira ou Operações.';return root;}
   const tiles=new Map(),tex=new Image(),ring=new Image();
@@ -112,7 +113,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const active=!!(miner.running&&miner.workers?.length);const currentRate=active?Math.round(miner.hashrate||0):0;
     const s=chain.height+'|'+currentRate+'|'+active+'|'+!!miner.running+'|'+miningBusy+'|'+miningError;
     const pressed=!!(miner.running||miningBusy);mine.setAttribute('aria-pressed',String(pressed));mine.title=pressed?'Pausar mineração':'Iniciar mineração';root.classList.toggle('mining-active',active);
-    const indication=miningError||(active?number(currentRate)+' H/s':miningBusy?'Preparando…':miner.running?'Preparando bloco…':'');if(mineState.textContent!==indication)mineState.textContent=indication;
+    const indication=miningError||(active?'Minerando · '+number(currentRate)+' H/s':miningBusy?'Preparando…':miner.running?'Preparando bloco…':'');if(mineState.textContent!==indication)mineState.textContent=indication;
     if(s!==lastStats){lastStats=s;height.textContent='#'+number(chain.height);rate.textContent=number(currentRate)+' H/s';status.textContent=active?'Em atividade neste aparelho':miner.running?'Preparando bloco local':'Mineração parada';}
   }
   function resize(){
@@ -150,15 +151,36 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const cx=(w-side)*.5,cy=(topSpace+hh-bottomSpace)*.5,extent=Math.max(100,Math.min(w-side,hh-topSpace-bottomSpace));
     g.fillStyle='#080a0d';g.fillRect(0,0,w,hh);
     layer(index,Math.exp(f*step),1-blend,cx,cy);layer(index+1,Math.exp((f-1)*step),blend,cx,cy);
-    drawHole(cx+wrap(px*.22+w/2,w)-w/2,cy+wrap(py*.22+hh/2,hh)-hh/2,extent*(.85+.24*Math.sin(f*Math.PI)),-.32+Math.sin(index*.7)*.22);
-    const phase=miner.running&&miner.workers?.length&&!reduced()?performance.now()/3200:0;
+    const now=performance.now(),active=!!(miner.running&&miner.workers?.length),phase=active&&!reduced()?now/3200:0;
+    const ox=cx+wrap(px*.22+w/2,w)-w/2,oy=cy+wrap(py*.22+hh/2,hh)-hh/2;
+    g.save();g.globalAlpha=1-miningBlend*.82;drawHole(ox,oy,extent*(.85+.24*Math.sin(f*Math.PI))*(1-miningBlend*.32),-.32+Math.sin(index*.7)*.22);g.restore();
     const local=.82+.55*Math.sin(f*Math.PI),ax=wrap(px*.34+w/2,w)-w/2,ay=wrap(py*.34+hh/2,hh)-hh/2;
-    let n=0;positions=blocks.slice(0,10).map(b=>{const i=n,z=b.candidate?0:i*.21,x=b.candidate?Math.cos(phase)*.26:Math.cos(i*1.27+.6+phase*.12)*(.45+i*.055),y=b.candidate?Math.sin(phase)*.20:Math.sin(i*1.27+.6+phase*.12)*(.25+i*.018);if(!b.candidate)n++;const rad=extent*.79*local/(1+z*.65);return {block:b,x:cx+x*rad+ax,y:cy+y*rad+ay,size:Math.max(9,Math.min(32,24*local/(1+z*.55)))};});
+    let n=0;positions=blocks.slice(0,10).map(b=>{
+      const i=n,z=b.candidate?0:i*.21;if(!b.candidate)n++;
+      const orbit=extent*.79*local/(1+z*.65);
+      let x=cx+Math.cos(i*1.27+.6+phase*.12)*(.45+i*.055)*orbit+ax,y=cy+Math.sin(i*1.27+.6+phase*.12)*(.25+i*.018)*orbit+ay;
+      let size=Math.max(9,Math.min(32,24*local/(1+z*.55)));
+      if(b.candidate){x=ox;y=oy;size=extent*(.17+.095*miningBlend);}
+      if(b.id===foundId&&foundAt&&!reduced()){
+        const t=Math.min(1,(now-foundAt)/1800),ease=1-(1-t)**3;
+        x=ox+(x-ox)*ease;y=oy+(y-oy)*ease;size=extent*.25*(1-ease)+size*ease;
+      }
+      return {block:b,x,y,size};
+    });
     for(const p of [...positions].reverse()){
-      if(p.x<-100||p.x>w+100||p.y<-100||p.y>hh+100)continue;
-      const image=cached(tiles,p.block.id,k=>texture(k,p.block.candidate),24),s=p.size*2.65;
-      g.drawImage(image,p.x-s/2,p.y-s/2,s,s);
+      if(p.x<-200||p.x>w+200||p.y<-200||p.y>hh+200)continue;
+      const image=cached(tiles,p.block.id,k=>texture(k,p.block.candidate),24);
+      let size=p.size*2.65;
+      if(p.block.candidate){
+        // This is the real current candidate template, not a fictional mined block.
+        const pulse=reduced()?1:1+.025*Math.sin(now/210);
+        size*=pulse;g.save();g.translate(p.x,p.y);g.rotate(reduced()?0:Math.sin(now/1400)*.10);
+        const glow=g.createRadialGradient(0,0,0,0,0,size*.55);glow.addColorStop(0,'#d6b88522');glow.addColorStop(1,'#d6b88500');g.fillStyle=glow;g.fillRect(-size*.6,-size*.6,size*1.2,size*1.2);
+        g.drawImage(image,-size/2,-size/2,size,size);g.restore();
+      }else g.drawImage(image,p.x-size/2,p.y-size/2,size,size);
     }
+    if(foundAt&&now-foundAt>=1800){foundAt=0;foundId=null;}
+    if(foundHeight!==null&&now-Number(rewardState.dataset.at||0)>3600){rewardState.replaceChildren();foundHeight=null;}
     for(let i=0;i<markerNodes.length;i++){
       const p=positions[i],el=markerNodes[i],x=p.x,y=p.y+p.size*.83;
       el.hidden=x<66||x>w-66||y<100||y>hh-110||(x>w-100&&y<250);
@@ -171,8 +193,12 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   function tick(t){raf=0;if(disposed||document.hidden)return;
     const moving=Math.abs(target-zoom)>.001||Math.abs(gx-px)>.04||Math.abs(gy-py)>.04;
     if(moving){const f=reduced()?1:1-Math.exp(-Math.min(80,Math.max(16,t-last))/65);zoom+=(target-zoom)*f;px+=(gx-px)*f;py+=(gy-py)*f;dirty=true;}
-    const mining=!!(miner.running&&miner.workers?.length)&&!reduced();if((dirty||mining)&&t-last>=32){last=t;dirty=false;draw();}
-    if(dirty||moving||mining)raf=requestAnimationFrame(tick);
+    const mining=!!(miner.running&&miner.workers?.length),goal=mining?1:0;
+    miningBlend=reduced()?goal:miningBlend+(goal-miningBlend)*.12;
+    if(Math.abs(goal-miningBlend)<.005)miningBlend=goal;
+    const animation=(!reduced()&&(mining||Math.abs(goal-miningBlend)>.005||!!foundAt))||foundHeight!==null;
+    if((dirty||animation)&&t-last>=32){last=t;dirty=false;draw();}
+    if(dirty||moving||animation)raf=requestAnimationFrame(tick);
   }
   const pts=new Map();let moved=0,dist=0;
   const distance=()=>{const [a,b]=pts.values();return Math.hypot(a.x-b.x,a.y-b.y);};
@@ -186,7 +212,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const observer=typeof ResizeObserver==='function'?new ResizeObserver(resize):null;observer?.observe(canvas);
   document.addEventListener('visibilitychange',visibility);window.addEventListener('resize',resize);
   cleanup.add(()=>{disposed=true;observer?.disconnect();clearInterval(timer);off();cancelAnimationFrame(raf);window.removeEventListener('resize',resize);document.removeEventListener('visibilitychange',visibility);tex.onload=ring.onload=tex.onerror=ring.onerror=null;tiles.clear();});
-  miner.h={onTemplate:()=>{refresh();invalidate();},onRate:()=>{invalidate();},onFound:()=>{refresh();invalidate();},onStop:()=>{refresh();invalidate();}};
+  miner.h={onTemplate:()=>{refresh();invalidate();},onRate:()=>{invalidate();},onFound:(r,tpl)=>{if(r.status==='aceito'){foundAt=performance.now();foundId=r.hex;foundHeight=tpl.height;rewardState.dataset.at=String(foundAt);rewardState.replaceChildren(materialIcon('check',18),h('span',{},'Bloco #'+number(tpl.height)+' minerado'));}refresh();invalidate();},onStop:()=>{refresh();invalidate();}};
   cleanup.add(()=>{miner.h={};});
   refresh();requestAnimationFrame(()=>{if(!disposed)resize();});
   return root;
