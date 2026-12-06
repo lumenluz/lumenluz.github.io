@@ -9,12 +9,16 @@ export function installProductArt(){
 const go=id=>dispatchEvent(new CustomEvent('lumen:go',{detail:id}));
 export function productNav(active){
   const route=(id,label,icon)=>h('button',{class:'dock-btn'+(active===id?' on':''),'aria-current':active===id?'page':null,onclick:()=>go(id)},svgIcon(icon,22),h('span',{},label));
-  const commands=[['conectar','Conectar','sound'],['enviar','Transferir','send'],['receber','Receber','receive'],['minerar','Mineração','mine'],['confirmacoes','Confirmações','shield'],['cadeia','Cadeia','audit'],['cofre','Cofre','vault']];
+  const details=productCommands();
+  const nav=h('nav',{class:'dock product-dock','aria-label':'Navegação principal'},route('luz','Carteira','wallet'),route('universo','Universo','star'),details);
+  return nav;
+}
+export function productCommands(){
+  const commands=[['conectar','Conectar','sound'],['enviar','Transferir','send'],['receber','Receber','receive'],['minerar','Mineração','mine'],['confirmacoes','Confirmações','shield'],['cadeia','Cadeia','audit'],['cofre','Cofre','vault'],['trancar','Trancar','shield']];
   const summary=h('summary',{class:'dock-btn product-trigger'},svgIcon('plus',24),h('span',{},'Operações'));
   const panel=h('div',{class:'product-command-panel'},...commands.map(([id,label,icon])=>h('button',{class:'product-command',onclick:()=>{details.open=false;go(id);}},svgIcon(icon,22),h('span',{},label))));
   const details=h('details',{class:'product-command-menu',onkeydown:e=>{if(e.key==='Escape'){e.stopPropagation();details.open=false;summary.focus();}}},summary,panel);
-  const nav=h('nav',{class:'dock product-dock','aria-label':'Navegação principal'},route('luz','Carteira','wallet'),route('universo','Universo','star'),details);
-  return nav;
+  return details;
 }
 export function productActions(){
   return h('section',{class:'product-actions','aria-label':'Operações da carteira'},...[
