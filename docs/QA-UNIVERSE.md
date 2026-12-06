@@ -41,3 +41,8 @@ A revisão de UI não integra o protocolo experimental de pagamento; confirmaç�
 - PROD-010: repouso com dois comandos financeiros; menu Operações fechado inicialmente, abertura explícita, fechamento ao escolher rota ou Esc. Testes criados, ainda sem aprovação CI.
 - PROD-011: regressão em Transferir 320px detectada na execução 47685394649. CSS ajustado para largura intrínseca, quebra de controles e campos; teste original preservado com diagnóstico e captura antes da asserção. Aguardando nova execução.
 - Diretriz: reduzir textos e controles permanentes, sem esconder autorização, estado de hardware, falhas, saldo disponível ou natureza provisória de uma confirmação local. Visual decorativo não demonstra conexão.
+
+### Universo como início — UNI-015 / PROD-012
+- Após criar ou desbloquear carteira, abrir diretamente o universo de borda a borda. A carteira detalhada continua disponível; não há contêiner retangular para o canvas. Transferir/Receber e menu contextual sobrepostos. Saldo disponível separado de maturação/pendências; backup e trancar preservados.
+- CI 47685831171: renderização e mineração passaram; navegação falhou porque canvas da carteira interceptava Transferir. Corrigida contenção do canvas antigo e sobreposição. Não aceitar apenas pixels aprovados.
+- Novas asserções: entrada inicial, ações diretas no universo, menu fechado, abrir/fechar com teclado em quatro viewports, lock sem comandos expostos; capturas de evidência. Estado: aguardando CI e inspeção visual. Outras operações usam fundo compartilhado estático para preservar recursos; áudio automático e ondas reativas ainda pendentes. Zoom procedural com limite numérico, não infinito literal.
