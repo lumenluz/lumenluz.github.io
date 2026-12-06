@@ -1,3 +1,4 @@
+import {AcousticLink,readLink} from '../transport/link.js';
 import {handlePacket} from '../transport/delivery.js';
 import {materialIcon} from './material-icon.js';
 // LUMEN v0.2 — as cinco telas sobre a Cadeia de Luz. Pouca palavra, dado preciso.
@@ -242,27 +243,29 @@ export function sendTab(ctx, refresh, cleanup) {
   const root = h('div', { class: 'screen flow product-send conversation-flow' });
   const labels = ['Destino', 'Valor', 'Entrega'];
 
-  const stepDest = () => {
-    const token=++epoch;let paired=false;discoveryRx?.destroy();pairPlayer?.stop();pairPlayer=null;pairReady=Promise.resolve();
-    const rx = makeReceiver({
-      guided:true,
-      onPacket: async (bytes,origin) => {
-        if(closed||token!==epoch||paired)return;
-        const p = decodePacket(bytes);
-        if (p.type !== PKT.RECEIVE) { toast('isso não é um código de receber', 'err'); return; }
-        paired=true;dest = p.addrs[0]; destLoc = p.locator?.length ? p.locator : null;destOrigin=origin;rx.destroy();
-        if(origin==='som'){
-          const address=dest.slice();
-          pairReady=(async()=>{await new Promise(r=>setTimeout(r,750));if(closed||token!==epoch)return;
-            try{const player=await playPacket(encodePair(address),'normal',{volume:.8});if(closed||token!==epoch){player.stop();return;}pairPlayer=player;await player.done;if(pairPlayer===player)pairPlayer=null;}catch{/* Manual delivery remains possible; no invented connection. */}
-          })();
-        }
-        root.dataset.phase='paired';void stepValue();
-      },
-    });
-    discoveryRx=rx;cleanup.add(rx.destroy);
-    const stage=conversationStage(root);stage.mount(rx.el);stage.show('discover','Procurando carteira','Aproxime o aparelho que vai receber.',rx.el);const pending=pendingSends();if(pending)stage.extra.append(h('details',{class:'conversation-pending'},h('summary',{},'Pagamentos anteriores'),pending));
-    void rx.startListening();
+  const stepDest=()=>{
+    const token=++epoch;let paired=false,link,player=null,playing=false;discoveryRx?.destroy();pairPlayer?.stop();pairPlayer=null;pairReady=Promise.resolve();
+    const stage=conversationStage(root),signal=h('div',{class:'link-pulse'},materialIcon('sound',72)),retry=h('button',{class:'cta',hidden:true},'Tentar novamente');
+    const live=()=>!closed&&token===epoch&&!paired;
+    const finish=(p,origin)=>{if(!live())return;paired=true;dest=p.addrs[0];destLoc=p.locator?.length?p.locator:null;destOrigin=origin;link.stop();rx.destroy();void stepValue();};
+    const rx=makeReceiver({guided:true,ignoreSound:()=>playing,onMode:v=>{if(v!=='mic'){link.stop();player?.stop();stage.show('manual','Ler destino','',rx.el);}},
+      onPacket:async(bytes,origin,profile)=>{
+        if(!live())return;
+        if(origin==='som'&&link.receive(bytes,profile))return;
+        if(readLink(bytes))return;
+        const p=decodePacket(bytes);if(p.type!==PKT.RECEIVE)return;
+        // QR/text and legacy audio remain usable. The new acoustic path requires READY.
+        if(origin==='som'){link.stop();pairReady=(async()=>{await new Promise(r=>setTimeout(r,900));if(closed||token!==epoch)return;try{const p2=await playPacket(encodePair(p.addrs[0]),'normal',{volume:.8});if(closed||token!==epoch){p2.stop();return;}pairPlayer=p2;await p2.done;}catch{}})();}
+        finish(p,origin);
+      }});
+    link=new AcousticLink({role:'send',quality:()=>rx.quality(),
+      emit:async(bytes,profile)=>{if(!live())return false;playing=true;try{const p=await playPacket(bytes,profile,{volume:.85});if(!live()){p.stop();return false;}player=p;return await p.done;}finally{playing=false;player=null;}},
+      onState:(phase,detail)=>{if(!live())return;retry.hidden=phase!=='retry';const talk=['reply','accept'].includes(phase);stage.show(phase==='retry'?'retry':talk?'pairing':'discover',phase==='retry'?'Não conectou':talk?'Respondendo ao sinal':phase==='discover'?'Procurando carteira':'Confirmando conexão',phase==='retry'?(detail?.reason||'Aproxime os aparelhos.'):'',talk?signal:rx.el);},
+      onConnected:p=>finish(p,'som')});
+    retry.onclick=()=>{void rx.startListening().then(ok=>{if(ok){retry.hidden=true;link.retry();}});};
+    discoveryRx=rx;cleanup.add(()=>{link.stop();player?.stop();rx.destroy();});stage.mount(rx.el,signal);stage.show('discover','Procurando carteira','Aproxime o aparelho que vai receber.',rx.el);stage.extra.append(retry);
+    const pending=pendingSends();if(pending)stage.extra.append(h('details',{class:'conversation-pending'},h('summary',{},'Pagamentos anteriores'),pending));
+    void rx.startListening().then(ok=>{if(live()&&!ok){retry.hidden=false;stage.show('retry','Ative o microfone','',rx.el);}});
   };
 
   const stepValue = async () => {
@@ -369,17 +372,19 @@ export function receiveTab(ctx, refresh, cleanup) {
   let stage=null;
   const seen = new Set();
   void unlockSound();
-  let codeTx = null, rx = null, eye = null, ackTx = null, done = false, closed=false, generation=0, processing=0,announceTimer=null,announceAddress=null,paired=false,quietUntil=0;
+  let codeTx = null, rx = null, eye = null, ackTx = null, done = false, closed=false, generation=0, processing=0,announceTimer=null,announceAddress=null,paired=false,quietUntil=0,link=null,linkPlayer=null,linkPlaying=false;
   cleanup.add(()=>{closed=true;generation++;});
-  const stopAll = () => { clearTimeout(announceTimer);announceTimer=null;announceAddress=null;paired=false;root.dataset.peerDetected='false';codeTx?.destroy(); codeTx = null; rx?.destroy(); rx = null; eye?.stop(); eye = null; ackTx?.destroy(); ackTx = null; };
+  const stopAll = () => { link?.stop();link=null;linkPlayer?.stop();linkPlayer=null;linkPlaying=false;clearTimeout(announceTimer);announceTimer=null;announceAddress=null;paired=false;root.dataset.peerDetected='false';codeTx?.destroy(); codeTx = null; rx?.destroy(); rx = null; eye?.stop(); eye = null; ackTx?.destroy(); ackTx = null; };
   cleanup.add(stopAll);
 
-  const accept = async (bytes, origin) => {
-    if (done||closed||(origin==='som'&&codeTx?.isPlaying())) return;
+  const accept = async (bytes, origin, profile) => {
+    if(done||closed||(origin==='som'&&(codeTx?.isPlaying()||linkPlaying)))return;
+    if(origin==='som'&&link?.receive(bytes,profile))return;
+    if(readLink(bytes))return;
     if(origin==='som'){
       const p=decodePacket(bytes);
       if(p.type===PKT.PAIR){if(announceAddress&&toHex(p.addr)===toHex(announceAddress)){paired=true;root.dataset.peerDetected='true';clearTimeout(announceTimer);announceTimer=null;if(stage&&rx)stage.show('payment','Conectado','Aguardando pagamento',rx.el);}return;}
-      if(p.type===PKT.PAYMENT||p.type===PKT.TX){paired=true;root.dataset.peerDetected='true';clearTimeout(announceTimer);announceTimer=null;if(stage&&rx)stage.show('validate','Validando pagamento','',rx.el);}
+      if(p.type===PKT.PAYMENT||p.type===PKT.TX){link?.stop();paired=true;root.dataset.peerDetected='true';clearTimeout(announceTimer);announceTimer=null;if(stage&&rx)stage.show('validate','Validando pagamento','',rx.el);}
     }
     processing++;let r;try{r=await handlePacket(ctx,bytes,origin);}finally{processing--;}
     if(closed||done)return;
@@ -402,36 +407,27 @@ export function receiveTab(ctx, refresh, cleanup) {
   };
 
   const stepWait=async()=>{
-    stopAll();const token=++generation;quietUntil=0;stage=conversationStage(root);
+    stopAll();const token=++generation;stage=conversationStage(root);
     const live=()=>!closed&&!done&&token===generation;
-    const showListen=()=>{if(live()&&rx)stage.show(paired?'payment':'listen',paired?'Conectado':'Ouvindo resposta',paired?'Aguardando pagamento':'Mantenha os aparelhos próximos.',rx.el);};
-    rx=makeReceiver({guided:true,onPacket:accept,autoRepair:true,ignoreSound:()=>!!codeTx?.isPlaying(),onSignal:()=>{quietUntil=Date.now()+45000;},
-      onMode:v=>{if(v!=='mic'){clearTimeout(announceTimer);codeTx?.destroy();stage.show('manual','Receber pagamento','',rx.el);}},
-      onState:(event,progress)=>{if(!live()||!paired||event==='off')return;if(event==='repair')stage.show('repair','Recuperando sinal','Aguarde a retransmissão.',rx.el);if(event==='fragment')stage.show('payment','Recebendo pagamento',Math.round(progress*100)+'%',rx.el);}});
+    const signal=h('div',{class:'link-pulse'},materialIcon('sound',76)),retry=h('button',{class:'cta',hidden:true},'Tentar novamente');
+    rx=makeReceiver({guided:true,onPacket:accept,autoRepair:true,ignoreSound:()=>linkPlaying||!!codeTx?.isPlaying(),
+      onMode:v=>{if(v!=='mic'){link?.stop();linkPlayer?.stop();codeTx?.destroy();stage.show('manual','Receber pagamento','',rx.el);}},
+      onState:(event,progress)=>{if(!live()||!paired)return;if(event==='repair')stage.show('repair','Recuperando sinal','',rx.el);if(event==='fragment'){link?.stop();stage.show('payment','Recebendo pagamento',Math.round(progress*100)+'%',rx.el);}}});
     stage.mount(rx.el);stage.show('prepare','Preparando recebimento','',rx.el);
-    const listening=rx.startListening(),addrs=await wallet.receiveAddresses(chain,1);
-    const text=await addressToText(addrs[0]);if(!live())return;
+    const listening=rx.startListening(),addrs=await wallet.receiveAddresses(chain,1),text=await addressToText(addrs[0]);if(!live())return;
     announceAddress=addrs[0].slice();
-    const retry=h('button',{class:'link',hidden:true,onclick:()=>{retry.hidden=true;void announce();}},'Tentar novamente');
-    codeTx=makeTransmitter(encodeReceiveCode(addrs,chain.locator(4)),{filename:'lumen-endereco',guided:true,
-      onState:event=>{if(!live())return;if(event==='sending'){stage.show('announce','Emitindo sinal','Aproxime os aparelhos.',codeTx.el);}if(event==='sent')showListen();if(event==='interrupted'){stage.show('retry','Sinal interrompido','',codeTx.el);retry.hidden=false;}},
-      onMode:v=>{if(!live())return;clearTimeout(announceTimer);stage.show('manual','Compartilhar endereço','',codeTx.el);}
-    });
-    stage.mount(codeTx.el,rx.el);stage.show('prepare','Preparando recebimento','',rx.el);
+    codeTx=makeTransmitter(encodeReceiveCode(addrs,chain.locator(4)),{filename:'lumen-endereco',guided:true});
+    link=new AcousticLink({role:'receive',address:addrs[0],locator:chain.locator(4),quality:()=>rx.quality(),
+      emit:async(bytes,profile)=>{if(!live())return false;linkPlaying=true;try{const p=await playPacket(bytes,profile,{volume:.85});if(!live()){p.stop();return false;}linkPlayer=p;return await p.done;}finally{linkPlaying=false;linkPlayer=null;}},
+      onState:(phase,detail)=>{if(!live())return;retry.hidden=phase!=='retry';const talk=['announce','offer','ready'].includes(phase);stage.show(phase==='retry'?'retry':talk?'announce':phase==='connected'?'payment':'listen',phase==='retry'?'Não conectou':phase==='connected'?'Conectado':talk?'Emitindo sinal':'Ouvindo resposta',phase==='retry'?(detail?.reason||'Aproxime os aparelhos.'):phase==='connected'?'Aguardando pagamento':'',talk?signal:rx.el);},
+      onConnected:()=>{paired=true;root.dataset.peerDetected='true';}});
+    stage.mount(signal,rx.el,codeTx.el);stage.show('prepare','Preparando recebimento','',rx.el);
+    retry.onclick=()=>{void rx.startListening().then(ok=>{if(ok&&live()){retry.hidden=true;link.retry();}});};
     stage.extra.append(retry,h('details',{class:'conversation-options'},h('summary',{},'Outros meios'),h('div',{class:'row center wrap'},
       h('button',{class:'addr',onclick:()=>copyText(text),title:'Copiar endereço','aria-label':'Copiar endereço '+text},svgIcon('copy',18),shortHex(text,8)),
       h('button',{class:'material-command channel-shortcut',onclick:stepOther,title:'Receber por QR','aria-label':'Receber por QR'},materialIcon('light',26)),
-      h('button',{class:'link',onclick:()=>{clearTimeout(announceTimer);stage.show('manual','Compartilhar endereço','',codeTx.el);}},'Mostrar meu código'))));
-    const announce=async()=>{
-      if(!live()||paired||!codeTx||!rx||codeTx.mode()!=='som')return;
-      if(!rx.isListening()){const ready=await rx.startListening();if(!ready||!live()){retry.hidden=false;return;}}
-      if(Date.now()<quietUntil){announceTimer=setTimeout(announce,Math.max(500,quietUntil-Date.now()));return;}
-      if(codeTx.isPlaying()){announceTimer=setTimeout(announce,1500);return;}
-      const ok=await codeTx.startSound();
-      if(ok&&live()&&!paired)announceTimer=setTimeout(announce,12000);
-    };
-    const ready=await listening;
-    if(live()){if(ready)void announce();else{stage.show('prepare','Ative o microfone','',rx.el);retry.hidden=false;}}
+      h('button',{class:'link',onclick:()=>{link.stop();linkPlayer?.stop();stage.show('manual','Compartilhar endereço','Atualize os dois aparelhos para conexão automática.',codeTx.el);}},'Mostrar meu código'))));
+    const ready=await listening;if(live()){if(ready)link.start();else{stage.show('prepare','Ative o microfone','',rx.el);retry.hidden=false;}}
   };
 
   const stepOther = () => {
