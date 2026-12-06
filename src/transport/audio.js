@@ -7,10 +7,30 @@ function audioContext() {
   return sharedCtx;
 }
 
+// Resume in the original click, and fail visibly instead of waiting forever for autoplay.
+async function runningContext(ctx, timeout = 4000) {
+  if (ctx.state === 'running') return;
+  let timer;
+  try { await Promise.race([ctx.resume(), new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Áudio bloqueado pelo navegador. Toque em Ativar som.')),timeout);})]);
+    if(ctx.state!=='running')throw new Error('Áudio interrompido. Toque em Ativar som.');
+  } finally { clearTimeout(timer); }
+}
+export function unlockSound() {
+  try { return runningContext(audioContext()).then(()=>true,()=>false); }
+  catch { return Promise.resolve(false); }
+}
+export function microphoneError(e) {
+  if (!globalThis.isSecureContext || !navigator.mediaDevices?.getUserMedia) return 'Microfone indisponível neste arquivo/navegador. Abra o LUMEN em HTTPS no Chrome ou Safari.';
+  if (e?.name==='NotAllowedError' || e?.name==='PermissionDeniedError') return 'Microfone não autorizado. Permita nas configurações do site e toque em Ativar microfone.';
+  if (e?.name==='NotFoundError') return 'Nenhum microfone encontrado.';
+  if (e?.name==='NotReadableError') return 'Microfone ocupado. Feche outros aplicativos que o utilizam.';
+  return e?.message || 'Não foi possível iniciar o microfone.';
+}
+
 /** Toca um pacote no alto-falante. Retorna { done: Promise, stop(), seconds }. */
 export async function playPacket(bytes, profileId, { volume = 0.7, repeat = 1, onProgress } = {}) {
   const ctx = audioContext();
-  if (ctx.state === 'suspended') await ctx.resume();
+  await runningContext(ctx);
   const samples = modulate(bytes, profileId, ctx.sampleRate, { volume, repeat });
   const buffer = ctx.createBuffer(1, samples.length, ctx.sampleRate);
   buffer.copyToChannel(samples, 0);
@@ -21,10 +41,11 @@ export async function playPacket(bytes, profileId, { volume = 0.7, repeat = 1, o
   const t0 = ctx.currentTime;
   let raf = 0;
   const tick = () => { onProgress?.(Math.min(1, (ctx.currentTime - t0) / seconds)); raf = requestAnimationFrame(tick); };
-  const done = new Promise((resolve) => { src.onended = () => { cancelAnimationFrame(raf); onProgress?.(1); resolve(); }; });
+  let stopped=false;
+  const done = new Promise((resolve) => { src.onended = () => { cancelAnimationFrame(raf); if(!stopped)onProgress?.(1); try{src.disconnect();}catch{} resolve(!stopped); }; });
   src.start();
   tick();
-  return { done, seconds, stop: () => { try { src.stop(); } catch { /* já parou */ } } };
+  return { done, seconds, stop: () => { stopped=true;cancelAnimationFrame(raf);try { src.stop(); } catch { /* já parou */ } } };
 }
 
 /** Gera um WAV PCM 16-bit mono — para gravar em fita, mandar por rádio ou arquivar. */
@@ -92,20 +113,20 @@ export class MicReceiver {
   async start(profileId = 'auto') {
     this.stop();
     const token = this.generation;
-    const ctx = audioContext();
-    // Request both inside the user gesture; do not leave a microphone alive after cancellation.
-    const woke = ctx.state === 'suspended' ? ctx.resume() : Promise.resolve();
-    // Attach a rejection handler before the permission prompt can delay our await.
-    woke.catch(() => {});
+    if(!globalThis.isSecureContext || !navigator.mediaDevices?.getUserMedia) throw new Error(microphoneError());
+    // Request the operating-system microphone immediately, from the original tap.
+    // AudioContext setup must not prevent the permission prompt.
+    const request=navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1}});
+    let ctx, woke;
+    try {ctx=audioContext();woke=runningContext(ctx);woke.catch(()=>{});}catch(e){request.then(s=>s.getTracks().forEach(t=>t.stop()),()=>{});throw e;}
     let stream;
     const check = () => { if (token !== this.generation) throw new Error('Escuta cancelada'); };
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
-      });
+      stream = await request;
       check(); this.stream = stream;
-      await woke; check();
-      if (ctx.state === 'suspended') await ctx.resume();
+      // Permission dialogs may interrupt the audio session. Resume again after granting.
+      await woke.catch(()=>{}); check();
+      await runningContext(ctx);
       check();
       this.source = ctx.createMediaStreamSource(stream);
       this.demod = profileId === 'auto' ? new AutoDemodulator(ctx.sampleRate, this.h) : new Demodulator(ctx.sampleRate, profileId, this.h);
@@ -130,7 +151,7 @@ export class MicReceiver {
     } catch (e) {
       if (token === this.generation) this.stop();
       else stream?.getTracks().forEach(t => t.stop());
-      throw e;
+      throw new Error(microphoneError(e));
     }
   }
 

@@ -432,3 +432,38 @@ textarea.code { font: 12px/1.6 var(--mono); word-break: break-all; resize: verti
 .eye-guide { position: absolute; left: 50%; top: 50%; height: 80%; aspect-ratio: 1; transform: translate(-50%, -50%); border: 2px solid rgba(126, 240, 255, 0.75); border-radius: 10px; box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.35); pointer-events: none; }
 .eye-txt { display: grid; justify-items: center; gap: 2px; text-align: center; }
 .eye-txt small { font-size: 11px; color: var(--faint); }
+
+
+/* Phase 4 — one conversation, stable dimensions, no technical controls in the primary path. */
+.screen.flow:has(.conversation-panel) { width:min(420px,100%); margin-inline:auto; gap:16px; padding-top:8px; }
+.conversation-panel { display:grid; justify-items:center; text-align:center; gap:10px; width:100%; padding:20px 16px 16px; border:1px solid var(--line2); border-radius:28px; background:linear-gradient(160deg,rgba(255,181,71,.07),rgba(14,16,24,.48) 45%,rgba(126,240,255,.025)); }
+.conversation-title { color:var(--amber2); font-size:11px; letter-spacing:.23em; text-transform:uppercase; }
+.conversation-orb { width:92px;height:92px;border-radius:50%;display:grid;place-items:center;color:var(--amber2);background:radial-gradient(circle at 45% 35%,rgba(255,181,71,.16),rgba(255,181,71,.035) 66%,transparent 67%);border:1px solid rgba(255,181,71,.25);box-shadow:0 0 24px rgba(255,181,71,.10),inset 0 0 18px rgba(255,181,71,.07); }
+.conversation-panel.success .conversation-orb { color:var(--ok);border-color:rgba(110,242,176,.35);background:rgba(110,242,176,.07);box-shadow:0 0 28px rgba(110,242,176,.10); }
+.conversation-panel strong { font:500 clamp(20px,5.7vw,27px)/1.2 var(--sans); min-height:1.2em; }
+.conversation-panel .whisper { margin:0; min-height:2.8em; line-height:1.4; max-width:32ch; }
+.conversation-panel progress { appearance:none; -webkit-appearance:none; border:0; width:100%; height:5px; border-radius:99px; overflow:hidden; background:var(--line2); color:var(--amber); }
+.conversation-panel progress::-webkit-progress-bar {background:var(--line2);}
+.conversation-panel progress::-webkit-progress-value {background:var(--amber);border-radius:99px;}
+.conversation-panel progress::-moz-progress-bar {background:var(--amber);border-radius:99px;}
+.conversation-panel.success progress::-webkit-progress-value {background:var(--ok);}
+.conversation-panel.success progress::-moz-progress-bar {background:var(--ok);}
+.conversation-content { display:grid; width:100%; gap:12px; justify-items:center; text-align:center; }
+.conversation-content .center-panel { width:100%; }
+.conversation-content .pay-state { margin:0; width:100%; }
+.conversation-code { color:var(--cyan);font:13px var(--mono);margin:0;letter-spacing:.06em; }
+.conversation-amount { font:300 clamp(30px,8vw,48px)/1.2 var(--sans);margin:0;overflow-wrap:anywhere;max-width:100%; }
+.conversation-options { width:100%; border:1px solid var(--line); border-radius:16px;padding:10px 12px; }
+.conversation-options summary {cursor:pointer; font-size:12px;color:var(--dim); min-height:32px; line-height:32px;}
+.conversation-options[open] summary {margin-bottom:12px;}
+.conversation-options .tx,.conversation-options .rx {width:100%;margin:0 auto;}
+.conversation-content .received { width:100%; padding:8px 0; min-height:0; gap:8px; }
+.conversation-content .received .r-glow { display:none; }
+@media (prefers-reduced-motion: reduce) { .conversation-panel *, .conversation-content * { animation-duration:.01ms !important; transition-duration:.01ms !important; } }
+@media(max-height:680px){.conversation-panel{padding:12px;gap:6px;}.conversation-orb{width:64px;height:64px;}.conversation-panel strong{font-size:20px;}}
+
+/* Hardware state is visible, even when transport options are collapsed. */
+.conversation-media {display:flex;gap:8px;justify-content:center;flex-wrap:wrap;align-items:center;width:100%;}
+.conversation-media span {display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--dim);border:1px solid var(--line);border-radius:99px;padding:6px 9px;}
+.conversation-media span.active {color:var(--ok);border-color:rgba(110,242,176,.25);}
+.conversation-content [hidden] {display:none!important;}

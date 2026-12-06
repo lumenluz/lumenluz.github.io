@@ -129,14 +129,15 @@ addEventListener('lumen:go', (e) => show(e.detail));
   const watchWallet = () => {
     if (!wallet.ready) return;
     const items = wallet.history(chain, 25);
+    const showCelebration = current !== 'enviar' && current !== 'receber';
     for (const it of items) {
       if (it.kind === 'minerado') continue;
       if (it.height == null) { pendingSeen.set(it.txid, it); }
       if (it.kind === 'recebido' && !seenRecv.has(it.txid)) {
         seenRecv.add(it.txid);
-        if (primed && it.height != null && !pendingSeen.has(it.txid)) {
+        if (showCelebration && primed && it.height != null && !pendingSeen.has(it.txid)) {
           celebrate({ kind: 'recebido', amount: fmtLMN(it.value, 4), title: 'recebido', sub: `tx ${it.txid.slice(0, 16)}`, proof: `bloco #${it.height.toLocaleString('pt-BR')}` });
-        } else if (primed && it.height == null) {
+        } else if (showCelebration && primed && it.height == null) {
           celebrate({ kind: 'recebido', amount: fmtLMN(it.value, 4), title: 'chegando', sub: `tx ${it.txid.slice(0, 16)}`, proof: 'aguardando bloco' });
         }
       }
@@ -145,7 +146,7 @@ addEventListener('lumen:go', (e) => show(e.detail));
       const height = chain.txLoc.get(txid);
       if (height === undefined) continue;
       pendingSeen.delete(txid);
-      if (primed) celebrate({ kind: 'confirmado', amount: fmtLMN(it.value, 4), title: `${it.kind} · confirmado`, sub: `tx ${txid.slice(0, 16)}`, proof: `bloco #${height.toLocaleString('pt-BR')}` });
+      if (showCelebration && primed) celebrate({ kind: 'confirmado', amount: fmtLMN(it.value, 4), title: `${it.kind} · confirmado`, sub: `tx ${txid.slice(0, 16)}`, proof: `bloco #${height.toLocaleString('pt-BR')}` });
     }
     primed = true;
   };
@@ -164,8 +165,9 @@ addEventListener('lumen:go', (e) => show(e.detail));
     const syncing = ctx.net?.running && ctx.net.connected > 0 && !ctx.net.synced; // não minerar em cima de cadeia velha
     const hidden = document.visibilityState === 'hidden';
     const canMine = wallet.ready || m.addr || wallet.state.minerPool?.length;
-    if (pending > 0 && !m.running && !m.optOut && !syncing && !hidden && canMine) { m.auto = true; m.start({ threads: 1 }); updateHeader(); }
-    else if ((pending === 0 || hidden || syncing) && m.running && m.auto) { m.stop(); m.auto = false; updateHeader(); }
+    const acousticBusy = !!ctx.audioBusy?.();
+    if (pending > 0 && !m.running && !m.optOut && !syncing && !hidden && !acousticBusy && canMine) { m.auto = true; m.start({ threads: 1 }); updateHeader(); }
+    else if ((pending === 0 || hidden || syncing || acousticBusy) && m.running && m.auto) { m.stop(); m.auto = false; updateHeader(); }
   }, 4000);
   document.addEventListener('visibilitychange', () => {
     const m = getMiner(ctx);

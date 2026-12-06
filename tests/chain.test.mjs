@@ -347,4 +347,54 @@ await test('segurança: transporte rejeita truncamento, campos falsos e bytes ex
   assert.throws(() => decodePacket(Uint8Array.of(76, 77, 2, 18, 255, 255)));
 });
 
+await test('LAB: conversa PCM offline entre duas carteiras, prova, perda, reparo, recibo e reenvio', async()=>{
+  const {createReceiptSession,readReceiptSession}=await import('../src/transport/session.js');
+  const {pairingHint,matchesPairingHint}=await import('../src/transport/conversation.js');
+  const {fragmentPacket,FragmentReceiver,decodeRepair}=await import('../src/transport/fragments.js');
+  const {modulate,Demodulator}=await import('../src/transport/modem.js');
+  const P=await device('PCM-P'), Q=await device('PCM-Q');
+  await mine(P,NET.coinbaseMaturity+2);Q.now=P.now;
+  const air=(packet,fromRate,toRate)=>{
+    const pcm=modulate(packet,'normal',fromRate,{volume:0.65});
+    const len=Math.floor((pcm.length-1)*toRate/fromRate);
+    const resampled=new Float32Array(len);
+    for(let i=0;i<len;i++){const x=i*fromRate/toRate,j=Math.floor(x),f=x-j;resampled[i]=pcm[j]*(1-f)+pcm[j+1]*f;}
+    const got=[];
+    const demod=new Demodulator(toRate,'normal',{onPacket:b=>got.push(b)});
+    for(let i=0;i<len;i+=1024)demod.push(resampled.subarray(i,i+1024));
+    demod.push(new Float32Array(Math.round(toRate*.25)));
+    assert.equal(got.length,1,'PCM must yield exactly one packet');assert.deepEqual(got[0],packet);return got[0];
+  };
+  const address=(await Q.wallet.receiveAddresses(Q.chain,1))[0];
+  const receiver=await createReceiptSession(address,Q.chain.locator(4));
+  const hello=air(receiver.hello,48000,44100);
+  const sender=await readReceiptSession(hello);
+  assert.equal(sender.fingerprint,receiver.fingerprint);
+  assert.ok(matchesPairingHint(air(await pairingHint(hello),44100,48000),await pairingHint(receiver.hello)));
+  const value=COIN, fee=1000;
+  const pay=await P.wallet.pay(P.chain,sender.addrs[0],value,fee);
+  assert.equal((await P.chain.addTx(pay.bytes)).status,'aceita');
+  const proof=P.chain.blocksAfterLocator(sender.locator,24000);assert.ok(proof.complete);
+  const pkg=encodePayment(P.chain.packageFor(pay.txidHex),proof.blocks);
+  const tx=await fragmentPacket(pkg),rx=new FragmentReceiver();
+  assert.ok(tx.frames.length>2);let r;
+  for(let i=0;i<tx.frames.length;i++){if(i===1)continue;r=await rx.push(air(tx.frames[i],44100,48000));}
+  assert.equal(r.packet,undefined);
+  const repair=air(rx.repair(r.key),48000,44100);
+  assert.deepEqual(decodeRepair(repair,tx),[1]);
+  r=await rx.push(air(tx.frames[1],44100,48000));assert.deepEqual(r.packet,pkg);
+  const payment=decodePacket(r.packet);
+  await Q.chain.importBlocks(payment.blocks);
+  for(const dep of payment.txs.slice(0,-1))await Q.chain.addTx(dep);
+  assert.equal((await Q.chain.addTx(payment.tx)).status,'aceita');
+  assert.equal(Q.wallet.balance(Q.chain).incoming,value);
+  const receipt=air(await receiver.receipt(fromHex(pay.txidHex)),48000,44100);
+  assert.equal(await sender.verify(receipt,fromHex(pay.txidHex)),true);
+  assert.equal(Q.chain.txLoc.has(pay.txidHex),false,'receipt is not block finality');
+  assert.equal((await Q.chain.addTx(payment.tx)).status,'duplicada');
+  assert.equal(Q.wallet.balance(Q.chain).incoming,value,'no duplicate credit');
+  await mine(Q,1);
+  assert.ok(Q.chain.txLoc.has(pay.txidHex));
+  await sync(Q,P);assert.equal(P.chain.tipHex,Q.chain.tipHex);
+});
 console.log(`\n${passed} testes passaram.`);

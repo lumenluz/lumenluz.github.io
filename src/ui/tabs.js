@@ -6,6 +6,8 @@ import { addressToText, shortHex } from '../core/address.js';
 import { decodePacket, encodeReceiveCode, encodePayment, encodeLocator, encodeBlocks, encodeAck, PKT } from '../core/packets.js';
 import { decodeTx } from '../core/tx.js';
 import { createReceiptSession, readReceiptSession, isSessionHello, isSessionReceipt } from '../transport/session.js';
+import { unlockSound, playPacket } from '../transport/audio.js';
+import { Discovery, pairingHint, matchesPairingHint, isPairingHint } from '../transport/conversation.js';
 import { toHex, fromBase64, textDecoder } from '../core/bytes.js';
 import { COIN, fmtLMN, parseLMN, blockReward } from '../core/params.js';
 import { targetZeroBits, compactToTarget } from '../core/block.js';
@@ -374,38 +376,73 @@ function onboarding(ctx, refresh) {
 
 // ================================================================= ENVIAR
 
+// The main conversation has a stable status surface. Transport controls stay accessible.
+function conversationPanel(title) {
+  const icon=h('div',{class:'conversation-orb'},svgIcon('sound',32));
+  const headline=h('strong',{role:'status','aria-live':'polite'},'Preparando…');
+  const detail=h('p',{class:'whisper'},'Aproxime os aparelhos');
+  const media=h('div',{class:'conversation-media','aria-live':'polite'});
+  const mic=h('span',{},svgIcon('mic',16),'Microfone: aguardando'), sound=h('span',{},svgIcon('sound',16),'Som: pronto');
+  media.append(mic,sound);
+  const bar=h('progress',{max:'1',value:'0','aria-label':'Progresso da comunicação'});
+  const el=h('section',{class:'conversation-panel'},h('small',{class:'conversation-title'},title),icon,headline,detail,media,bar);
+  let previous='';
+  return {el,media(kind,label,ok=false){const node=kind==='mic'?mic:sound;if(node.dataset.label===label)return;node.dataset.label=label;node.classList.toggle('active',ok);node.replaceChildren(svgIcon(kind==='mic'?'mic':'sound',16),label);},set(state,desc='',success=false){const key=state+'|'+desc+'|'+success;if(key===previous)return;previous=key;headline.textContent=state;detail.textContent=desc;el.classList.toggle('success',success);icon.replaceChildren(svgIcon(success?'check':'sound',32));},progress(p){bar.value=Math.max(0,Math.min(1,p));}};
+}
+function channelOptions(...children){return h('details',{class:'conversation-options'},h('summary',{},'Mais opções · QR, texto e áudio manual'),...children);}
+
 export function sendTab(ctx, refresh, cleanup) {
   const { chain, wallet } = ctx;
   if (!wallet.ready) return needWallet();
-  let dest = null, destLoc = null, destProfile = null, destSession = null, sendClosed = false;
+  void unlockSound();
+  let pairPlayer = null, pairTimer = null, pairRelease = null, pairTask = Promise.resolve(), destRx = null, inTransfer = false, pairEpoch=0;
+  const cancelPair=()=>{pairEpoch++;clearTimeout(pairTimer);pairRelease?.();pairRelease=null;pairPlayer?.stop();pairPlayer=null;pairTask=Promise.resolve();};
+  cleanup.add(cancelPair);
+  let dest = null, destLoc = null, destProfile = null, destSession = null, sendClosed = false, resuming=false;
+  let sendingAudio=()=>false;
+  ctx.audioBusy=()=>!!(destRx?.isListening()||pairPlayer||sendingAudio());
+  cleanup.add(()=>{ctx.audioBusy=null;});
   cleanup.add(() => { sendClosed = true; });
   const root = h('div', { class: 'screen flow' });
-  const labels = ['para quem', 'quanto', 'entregar'];
+  const panel = conversationPanel('Enviar');
+  const content = h('div',{class:'conversation-content'});
+  root.append(panel.el,content);
 
   const stepDest = () => {
-    destSession = null;
+    cancelPair(); const epoch=pairEpoch;
+    destRx?.destroy(); destSession = null; dest = null; destLoc = null; destProfile = null;
+    panel.set('Procurando destinatário','Aproxime os aparelhos'); panel.progress(0);
     let paired = false;
     const rx = makeReceiver({
+      onState: (state,error) => { if(paired||sendClosed)return;if(state==='permission'){panel.media('mic','Solicitando permissão');panel.set('Permita o microfone','Confirme a solicitação do telefone');}else if(state==='blocked'){panel.media('mic','Microfone indisponível');panel.set('Ative o microfone',error||'Permita o acesso e tente novamente');}else {panel.media('mic','Microfone ativo',true);panel.set(state==='receiving'?'Conectando…':'Procurando destinatário','Aproxime os aparelhos');} },
       onPacket: async (bytes, origin, profile) => {
-        if (paired || sendClosed) return;
+        if (paired || sendClosed || epoch!==pairEpoch || isPairingHint(bytes) || isSessionReceipt(bytes)) return;
         const session = isSessionHello(bytes) ? await readReceiptSession(bytes) : null;
         const p = session || decodePacket(bytes);
-        if (paired || sendClosed) return;
+        if (paired || sendClosed || epoch!==pairEpoch) return;
         if (p.type !== PKT.RECEIVE) { toast('isso não é um código de receber', 'err'); return; }
         paired = true; destSession = session;
-        dest = p.addrs[0]; destLoc = p.locator?.length ? p.locator : null; destProfile = origin === 'som' ? profile : null; rx.destroy(); stepValue();
+        dest = p.addrs[0]; destLoc = p.locator?.length ? p.locator : null; destProfile = origin === 'som' ? profile : null; rx.destroy();panel.media('mic','Microfone em espera');
+        panel.set('Destinatário encontrado','Confira o código antes de pagar',true);panel.progress(1);
+        if(origin==='som') pairTask=(async()=>{try{const hint=await pairingHint(bytes);await new Promise(resolve=>{pairRelease=resolve;pairTimer=setTimeout(resolve,1600);});if(sendClosed||epoch!==pairEpoch||!dest)return;pairRelease=null;const player=await playPacket(hint,profile||'normal',{volume:0.8});if(sendClosed||epoch!==pairEpoch){player.stop();return;}pairPlayer=player;await player.done;if(pairPlayer===player)pairPlayer=null;}catch{}})();
+        stepValue();
       },
     });
-    cleanup.add(rx.destroy);
-    root.replaceChildren(steps(0, labels), h('p', { class: 'cue big' }, 'tela com tela com quem vai receber'), rx.el, pendingSends());
+    destRx=rx; cleanup.add(rx.destroy);
+    const retry=h('button',{class:'cta',onclick:()=>{void unlockSound();void listen();}},svgIcon('mic',20),'Ativar microfone');retry.hidden=true;
+    const listen=async()=>{retry.hidden=true;const ok=await rx.startListening('normal');if(!sendClosed&&!paired)retry.hidden=!!ok;};
+    content.replaceChildren(h('p',{class:'cue'},'A outra pessoa só precisa tocar em Receber.'),retry,channelOptions(rx.el),pendingSends());
+    void listen();
   };
 
   const stepValue = async () => {
     const bal = wallet.balance(chain);
     const avail = bal.spendable + bal.incoming;
+    const epoch=pairEpoch;
     const destText = await addressToText(dest);
+    if(sendClosed||epoch!==pairEpoch||inTransfer)return;
     const input = h('input', { class: 'amount', inputmode: 'decimal', placeholder: '0', autocomplete: 'off' });
-    const sign = h('button', { class: 'cta reveal' }, svgIcon('shield', 18), 'assinar');
+    const sign = h('button', { class: 'cta reveal' }, svgIcon('shield', 18), 'assinar e enviar');
     const after = h('div', { class: 'meta' });
     const read = () => { try { return parseLMN(input.value || '0'); } catch { return -1; } };
     const upd = () => {
@@ -418,59 +455,73 @@ export function sendTab(ctx, refresh, cleanup) {
     const quick = (v, label) => h('button', { class: 'pill-b', onclick: () => { input.value = fmtLMN(v).replace(/\./g, ''); upd(); } }, label || fmtLMN(v));
     let authorizing = false;
     sign.onclick = async () => {
-      if (authorizing) return;
+      if (authorizing || inTransfer || sendClosed) return;
       const v = read();
       if (!(v > 0 && v + FEE <= avail)) return;
       authorizing = true; sign.disabled = true;
       try {
-        if (!(await askPin(wallet, `assinar ${fmtLMN(v)} LMN`))) return;
+        if (!(await askPin(wallet, `assinar ${fmtLMN(v)} LMN`)) || sendClosed) return;
+        await pairTask; if(sendClosed)return;
+        panel.set('Preparando pagamento','Aguarde a assinatura');panel.progress(0);
         sign.classList.add('busy'); sign.replaceChildren(h('i', { class: 'spinner' }), 'assinando');
         const { bytes, txidHex } = await wallet.pay(chain, dest, v, FEE);
-        const result = await chain.addTx(bytes);
-        if (!['aceita', 'duplicada', 'confirmada'].includes(result.status)) throw new Error(result.reason || 'Pagamento ainda não validado');
-        if (!sendClosed) transmit(bytes, v, txidHex, destSession);
-      } catch (e) { toast(e.message, 'err'); } finally {
-        authorizing = false; sign.disabled = false; sign.classList.remove('busy'); sign.replaceChildren(svgIcon('shield', 18), 'assinar');
+        inTransfer=true; // from here never authorize a replacement payment as a recovery action
+        await resumeSigned(bytes,v,txidHex,destSession,!!destProfile);
+      } catch (e) { if(!sendClosed)panel.set(inTransfer?'Pagamento assinado':'Não foi possível assinar',e.message);toast(e.message, 'err'); } finally {
+        authorizing = false; sign.disabled = inTransfer; sign.classList.remove('busy'); sign.replaceChildren(svgIcon('shield', 18), 'assinar e enviar');
       }
     };
     upd();
-    root.replaceChildren(steps(1, labels),
+    content.replaceChildren(
       h('div', { class: 'center-panel' },
         h('div', { class: 'amount-wrap' }, input, h('span', {}, 'LMN')),
         h('div', { class: 'pills' }, ...[5, 10].map((x) => x * COIN).filter((x) => x + FEE <= avail).map((x) => quick(x)), avail > FEE ? quick(avail - FEE, 'tudo') : null),
         after,
+        destSession ? h('p', { class: 'conversation-code' }, `Confira o código: ${destSession.fingerprint}`) : h('p',{class:'whisper'},'Destino sem recibo de sessão'),
         sign,
-        destSession ? h('p', { class: 'whisper' }, `confira o código no outro aparelho: ${destSession.fingerprint}`) : '',
-        h('div', { class: 'dest' }, 'para ', h('code', { title: destText }, shortHex(destText, 6)), h('button', { class: 'link', onclick: () => { dest = null; stepDest(); } }, 'trocar'))));
+        h('div', { class: 'dest' }, 'para ', h('code', { title: destText }, shortHex(destText, 6)), h('button', { class: 'link', onclick: () => { if(authorizing||pairPlayer)return;dest = null; stepDest(); } }, 'trocar'))));
     input.focus();
   };
 
-  const transmit = (bytes, value, txidHex, receiptSession = null) => {
+  const resumeSigned = async (bytes,value,txidHex,session=null,automatic=false) => {
+    if(resuming||sendClosed)return;resuming=true;
+    inTransfer=true;destRx?.destroy();
+    if(!sendClosed)panel.set('Verificando pagamento assinado','Nenhuma nova assinatura será criada');
+    try { const result=await chain.addTx(bytes);if(!['aceita','duplicada','confirmada'].includes(result.status))throw new Error(result.reason||'Pagamento ainda não validado');
+      if(!sendClosed)transmit(bytes,value,txidHex,session,automatic);
+    }catch(e){if(!sendClosed){panel.set('Pagamento assinado','Não foi possível validar: '+e.message);content.replaceChildren(h('button',{class:'cta',onclick:()=>void resumeSigned(bytes,value,txidHex,session,automatic)},'Tentar validar novamente'),h('button',{class:'link',onclick:()=>go('luz')},'Voltar à carteira'));}} finally {resuming=false;}
+  };
+  const transmit = (bytes, value, txidHex, receiptSession = null, automatic = false) => {
+    destRx?.destroy(); inTransfer=true;
+    panel.set('Enviando pagamento','Mantenha os aparelhos próximos');panel.progress(0);
     const pkg = txidHex ? chain.packageFor(txidHex) : [];
     // Sem internet, quem recebe pode não ter os blocos das moedas que você gasta: o pagamento
     // leva junto os blocos que faltam a ele (sabemos quais pelo ponto que veio no código de receber).
     const proof = destLoc ? chain.blocksAfterLocator(destLoc, 24_000) : { blocks: [], complete: true };
-    const tx = makeTransmitter(encodePayment(pkg.length ? pkg : [bytes], proof.blocks), { filename: 'lumen-pagamento', preferredProfile: destProfile, beforeSound: profile => ackRx.startListening(profile) });
+    const tx = makeTransmitter(encodePayment(pkg.length ? pkg : [bytes], proof.blocks), { filename: 'lumen-pagamento', preferredProfile: destProfile || 'normal', beforeSound: profile => ackRx.startListening(profile), onProgress:p=>panel.progress(p), onState:(s,error)=>{if(verified||sendClosed)return;if(s==='mic-blocked'){panel.media('mic','Microfone indisponível');return;}panel.media('sound',s==='sending'?'Som transmitindo':s==='sent'?'Som transmitido':s==='blocked'?'Som bloqueado':'Preparando som',s==='sending'||s==='sent');panel.set(s==='sent'?'Aguardando recibo':s==='blocked'?'Pagamento assinado':'Enviando pagamento',s==='blocked'?error||'Toque em Ativar som para reenviar':'Mantenha os aparelhos próximos');} });
     cleanup.add(tx.destroy);
     const state = h('div', { class: 'pay-state' });
-    let arrived = false, verified = false;
-    const ackRx = makeReceiver({ ignoreSound: () => tx.isPlaying(), onRepair: (frame, origin) => { if (origin === 'som' && !verified) void tx.repair(frame).catch(e => toast(e.message, 'err')); }, onPacket: async (ackBytes) => {
+    let arrived = false, verified = false, retryTimer=null, retries=0;
+    cleanup.add(()=>clearTimeout(retryTimer));
+    const waitForReceipt=()=>{clearTimeout(retryTimer);if(sendClosed||verified||arrived)return;retryTimer=setTimeout(()=>{if(sendClosed||verified||arrived)return;if(retries===0&&!tx.isPlaying()&&!ackRx.isBusy()&&proof.complete&&receiptSession&&pkg.reduce((n,b)=>n+b.length,0)+proof.blocks.reduce((n,b)=>n+b.length,0)<1200){retries++;panel.set('Recuperando entrega','Reenviando o mesmo pagamento');void tx.startSound().then(ok=>{if(ok)waitForReceipt();});}else panel.set('Pagamento assinado','Sem recibo ainda · confira o destinatário ou use Mais opções');},60000);};
+    const ackRx = makeReceiver({ onState:(s,error)=>{if(verified||sendClosed)return;if(s==='permission')panel.media('mic','Solicitando permissão');if(s==='listening'||s==='receiving')panel.media('mic','Microfone ativo',true);if(s==='blocked'){panel.media('mic','Microfone indisponível');retryMic.hidden=false;panel.set('Ative o microfone',error||'Permita para receber o recibo');}},ignoreSound: () => tx.isPlaying(), onRepair: (frame, origin) => { if (origin === 'som' && !verified) { clearTimeout(retryTimer);void tx.repair(frame).then(()=>waitForReceipt()).catch(e => {waitForReceipt();toast(e.message, 'err');}); } }, onPacket: async (ackBytes) => {
       try {
         if (isSessionReceipt(ackBytes)) {
           if (receiptSession && !verified && await receiptSession.verify(ackBytes, fromHexStr(txidHex)) && !sendClosed) {
-            verified = true; arrived = true; paint();
+            verified = true; arrived = true; clearTimeout(retryTimer);panel.progress(1);panel.set('Recebimento verificado','Recibo da sessão recebido · liquidação separada',true);panel.media('mic','Microfone desligado');paint(); ackRx.destroy();
             toast('Recibo da sessão verificado · liquidação depende da cadeia', 'ok');
           }
           return;
         }
         const p = decodePacket(ackBytes);
         if (p.type === PKT.ACK && toHex(p.txid) === txidHex && !arrived) {
-          arrived = true; paint();
+          arrived = true; clearTimeout(retryTimer);panel.set('Sinal de recebimento','Recibo sem autenticação · aguarde a cadeia');paint();
           toast('Sinal de recebimento detectado. Aguardando validação da rede.', 'info');
         }
       } catch { /* pacote não é uma confirmação */ }
     } });
     cleanup.add(ackRx.destroy);
+    sendingAudio=()=>!verified&&(tx.isPlaying()||ackRx.isBusy());
     const paint = () => {
       const height = txidHex ? chain.txLoc.get(txidHex) : undefined;
       const st = ctx.netStatus;
@@ -486,19 +537,25 @@ export function sendTab(ctx, refresh, cleanup) {
     paint();
     const iv = setInterval(paint, 1500);
     cleanup.add(() => clearInterval(iv));
-    root.replaceChildren(steps(2, labels),
-      h('p', { class: 'cue big' }, `tela com tela · ${fmtLMN(value)} LMN`),
-      tx.el, ackRx.el, state,
-      h('button', { class: 'link', onclick: () => { tx.destroy(); ackRx.destroy(); go('luz'); } }, 'pronto'));
+    const retryMic=h('button',{class:'link',onclick:async()=>{void unlockSound();retryMic.hidden=!!await ackRx.startListening(destProfile||'normal');}},svgIcon('mic',18),'Ativar microfone');retryMic.hidden=true;
+    const retrySound=h('button',{class:'cta',onclick:()=>{void unlockSound();void sendSound();}},svgIcon('sound',18),'Ativar som / reenviar');retrySound.hidden=automatic;
+    const sendSound=async()=>{retrySound.hidden=true;const ok=await tx.startSound();if(sendClosed||verified)return;if(ok)waitForReceipt();else{retrySound.hidden=false;panel.set('Pagamento assinado','Toque em Ativar som para reenviar; não assine novamente');}};
+    const alternatives=channelOptions(tx.el,ackRx.el);alternatives.open=!automatic;
+    if(!automatic)panel.set('Pagamento assinado','Escolha o canal de entrega');
+    content.replaceChildren(
+      h('p', { class: 'conversation-amount' }, `${fmtLMN(value)} LMN`),
+      state, retryMic,retrySound,alternatives,
+      h('button', { class: 'link', onclick: () => { tx.destroy(); ackRx.destroy(); go('luz'); } }, 'voltar à carteira'));
+    if(automatic) void sendSound();
   };
 
   // pagamentos assinados que ainda não confirmaram: dá para entregar de novo
   const pendingSends = () => {
-    const sent = wallet.state.sent.filter((s) => chain.mempool.has(s.txidHex)).slice(0, 3);
+    const sent = (wallet.state.sent || []).slice(0, 3);
     if (!sent.length) return '';
-    return h('div', { class: 'ledger-mini' }, h('p', { class: 'whisper' }, 'esperando entrega'), ...sent.map((s) =>
+    return h('div', { class: 'ledger-mini' }, h('p', { class: 'whisper' }, 'Reenviar pagamento já assinado'), ...sent.map((s) =>
       h('div', { class: 'lm-row' }, h('b', {}, `−${fmtLMN(s.amount)}`), h('span', {}, fmtTime(s.t)),
-        h('button', { class: 'link', onclick: () => transmit(fromBase64(s.bytes), s.amount, s.txidHex) }, 'entregar de novo'))));
+        h('button', { class: 'link', onclick: () => { if(!inTransfer)void resumeSigned(fromBase64(s.bytes), s.amount, s.txidHex); } }, 'entregar de novo'))));
   };
 
   stepDest();
@@ -512,15 +569,24 @@ export function sendTab(ctx, refresh, cleanup) {
 export function receiveTab(ctx, refresh, cleanup) {
   const { chain, wallet } = ctx;
   if (!wallet.ready) return needWallet();
+  void unlockSound();
   const root = h('div', { class: 'screen flow' });
+  const panel=conversationPanel('Receber'), content=h('div',{class:'conversation-content'});
+  root.append(panel.el,content);panel.set('Preparando recebimento','Aproxime os aparelhos');
+  let discovery=null, expectedHint=null, paired=false, ackTimer=null;
+  cleanup.add(()=>{discovery?.stop();clearTimeout(ackTimer);});
   const seen = new Set();
   let codeTx = null, rx = null, eye = null, ackTx = null, done = false, processing = 0, closed = false, receiveEpoch = 0, receiptSession = null;
-  cleanup.add(() => { closed = true; receiveEpoch++; });
-  const stopAll = () => { codeTx?.destroy(); codeTx = null; rx?.destroy(); rx = null; eye?.stop(); eye = null; ackTx?.destroy(); ackTx = null; };
+  ctx.audioBusy=()=>!!(rx?.isListening()||codeTx?.isPlaying()||ackTx?.isPlaying());
+  cleanup.add(() => { closed = true; receiveEpoch++;ctx.audioBusy=null; });
+  const stopAll = () => { discovery?.stop(); discovery=null; expectedHint=null; codeTx?.destroy(); codeTx = null; rx?.destroy(); rx = null; eye?.stop(); eye = null; ackTx?.destroy(); ackTx = null; };
   cleanup.add(stopAll);
 
   const accept = async (bytes, origin, profile) => {
     if (done || closed) return;
+    if(isPairingHint(bytes)){if(origin==='som'&&expectedHint&&matchesPairingHint(bytes,expectedHint)){paired=true;discovery?.stop();panel.set('Conexão encontrada','Aguardando o pagamento');}return;}
+    if (isSessionHello(bytes) || isSessionReceipt(bytes)) return;
+    panel.set('Validando pagamento','Conferindo os dados recebidos');
     processing++;
     let r;
     try { r = await handlePacket(ctx, bytes, origin); } finally { processing--; }
@@ -537,6 +603,8 @@ export function receiveTab(ctx, refresh, cleanup) {
       const matching = receiptSession && r.outputs.some(o => o.value > 0 && toHex(o.addr) === toHex(receiptSession.address));
       void success(mine, r.txidHex, origin === 'som' ? profile : null, matching ? receiptSession : null); return;
     }
+    if(r.status==='pendente'&&mine)panel.set('Aguardando dados da cadeia','Pagamento ainda não validado');
+    if(r.status==='conflito'&&mine)panel.set('Pagamento não aceito','Conflito com outra transação');
     const why = {
       aceita: 'pagamento válido, mas não é para esta carteira',
       pendente: 'este aparelho está atrás na cadeia · conecte à internet ou sincronize (menu ⋯ → cadeia)',
@@ -546,8 +614,13 @@ export function receiveTab(ctx, refresh, cleanup) {
   };
 
   const stepWait = async (legacy = false) => {
-    stopAll(); receiptSession = null;
+    stopAll(); receiptSession = null; paired=false;
     const token = ++receiveEpoch;
+    panel.set('Preparando recebimento','Aproxime os aparelhos');panel.progress(0);
+    const receiver=makeReceiver({onPacket:accept,autoRepair:true,ignoreSound:()=>codeTx?.isPlaying(),onProgress:p=>panel.progress(p),onState:(state,error)=>{if(closed||done||token!==receiveEpoch)return;if(state==='permission'){panel.media('mic','Solicitando permissão');panel.set('Permita o microfone','Confirme a solicitação do telefone');}if(state==='listening'||state==='receiving')panel.media('mic','Microfone ativo',true);if(state==='receiving')panel.set('Recebendo dados','Mantenha os aparelhos próximos');if(state==='repairing')panel.set('Recuperando sinal','Não é necessário fazer outro pagamento');if(state==='blocked'){panel.media('mic','Microfone indisponível');panel.set('Ative o microfone',error||'Permita o acesso e tente novamente');}}});
+    rx=receiver;
+    content.replaceChildren(channelOptions(receiver.el));
+    const listening=receiver.startListening('normal');
     const addrs = await wallet.receiveAddresses(chain, 1);
     const text = await addressToText(addrs[0]);
     const locator = chain.locator(4);
@@ -555,30 +628,34 @@ export function receiveTab(ctx, refresh, cleanup) {
     if (!legacy) { try { session = await createReceiptSession(addrs[0], locator); } catch (e) { console.warn('Recibo de sessão indisponível', e.message); } }
     if (closed || done || token !== receiveEpoch) return;
     receiptSession = session;
-    rx = makeReceiver({ onPacket: accept, autoRepair: true, ignoreSound: () => codeTx?.isPlaying() });
-    codeTx = makeTransmitter(session?.hello || encodeReceiveCode(addrs, locator), { filename: 'lumen-endereco', beforeSound: profile => rx.startListening(profile) });
-    root.replaceChildren(
-      h('p', { class: 'cue big' }, 'aproxime os aparelhos · envie o código por som'),
-      codeTx.el,
-      session ? h('p', { class: 'whisper' }, `código da sessão: ${session.fingerprint}`) : '',
-      rx.el,
-      h('div', { class: 'row center wrap' },
+    const hello=session?.hello || encodeReceiveCode(addrs,locator);
+    expectedHint=await pairingHint(hello);
+    if(closed||done||token!==receiveEpoch)return;
+    codeTx = makeTransmitter(hello, { filename: 'lumen-endereco', preferredProfile:'normal', onState:(state,error)=>{if(closed||done||token!==receiveEpoch)return;panel.media('sound',state==='sending'?'Som transmitindo':state==='sent'?'Som transmitido':state==='blocked'?'Som bloqueado':'Preparando som',state==='sending'||state==='sent');if(state==='blocked')panel.set('Ative o som',error||'Toque no botão abaixo');}, beforeSound: () => receiver.isListening() });
+    content.replaceChildren(
+      session ? h('p', { class: 'conversation-code' }, `Código: ${session.fingerprint}`) : h('p',{class:'whisper'},'Modo compatível · recibo sem autenticação'),
+      h('p',{class:'cue'},'Quem paga deve tocar em Enviar.'),
+      channelOptions(codeTx.el,receiver.el,h('div', { class: 'row center wrap' },
         h('button', { class: 'addr', onclick: () => copyText(text), title: 'copiar endereço' }, shortHex(text, 8)),
         h('button', { class: 'link', onclick: stepOther }, 'usar QR como alternativa'),
-        h('button', { class: 'link', onclick: () => stepWait(!!session) }, session ? 'modo compatível antigo' : 'tentar sessão segura')));
+        h('button', { class: 'link', onclick: () => stepWait(!!session) }, session ? 'modo compatível antigo' : 'tentar sessão segura'))));
+    const startDiscovery=()=>{if(closed||done||token!==receiveEpoch||paired)return;discovery?.stop();discovery=new Discovery({emit:()=>codeTx.startSound(),busy:()=>receiver.isBusy()||!!processing,status:state=>{if(closed||done)return;if(state==='broadcast')panel.set('Anunciando sua carteira','Aproxime os aparelhos');if(state==='listening')panel.set('Aguardando pagamento','O outro aparelho pode encontrar você');if(state==='exhausted')panel.set('Aguardando conexão','Toque em Ativar som e microfone se necessário');if(state==='blocked')panel.set('Ative o som','Toque em Ativar som e microfone');}});discovery.start();};
+    const retry=h('button',{class:'cta',onclick:async()=>{void unlockSound();if(receiver.isBusy()||processing||codeTx?.isPlaying())return;paired=false;await receiver.startListening('normal');startDiscovery();}},svgIcon('sound',18),'Ativar som e microfone');content.append(retry);
+    if(await listening)startDiscovery();else if(!closed&&!done&&token===receiveEpoch){panel.media('mic','Microfone indisponível');startDiscovery();}
   };
 
   const stepOther = () => {
     receiveEpoch++; stopAll();
     eye = eyeCam(accept, 'esperando pagamento por QR');
-    root.replaceChildren(h('p', { class: 'cue big' }, 'receba o pagamento por QR'), eye.el, h('button', { class: 'link', onclick: () => stepWait() }, 'voltar ao som'));
+    panel.set('Receber por QR','Aproxime o código do outro aparelho');
+    content.replaceChildren(h('p', { class: 'cue big' }, 'receba o pagamento por QR'), eye.el, h('button', { class: 'link', onclick: () => stepWait() }, 'voltar ao som'));
   };
 
   // sucesso: o valor, a prova, a confirmação ao vivo — e o "recebido" pela luz para quem pagou
   const success = async (value, txidHex, automaticProfile = null, session = null) => {
     if (done || closed) return;
     done = true;
-    stopAll();
+    stopAll();panel.media('mic','Microfone desligado');panel.progress(1);panel.set('Pagamento recebido','Validado neste aparelho · aguardando a cadeia',true);
     const st = h('div', { class: 'pay-state center' });
     const paint = () => {
       const height = chain.txLoc.get(txidHex);
@@ -592,28 +669,28 @@ export function receiveTab(ctx, refresh, cleanup) {
     let ack = encodeAck(fromHexStr(txidHex)), signed = false;
     if (session) { try { ack = await session.receipt(fromHexStr(txidHex)); signed = true; } catch (e) { console.warn('Recibo não assinado:', e.message); } }
     if (closed) return;
-    ackTx = makeTransmitter(ack, { filename: 'lumen-recebido', preferredProfile: automaticProfile });
-    root.replaceChildren(h('div', { class: 'received' },
+    ackTx = makeTransmitter(ack, { filename: 'lumen-recebido', preferredProfile: automaticProfile,onState:s=>panel.media('sound',s==='sending'?'Enviando recibo':s==='sent'?'Recibo transmitido':s==='blocked'?'Som bloqueado':'Preparando som',s==='sending'||s==='sent') });
+    content.replaceChildren(h('div', { class: 'received' },
       h('div', { class: 'r-glow' }),
       h('small', {}, 'recebido'),
       h('b', {}, `+${fmtLMN(value, 4)}`),
       h('span', {}, 'LMN'),
       st,
-      h('div', { class: 'ack' }, ackTx.el, h('p', { class: 'whisper' }, signed ? 'recibo de sessão · toque para repetir se necessário' : 'sinal de recebimento por som · toque para repetir se necessário')),
+      channelOptions(h('div', { class: 'ack' }, ackTx.el, h('p', { class: 'whisper' }, signed ? 'recibo de sessão · toque para repetir se necessário' : 'sinal de recebimento por som · toque para repetir se necessário'))),
       h('button', { class: 'cta', onclick: () => go('luz') }, 'pronto')));
-    if (automaticProfile) { const timer = setTimeout(() => { if (!closed) void ackTx?.startSound(); }, 1500); cleanup.add(() => clearTimeout(timer)); }
+    if (automaticProfile) { let attempt=0;const reply=async()=>{if(closed)return;attempt++;panel.set('Pagamento recebido','Enviando recibo ao pagador…',true);const ok=await ackTx?.startSound();if(closed)return;panel.set('Pagamento recebido',ok?'Recibo transmitido · aguarde a cadeia':'Recibo não transmitido · use Mais opções',true);if(ok&&signed&&attempt===1)ackTimer=setTimeout(()=>void reply(),8000);};ackTimer=setTimeout(()=>void reply(),1600); }
   };
 
   // pagamento que chega pela internet enquanto o código está na tela
   const before = new Set(wallet.history(chain, 50).filter((i) => i.kind === 'recebido').map((i) => i.txid));
   const off = chain.onChange(() => {
-    if (done || closed || processing) return;
+    if (done || closed || processing || paired || rx?.isBusy()) return;
     const fresh = wallet.history(chain, 50).find((i) => i.kind === 'recebido' && !before.has(i.txid));
-    if (fresh) success(fresh.value, fresh.txid);
+    if (fresh && !rx?.isListening()) void success(fresh.value, fresh.txid);
   });
   cleanup.add(off);
 
-  stepWait();
+  void stepWait().catch(e=>{if(!closed)panel.set('Não foi possível iniciar',e.message);});
   return root;
 }
 
