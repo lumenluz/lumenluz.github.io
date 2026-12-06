@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "node scripts/serve.mjs 5173",
     "build": "node scripts/build-standalone.mjs",
-    "test": "node tests/chain.test.mjs && node tests/lock.test.mjs && node tests/nostr.test.mjs && node tests/modem.test.mjs && node tests/fragments.test.mjs && node tests/session.test.mjs"
+    "test": "node tests/chain.test.mjs && node tests/lock.test.mjs && node tests/nostr.test.mjs && node tests/modem.test.mjs && node tests/fragments.test.mjs && node tests/session.test.mjs && node tests/conversation.test.mjs"
   },
   "engines": {
     "node": ">=20"
