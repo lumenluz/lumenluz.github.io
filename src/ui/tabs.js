@@ -89,8 +89,9 @@ export function walletTab(ctx, refresh, cleanup) {
     sub.push(`${fmtLMN(bal.immature)} amadurecendo · libera em ${Math.max(1, next)} ${next <= 1 ? 'bloco' : 'blocos'}`);
   }
   if (bal.incoming) sub.push(`${fmtLMN(bal.incoming)} a confirmar`);
-  const stuck = chain.mempool.size > 0 && !ctx.net?.running && !(miner?.running);
-  const hint = stuck ? h('button', { class: 'confirm-hint', onclick: () => go('cadeia') }, 'para confirmar: ligue a internet em Cadeia, ou minere neste aparelho') : null;
+  const online = ctx.net?.running && ctx.net.connected > 0;
+  const stuck = bal.incoming > 0 && !online && !(miner?.running);
+  const hint = stuck ? h('button', { class: 'confirm-hint', onclick: () => go('minerar') }, 'sem internet: minere neste aparelho para confirmar') : null;
   return h('div', { class: 'screen wallet' },
     h('div', { class: 'balance' },
       h('small', {}, 'saldo'),
@@ -239,11 +240,15 @@ export function sendTab(ctx, refresh, cleanup) {
       const height = txidHex ? chain.txLoc.get(txidHex) : undefined;
       const st = ctx.netStatus;
       const pub = txidHex && ctx.net?.published?.has?.(txidHex);
+      const online = st?.running && st.connected > 0;
       state.replaceChildren(
         h('div', {}, h('i', { class: 'ok' }), 'assinado neste aparelho'),
-        h('div', {}, h('i', { class: pub ? 'ok' : st?.running ? 'wait' : 'off' }),
-          pub ? 'publicado na internet' : st?.running ? 'publicando na internet…' : 'internet desligada · entregue por som, luz ou texto'),
-        h('div', {}, h('i', { class: height !== undefined ? 'ok' : 'wait' }), height !== undefined ? `confirmado no bloco #${n(height)}` : 'aguardando um bloco'));
+        h('div', {}, h('i', { class: pub ? 'ok' : online ? 'wait' : 'off' }),
+          pub ? 'publicado na internet' : online ? 'publicando na internet…' : 'sem internet · entregue por som, luz ou texto'),
+        h('div', {}, h('i', { class: height !== undefined ? 'ok' : 'wait' }),
+          height !== undefined ? `confirmado no bloco #${n(height)}`
+            : online || pub ? 'aguardando um bloco'
+            : 'confirma quando quem recebeu minerar · você vê ao sincronizar em Cadeia'));
     };
     paint();
     const iv = setInterval(paint, 1500);
@@ -302,7 +307,9 @@ export function receiveTab(ctx, refresh, cleanup) {
       seen.add(key);
       if (mine && r.status === 'aceita') renderCode(); // o aviso vem do vigia da carteira (main.js)
       const why = {
-        aceita: mine ? 'assinatura verificada · entra no próximo bloco' : 'válida, mas não é para você',
+        aceita: !mine ? 'válida, mas não é para você'
+          : ctx.net?.running && ctx.net.connected > 0 ? 'assinatura verificada · entra no próximo bloco'
+          : 'assinatura verificada · sem internet: minere aqui para confirmar',
         pendente: 'este aparelho está atrás na cadeia · ligue a internet ou sincronize em Cadeia',
         conflito: 'tentativa de gasto duplo',
         confirmada: `já confirmada no bloco ${r.height}`,
@@ -385,7 +392,7 @@ export function mineTab(ctx, refresh, cleanup) {
   const stage = h('button', { class: 'orb-stage', onclick: async () => {
     if (miner.running) { miner.stop(); sync(); return; }
     // Internet ligada: primeiro baixa a cadeia, para não minerar em cima de uma cadeia velha (galho perdido).
-    if (ctx.net?.running && !ctx.net.synced) {
+    if (ctx.net?.running && ctx.net.connected > 0 && !ctx.net.synced) {
       label.textContent = 'baixando a cadeia da internet…';
       for (let i = 0; i < 40 && !ctx.net.synced; i++) await new Promise((r) => setTimeout(r, 500));
       await new Promise((r) => setTimeout(r, 1500)); // deixa os blocos recebidos serem conferidos

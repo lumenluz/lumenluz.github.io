@@ -53,7 +53,8 @@ export class Miner {
   constructor(chain, wallet, handlers = {}) {
     this.chain = chain; this.wallet = wallet; this.h = handlers;
     this.workers = []; this.running = false; this.rates = new Map();
-    chain.onChange((ev) => { if (this.running && (ev.type === 'block' || ev.type === 'sync' || ev.type === 'tx') && this.template && this.chain.tipHex !== this.templateTip) this._round(); });
+    // Recomeça o bloco quando a ponta muda OU quando chega um pagamento novo (entra já neste bloco).
+    chain.onChange((ev) => { if (this.running && this.template && (ev.type === 'tx' ? this.chain.mempool.has(ev.txidHex) : (ev.type === 'block' || ev.type === 'sync') && this.chain.tipHex !== this.templateTip)) this._round(); });
   }
 
   get hashrate() { let s = 0; for (const v of this.rates.values()) s += v; return s; }
