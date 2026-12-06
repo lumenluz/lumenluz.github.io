@@ -152,7 +152,7 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
     clearTimeout(repairTimer);if(!autoRepair||!mic?.running||repairCount>=maxRepairs)return;
     const token=generation;
     repairTimer=setTimeout(async()=>{
-      if(destroyed||token!==generation||!mic?.running||repairCount>=4)return;
+      if(destroyed||token!==generation||!mic?.running||repairCount>=maxRepairs)return;
       const request=fragments.repair(key);if(!request)return;
       if(ignoreSound?.()){scheduleRepair(key,3000);return;}
       repairCount++;

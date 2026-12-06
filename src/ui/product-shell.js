@@ -59,14 +59,17 @@ export function transactionRecordTab(ctx,refresh,cleanup){
   root.dataset.txid=r.txid;root.dataset.kind=r.kind;
   const outgoing=r.kind==='enviado';
   const state=h('div',{class:'transaction-record-state'});
-  const title=outgoing?(r.receipt==='signal'?'Resposta recebida':'Pagamento assinado'):'Pagamento recebido';
+  const title=outgoing?(r.receipt==='signal'?'Pagamento enviado':r.receipt==='history'?'Registro de envio':'Pagamento assinado'):'Pagamento recebido';
+  const balance=h('div',{class:'record-balance'});
   root.append(h('div',{class:'record-mark'},materialIcon(outgoing&&r.receipt!=='signal'?'sound':'check',62)),h('h2',{},title),
-    h('strong',{class:'record-value'},(outgoing?'−':'+')+fmtLMN(r.value,4)+' LMN'),state,
+    h('strong',{class:'record-value'},(outgoing?'−':'+')+fmtLMN(r.value,4)+' LMN'),state,balance,
     h('details',{class:'record-proof'},h('summary',{},'Registro da transação'),h('code',{},r.txid)),
-    h('button',{class:'cta',onclick:()=>window.dispatchEvent(new CustomEvent('lumen:go',{detail:'universo'}))},'Concluir'));
+    h('button',{class:'cta',onclick:()=>window.dispatchEvent(new CustomEvent('lumen:go',{detail:'universo'}))},'Voltar ao saldo'));
   const update=()=>{
     const height=ctx.chain.txLoc.get(r.txid),pending=ctx.chain.mempool.has(r.txid);
-    state.replaceChildren(h('p',{},outgoing?(r.receipt==='signal'?'Sinal de recebimento não autenticado':'Entrega ainda não confirmada'):'Assinatura validada neste aparelho'),
+    const b=ctx.wallet.balance(ctx.chain);
+    balance.replaceChildren(h('small',{},'Saldo disponível'),h('strong',{},fmtLMN(b.spendable,4)+' LMN'),h('small',{},'Pendente: '+fmtLMN(b.incoming,4)+' LMN · Em maturação: '+fmtLMN(b.immature,4)+' LMN'));
+    state.replaceChildren(h('p',{},outgoing?(r.receipt==='signal'?'Sinal de recebimento não autenticado':r.receipt==='history'?'Registro local · entrega não comprovada':'Entrega ainda não confirmada'):'Assinatura validada neste aparelho'),
       h('p',{},height!==undefined?'Incluída no bloco local #'+height:pending?'Aguardando inclusão em bloco local':'Não consta na cadeia local atual'),
       h('small',{},'Confirmação local não é liquidação global.'));
   };

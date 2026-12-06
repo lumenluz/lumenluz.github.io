@@ -858,3 +858,14 @@ body.single-return .top .net{font-size:10px}
 @media(prefers-reduced-motion:reduce){.link-pulse{animation:none}.analog-cap{transition:none}}
 
 .transaction-record{max-width:440px;margin:0 auto;display:grid;justify-items:center;gap:18px;padding:clamp(32px,10vh,100px) 22px 32px;text-align:center}.transaction-record h2{font:400 24px/1.2 var(--sans);margin:0;color:#e9e3d9}.record-mark{width:110px;height:110px;display:grid;place-items:center;border-radius:50%;background:radial-gradient(circle at 35% 20%,#454643,#15191d 75%);box-shadow:inset 0 1px #c8c4b43b,0 12px 35px #0006}.record-value{font:350 clamp(32px,9vw,50px) var(--sans);color:#e7dec9}.transaction-record-state{color:#b9b2a4;font-size:13px;line-height:1.5}.transaction-record-state p{margin:5px 0}.transaction-record-state small{font-size:11px;color:#9c9689}.record-proof{width:100%;font-size:12px;color:#a6a093}.record-proof summary{cursor:pointer;padding:12px}.record-proof code{display:block;overflow-wrap:anywhere;user-select:all}.product-receive.conversation-flow[data-phase=payment] .conversation-options{display:block}.conversation-flow[data-phase=choice] .tx-sound>.emit{pointer-events:none;opacity:.45}
+
+/* Testnet financial journey: bare arrows, no simulated key caps. */
+.universe-live .analog-pair{gap:8px}
+.universe-live .analog-pair .analog-key{clip-path:none;margin:0;background:none;border:0;border-radius:0;box-shadow:none;filter:none;width:clamp(90px,27vw,116px);height:76px;min-height:64px;min-width:64px}
+.universe-live .analog-pair .analog-key::before,.universe-live .analog-pair .analog-key::after{content:none}
+.universe-live .analog-pair .analog-key .material-glyph{filter:drop-shadow(0 4px 4px #0009)}
+.universe-live .analog-pair .analog-key:focus-visible{outline:2px solid #ded2ad;outline-offset:2px}
+.universe-live .analog-pair .analog-key:active .material-glyph{transform:scale(.94)}
+.transfer-notice{position:fixed;z-index:8;top:max(112px,calc(env(safe-area-inset-top) + 100px));left:50%;transform:translateX(-50%);max-width:calc(100vw - 24px);width:max-content;display:flex;align-items:center;flex-wrap:wrap;justify-content:center;gap:8px 14px;padding:10px 14px;background:#171b20f5;color:#e6ddca;border:1px solid #b6aa8640;border-radius:12px;font-size:12px}
+.record-balance{display:grid;gap:7px;width:100%;padding:16px 0;border-top:1px solid #b6aa8630;border-bottom:1px solid #b6aa8630;color:#d8cfba}.record-balance strong{font:450 28px var(--sans)}.record-balance small{font-size:12px;color:#aaa69c}.conversation-fallback{font-size:12px;color:#b6b2a9;text-align:center}
+@media(max-height:480px) and (orientation:landscape){.universe-live .analog-pair .analog-key{height:58px;min-height:58px;width:94px}.universe-live .analog-pair .analog-key svg{width:52px;height:52px}.transfer-notice{top:68px}}
