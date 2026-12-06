@@ -40,8 +40,8 @@ function pills(options, value, onChange) {
 // ------------------------------------------------------------------ TRANSMISSOR
 
 export function makeTransmitter(packet, { filename = 'lumen' } = {}) {
-  let mode = 'luz';
-  let profile = prefs.profile || 'rapido';
+  let mode = 'som';
+  let profile = prefs.profile || 'normal';
   let player = null, qr = null;
   const body = h('div', { class: 'tx-body' });
   const stopAll = () => { player?.stop(); player = null; qr?.stop(); qr = null; };
@@ -98,9 +98,7 @@ export function makeTransmitter(packet, { filename = 'lumen' } = {}) {
   // Um canal na tela (o escolhido); os outros só aparecem em "outro jeito".
   const picker = modes([{ value: 'luz', label: 'QR', icon: 'light' }, { value: 'som', label: 'Som', icon: 'sound' }, { value: 'texto', label: 'Texto', icon: 'text' }], mode,
     (v) => { mode = v; render(); });
-  picker.classList.add('hidden');
-  const other = h('button', { class: 'link other-way', onclick: () => { picker.classList.toggle('hidden'); other.classList.add('hidden'); } }, 'outro jeito');
-  const el = h('div', { class: 'tx' }, body, picker, other);
+  const el = h('div', { class: 'tx' }, body, picker);
   render();
   return { el, destroy: stopAll };
 }
@@ -108,7 +106,8 @@ export function makeTransmitter(packet, { filename = 'lumen' } = {}) {
 // ------------------------------------------------------------------ RECEPTOR
 
 export function makeReceiver({ onPacket }) {
-  let mode = 'cam';
+  let mode = 'mic';
+  let profile = prefs.profile || 'normal';
   let mic = null, cam = null, spectrum = null;
   const body = h('div', { class: 'rx-body' });
   const status = h('div', { class: 'status' });
@@ -136,13 +135,15 @@ export function makeReceiver({ onPacket }) {
           onPacket: (bytes) => { setProg(1); setStatus('recebido · CRC ok', 'ok'); deliver(bytes, 'som'); },
         });
         mic.setSensitivity(0.0004);
-        const sr = await mic.start('auto');
+        const sr = await mic.start(profile);
         spectrum = new Spectrum(canvas); spectrum.sr = sr;
         btn.classList.add('live');
         setStatus(`ouvindo · ${(sr / 1000).toFixed(1)} kHz`, 'live');
       } catch (e) { mic = null; setStatus(`microfone indisponível · ${e.message}`, 'err'); }
     };
-    return h('div', { class: 'rx-mic' }, h('div', { class: 'spectrum-wrap' }, canvas, btn));
+    return h('div', { class: 'rx-mic' },
+      h('div', { class: 'spectrum-wrap' }, canvas, btn),
+      pills(Object.keys(PROFILES).map((id) => ({ value: id, label: PROFILE_NAMES[id] })), profile, (v) => { profile = v; prefs.profile = v; savePrefs(); setStatus(`perfil ${PROFILE_NAMES[v]} · toque no microfone`, ''); }));
   };
 
   const renderCam = () => {
@@ -212,14 +213,12 @@ export function makeReceiver({ onPacket }) {
   };
 
   const picker = modes([
-    { value: 'cam', label: 'QR', icon: 'camera' },
     { value: 'mic', label: 'Som', icon: 'mic' },
+    { value: 'cam', label: 'QR', icon: 'camera' },
     { value: 'file', label: 'Gravação', icon: 'file' },
     { value: 'text', label: 'Texto', icon: 'text' },
   ], mode, (v) => { mode = v; render(); });
-  picker.classList.add('hidden');
-  const other = h('button', { class: 'link other-way', onclick: () => { picker.classList.toggle('hidden'); other.classList.add('hidden'); } }, 'outro jeito');
-  const el = h('div', { class: 'rx' }, body, bar, status, picker, other);
+  const el = h('div', { class: 'rx' }, body, bar, status, picker);
   render();
   return { el, destroy: stopAll };
 }
