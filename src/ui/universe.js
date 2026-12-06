@@ -1,3 +1,4 @@
+import {mineralTexture} from './mineral-material.js';
 import {blockTexture as texture} from './block-material.js';
 import { h, svgIcon } from './dom.js';
 import {productCommands} from './product-shell.js';
@@ -43,12 +44,12 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const foot=h('details',{class:'universe-footer'},
     h('summary',{'aria-label':'Indicadores da rede',title:'Indicadores da rede',class:'material-command'},materialIcon('stats',24)),
     h('div',{class:'universe-stat-panel'},h('div',{},h('small',{},'MINERAÇÃO LOCAL'),rate,status),h('div',{},h('small',{},'ALTURA LOCAL'),height),scaleLabel));
-  const primary=(route,name,glyph)=>h('button',{class:'material-command main-'+glyph,'aria-label':name,title:name,onclick:()=>onNavigate(route)},materialIcon(glyph,45));
+  const primary=(route,name,glyph)=>h('button',{class:'material-command analog-key main-'+glyph,'aria-label':name,title:name,onclick:()=>onNavigate(route)},h('span',{class:'analog-cap'},materialIcon(glyph,38)));
   let miningBusy=false, miningError='', miningIntent=0, miningBlend=0, foundAt=0, foundId=null, foundHeight=null;
-  const mine=h('button',{class:'material-command main-mine','aria-label':'Mineração','aria-pressed':'false',title:'Iniciar mineração',onclick:()=>void toggleMining()},materialIcon('mine',38));
+  const mine=h('button',{class:'material-command main-mine','aria-label':'Mineração','aria-pressed':'false',title:'Iniciar mineração',onclick:()=>void toggleMining()},materialIcon('explore',33));
   const mineState=h('div',{class:'universe-mine-state',role:'status','aria-live':'polite'});
   const rewardState=h('div',{class:'universe-reward-state',role:'status','aria-live':'polite'});
-  const dock=h('nav',{class:'universe-dock','aria-label':'Comandos do LUMEN'},primary('enviar','Transferir','send'),mine,primary('receber','Receber','receive'));
+  const dock=h('nav',{class:'universe-dock unified-keys','aria-label':'Comandos do LUMEN'},mine,h('div',{class:'analog-pair'},primary('enviar','Transferir','send'),primary('receber','Receber','receive')));
   const walletContent=h('div',{class:'universe-wallet-content'});
   const walletPanel=h('section',{class:'universe-wallet',hidden:true,'aria-label':'Minha carteira'},h('header',{},materialIcon('wallet',30),h('b',{},'Minha carteira'),h('button',{class:'material-command wallet-close','aria-label':'Fechar carteira',onclick:()=>toggleWallet(false)},'×')),walletContent);
   const walletCleanup=new Set();
@@ -89,7 +90,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   root.append(canvas,top,markers,exploration,details,list,foot,mineState,rewardState,dock,walletPanel);
   cleanup.add(()=>{miningIntent++;closeWallet();});
   if(!g){details.textContent='Visualização indisponível. Use Carteira ou Operações.';return root;}
-  const tiles=new Map(),tex=new Image(),ring=new Image();
+  const tiles=new Map(),ores=new Map(),tex=new Image(),ring=new Image();
   tex.onload=ring.onload=()=>invalidate();tex.onerror=ring.onerror=()=>{details.textContent='Textura cósmica indisponível. A carteira e os blocos continuam acessíveis.';invalidate();};
   tex.src=NEBULA;ring.src=CORE_ART;
   const cached=(map,key,create,max)=>{if(map.has(key))return map.get(key);const v=create(key);map.set(key,v);if(map.size>max)map.delete(map.keys().next().value);return v;};
@@ -153,30 +154,37 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     layer(index,Math.exp(f*step),1-blend,cx,cy);layer(index+1,Math.exp((f-1)*step),blend,cx,cy);
     const now=performance.now(),active=!!(miner.running&&miner.workers?.length),phase=active&&!reduced()?now/3200:0;
     const ox=cx+wrap(px*.22+w/2,w)-w/2,oy=cy+wrap(py*.22+hh/2,hh)-hh/2;
-    g.save();g.globalAlpha=1-miningBlend*.82;drawHole(ox,oy,extent*(.85+.24*Math.sin(f*Math.PI))*(1-miningBlend*.32),-.32+Math.sin(index*.7)*.22);g.restore();
+    g.save();g.globalAlpha=1-miningBlend*.35;drawHole(ox,oy,extent*(.85+.24*Math.sin(f*Math.PI)),-.32+Math.sin(index*.7)*.22);g.restore();
     const local=.82+.55*Math.sin(f*Math.PI),ax=wrap(px*.34+w/2,w)-w/2,ay=wrap(py*.34+hh/2,hh)-hh/2;
     let n=0;positions=blocks.slice(0,10).map(b=>{
       const i=n,z=b.candidate?0:i*.21;if(!b.candidate)n++;
       const orbit=extent*.79*local/(1+z*.65);
       let x=cx+Math.cos(i*1.27+.6+phase*.12)*(.45+i*.055)*orbit+ax,y=cy+Math.sin(i*1.27+.6+phase*.12)*(.25+i*.018)*orbit+ay;
       let size=Math.max(9,Math.min(32,24*local/(1+z*.55)));
-      if(b.candidate){x=ox;y=oy;size=extent*(.17+.095*miningBlend);}
+      if(b.candidate){x=ox;y=oy;size=extent*.14;}
       if(b.id===foundId&&foundAt&&!reduced()){
         const t=Math.min(1,(now-foundAt)/1800),ease=1-(1-t)**3;
-        x=ox+(x-ox)*ease;y=oy+(y-oy)*ease;size=extent*.25*(1-ease)+size*ease;
+        x=ox+(x-ox)*ease;y=oy+(y-oy)*ease;size=extent*.09*(1-ease)+size*ease;
       }
       return {block:b,x,y,size};
     });
     for(const p of [...positions].reverse()){
       if(p.x<-200||p.x>w+200||p.y<-200||p.y>hh+200)continue;
-      const image=cached(tiles,p.block.id,k=>texture(k,p.block.candidate),24);
+      const image=p.block.candidate?cached(ores,p.block.id,k=>mineralTexture(k),4):cached(tiles,p.block.id,k=>texture(k,false),24);
       let size=p.size*2.65;
       if(p.block.candidate){
-        // This is the real current candidate template, not a fictional mined block.
-        const pulse=reduced()?1:1+.025*Math.sin(now/210);
-        size*=pulse;g.save();g.translate(p.x,p.y);g.rotate(reduced()?0:Math.sin(now/1400)*.10);
-        const glow=g.createRadialGradient(0,0,0,0,0,size*.55);glow.addColorStop(0,'#d6b88522');glow.addColorStop(1,'#d6b88500');g.fillStyle=glow;g.fillRect(-size*.6,-size*.6,size*1.2,size*1.2);
-        g.drawImage(image,-size/2,-size/2,size,size);g.restore();
+        // Rock and the discovery light are metaphors; no fabricated mining percentage.
+        const t=reduced()?0:now/1600,lit=.55+.30*Math.sin(t);
+        g.save();g.translate(p.x,p.y);
+        const halo=g.createRadialGradient(0,0,0,0,0,size*.9);
+        halo.addColorStop(0,'rgba(236,202,135,.20)');halo.addColorStop(1,'#d8b57200');g.fillStyle=halo;g.fillRect(-size,-size,2*size,2*size);
+        for(let j=0;j<5;j++){const angle=j*2.39996+t*.16,rad=size*(.52+j*.09),d=size*(.12+j*.015);const rock=cached(ores,'field:'+j,k=>mineralTexture(k),8);g.save();g.translate(Math.cos(angle)*rad,Math.sin(angle)*rad*.58);g.rotate(angle);g.globalAlpha=.65;g.drawImage(rock,-d,-d,d*2,d*2);g.restore();}
+        g.rotate(reduced()?0:Math.sin(t*.35)*.13);g.drawImage(image,-size/2,-size/2,size,size);
+        const lx=Math.cos(t)*size*.28,ly=Math.sin(t)*size*.21;
+        g.globalCompositeOperation='screen';const lamp=g.createRadialGradient(lx,ly,0,lx,ly,size*.39);lamp.addColorStop(0,'rgba(255,223,160,'+lit+')');lamp.addColorStop(.28,'#eac98b30');lamp.addColorStop(1,'#d1a45600');g.fillStyle=lamp;g.fillRect(-size,-size,2*size,2*size);
+        g.globalCompositeOperation='source-over';
+        if(!reduced())for(let j=0;j<26;j++){const q=(t*.19+j*.137)%1,a=j*2.399963;const x=lx+Math.cos(a)*q*size*.65,y=ly+Math.sin(a)*q*size*.35;g.globalAlpha=(1-q)*.65;g.fillStyle=j%3?'#b39e7c':'#fff0bf';g.fillRect(x,y,1+2*(1-q),1+2*(1-q));}
+        g.restore();
       }else g.drawImage(image,p.x-size/2,p.y-size/2,size,size);
     }
     if(foundAt&&now-foundAt>=1800){foundAt=0;foundId=null;}
@@ -211,7 +219,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const timer=setInterval(()=>{refresh();const r=canvas.getBoundingClientRect();if(Math.abs(r.width-w)>1||Math.abs(r.height-hh)>1)resize();},1000),off=chain.onChange(refresh);
   const observer=typeof ResizeObserver==='function'?new ResizeObserver(resize):null;observer?.observe(canvas);
   document.addEventListener('visibilitychange',visibility);window.addEventListener('resize',resize);
-  cleanup.add(()=>{disposed=true;observer?.disconnect();clearInterval(timer);off();cancelAnimationFrame(raf);window.removeEventListener('resize',resize);document.removeEventListener('visibilitychange',visibility);tex.onload=ring.onload=tex.onerror=ring.onerror=null;tiles.clear();});
+  cleanup.add(()=>{disposed=true;observer?.disconnect();clearInterval(timer);off();cancelAnimationFrame(raf);window.removeEventListener('resize',resize);document.removeEventListener('visibilitychange',visibility);tex.onload=ring.onload=tex.onerror=ring.onerror=null;tiles.clear();ores.clear();});
   miner.h={onTemplate:()=>{refresh();invalidate();},onRate:()=>{invalidate();},onFound:(r,tpl)=>{if(r.status==='aceito'){foundAt=performance.now();foundId=r.hex;foundHeight=tpl.height;rewardState.dataset.at=String(foundAt);rewardState.replaceChildren(materialIcon('check',18),h('span',{},'Bloco #'+number(tpl.height)+' minerado'));}refresh();invalidate();},onStop:()=>{refresh();invalidate();}};
   cleanup.add(()=>{miner.h={};});
   refresh();requestAnimationFrame(()=>{if(!disposed)resize();});
