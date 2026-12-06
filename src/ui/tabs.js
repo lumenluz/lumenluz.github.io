@@ -1,15 +1,48 @@
 // LUMEN v0.2 — as cinco telas sobre a Cadeia de Luz. Pouca palavra, dado preciso.
 import { h, svgIcon, toast, copyText, downloadBlob, pickFile, fmtTime, fmtDuration } from './dom.js';
 import { makeTransmitter, makeReceiver } from './channels.js';
-import { drawNoteSeal, Constellation, MinerOrb, logoSVG } from './visual.js';
+import { drawNoteSeal, Constellation, MinerOrb, logoSVG, celebrate } from './visual.js';
 import { addressToText, shortHex } from '../core/address.js';
-import { decodePacket, encodeReceiveCode, encodePayment, encodeLocator, encodeBlocks, PKT } from '../core/packets.js';
+import { decodePacket, encodeReceiveCode, encodePayment, encodeLocator, encodeBlocks, encodeAck, PKT } from '../core/packets.js';
 import { decodeTx } from '../core/tx.js';
 import { toHex, fromBase64, textDecoder } from '../core/bytes.js';
 import { COIN, fmtLMN, parseLMN, blockReward } from '../core/params.js';
 import { targetZeroBits, compactToTarget } from '../core/block.js';
 import { Miner } from '../core/miner.js';
-import { drawQR } from '../transport/optical.js';
+import { drawQR, animateQR, CameraReceiver } from '../transport/optical.js';
+
+/**
+ * Olho: câmera pequena que fica lendo enquanto a tela mostra o QR. Tela com tela, os dois
+ * aparelhos conversam pela luz nos dois sentidos, sem ninguém tocar em nada.
+ */
+function eyeCam(onPacket, idle) {
+  const video = h('video', { class: 'eye-video', muted: true, playsinline: true });
+  const note = h('span', {}, 'ligando a câmera…');
+  const swap = h('button', { class: 'link eye-swap' }, 'trocar câmera');
+  const el = h('div', { class: 'eye' }, h('button', { class: 'eye-lens', title: 'câmera' }, video), h('div', {}, note, swap));
+  let cam = null;
+  const prefs = () => { try { return JSON.parse(localStorage.getItem('lumen.prefs') || '{}'); } catch { return {}; } };
+  const start = async (devId = prefs().camId) => {
+    cam?.stop();
+    cam = new CameraReceiver({ video, onPacket, onProgress: (k, t) => { note.textContent = `recebendo ${k}/${t}`; } });
+    try {
+      try { await cam.start(devId); } catch { await cam.start(); }
+      note.textContent = idle;
+      el.classList.add('live');
+    } catch { cam = null; note.textContent = 'toque para ligar a câmera'; el.classList.remove('live'); }
+  };
+  el.querySelector('.eye-lens').onclick = () => { if (!cam) start(); };
+  swap.onclick = async () => {
+    const list = await CameraReceiver.cameras();
+    if (list.length < 2) return;
+    const i = list.findIndex((d) => d.deviceId === cam?.deviceId);
+    const id = list[(i + 1) % list.length].deviceId;
+    const p = prefs(); p.camId = id; try { localStorage.setItem('lumen.prefs', JSON.stringify(p)); } catch { /* ok */ }
+    start(id);
+  };
+  requestAnimationFrame(() => start());
+  return { el, stop: () => { cam?.stop(); cam = null; }, say: (t) => { note.textContent = t; } };
+}
 
 export const burst = (color) => window.dispatchEvent(new CustomEvent('lumen:burst', { detail: color }));
 export const go = (tab) => window.dispatchEvent(new CustomEvent('lumen:go', { detail: tab }));
@@ -264,7 +297,7 @@ export function sendTab(ctx, refresh, cleanup) {
       },
     });
     cleanup.add(rx.destroy);
-    root.replaceChildren(steps(0, labels), h('p', { class: 'cue big' }, 'aponte para o código de quem vai receber'), rx.el, pendingSends());
+    root.replaceChildren(steps(0, labels), h('p', { class: 'cue big' }, 'tela com tela com quem vai receber'), rx.el, pendingSends());
   };
 
   const stepValue = async () => {
@@ -312,6 +345,17 @@ export function sendTab(ctx, refresh, cleanup) {
     const tx = makeTransmitter(encodePayment(pkg.length ? pkg : [bytes], proof.blocks), { filename: 'lumen-pagamento' });
     cleanup.add(tx.destroy);
     const state = h('div', { class: 'pay-state' });
+    let arrived = false;
+    const eye = eyeCam((ackBytes) => {
+      try {
+        const p = decodePacket(ackBytes);
+        if (p.type === PKT.ACK && toHex(p.txid) === txidHex && !arrived) {
+          arrived = true; eye.stop(); eye.el.remove(); paint();
+          celebrate({ kind: 'enviado', amount: fmtLMN(value, 4), title: 'chegou', proof: 'na outra carteira' });
+        }
+      } catch { /* não é o recebido */ }
+    }, 'esperando o "recebido" da outra tela');
+    cleanup.add(eye.stop);
     const paint = () => {
       const height = txidHex ? chain.txLoc.get(txidHex) : undefined;
       const st = ctx.netStatus;
@@ -320,16 +364,17 @@ export function sendTab(ctx, refresh, cleanup) {
       state.replaceChildren(
         h('div', {}, h('i', { class: 'ok' }), 'assinado'),
         !proof.complete ? h('div', {}, h('i', { class: 'off' }), 'quem recebe está muito atrás: sincronize antes (menu ⋯ → cadeia)') : '',
-        h('div', {}, h('i', { class: pub ? 'ok' : online ? 'wait' : 'off' }), pub ? 'na internet' : online ? 'publicando…' : 'sem internet · entregue pela luz'),
+        h('div', {}, h('i', { class: arrived ? 'ok' : 'wait' }), arrived ? 'chegou na outra carteira' : 'entregando pela luz…'),
+        pub || online ? h('div', {}, h('i', { class: pub ? 'ok' : 'wait' }), pub ? 'na internet' : 'publicando…') : '',
         h('div', {}, h('i', { class: height !== undefined ? 'ok' : 'wait' }), height !== undefined ? `confirmado · bloco #${n(height)}` : 'confirmando…'));
     };
     paint();
     const iv = setInterval(paint, 1500);
     cleanup.add(() => clearInterval(iv));
     root.replaceChildren(steps(2, labels),
-      h('p', { class: 'cue big' }, `mostre para quem recebe · ${fmtLMN(value)} LMN`),
-      tx.el, state,
-      h('button', { class: 'link', onclick: () => { tx.destroy(); go('luz'); } }, 'pronto'));
+      h('p', { class: 'cue big' }, `tela com tela · ${fmtLMN(value)} LMN`),
+      tx.el, eye.el, state,
+      h('button', { class: 'link', onclick: () => { tx.destroy(); eye.stop(); go('luz'); } }, 'pronto'));
   };
 
   // pagamentos assinados que ainda não confirmaram: dá para entregar de novo
@@ -346,95 +391,99 @@ export function sendTab(ctx, refresh, cleanup) {
 }
 
 // ================================================================= RECEBER
+// Uma tela só: o QR do seu código e, embaixo, a câmera já esperando o pagamento. Tela com
+// tela com quem paga, o pagamento chega sozinho. Depois, o "recebido" volta pela luz.
 
 export function receiveTab(ctx, refresh, cleanup) {
   const { chain, wallet } = ctx;
   if (!wallet.ready) return needWallet();
   const root = h('div', { class: 'screen flow' });
   const seen = new Set();
-  let codeTx = null, rx = null;
-  const labels = ['mostrar', 'receber'];
+  let codeTx = null, rx = null, eye = null, ackQR = null, done = false;
+  const stopAll = () => { codeTx?.destroy(); codeTx = null; rx?.destroy(); rx = null; eye?.stop(); eye = null; ackQR?.stop(); ackQR = null; };
+  cleanup.add(stopAll);
 
-  // 1 · mostrar o código (QR). Se o pagamento chegar pela internet, a tela vira sucesso sozinha.
-  const stepCode = async () => {
-    rx?.destroy(); rx = null;
+  const accept = async (bytes, origin) => {
+    if (done) return;
+    const r = await handlePacket(ctx, bytes, origin);
+    if (r.kind === 'code') { eye?.say('isso é um código de receber · quem paga usa Enviar'); return; }
+    if (r.kind === 'blocks') { toast(`blocos: ${Object.entries(r.counts).map(([k, v]) => `${v} ${k}`).join(' · ')}`, 'ok'); return; }
+    if (r.kind !== 'tx') return;
+    const key = `${r.txidHex}:${r.status}`;
+    if (seen.has(key)) return; // a câmera lê o mesmo pagamento várias vezes
+    seen.add(key);
+    let mine = 0;
+    for (const o of r.outputs || []) if (wallet.isMine(toHex(o.addr))) mine += o.value;
+    if (mine && (r.status === 'aceita' || r.status === 'duplicada' || r.status === 'confirmada')) { success(mine, r.txidHex); return; }
+    const why = {
+      aceita: 'pagamento válido, mas não é para esta carteira',
+      pendente: 'este aparelho está atrás na cadeia · conecte à internet ou sincronize (menu ⋯ → cadeia)',
+      conflito: 'recusado: essas moedas já foram gastas (gasto duplo)',
+    }[r.status] || `recusado: ${r.reason || r.status}`;
+    toast(why, r.status === 'pendente' ? 'info' : 'err', 7000);
+  };
+
+  const stepWait = async () => {
+    stopAll();
     const addrs = await wallet.receiveAddresses(chain, 1);
     const text = await addressToText(addrs[0]);
-    codeTx?.destroy();
     codeTx = makeTransmitter(encodeReceiveCode(addrs, chain.locator(4)), { filename: 'lumen-endereco' });
-    cleanup.add(codeTx.destroy);
-    root.replaceChildren(steps(0, labels),
-      h('p', { class: 'cue big' }, 'mostre para quem vai pagar'),
+    eye = eyeCam(accept, 'esperando o pagamento');
+    root.replaceChildren(
+      h('p', { class: 'cue big' }, 'tela com tela com quem vai pagar'),
       codeTx.el,
-      h('button', { class: 'cta', onclick: stepRead }, svgIcon('camera', 18), 'ler o pagamento'),
-      h('button', { class: 'addr', onclick: () => copyText(text), title: 'copiar endereço' }, shortHex(text, 10)));
+      eye.el,
+      h('div', { class: 'row center wrap' },
+        h('button', { class: 'addr', onclick: () => copyText(text), title: 'copiar endereço' }, shortHex(text, 8)),
+        h('button', { class: 'link', onclick: stepOther }, 'receber por som ou texto')));
   };
 
-  // 2 · ler o pagamento (câmera; outros jeitos no "outro jeito")
-  const stepRead = () => {
-    codeTx?.destroy(); codeTx = null;
-    rx = makeReceiver({
-      onPacket: async (bytes, origin) => {
-        const r = await handlePacket(ctx, bytes, origin);
-        if (r.kind === 'code') { toast('isso é um código de receber · quem paga usa Enviar', 'err'); return; }
-        if (r.kind === 'blocks') { toast(`blocos: ${Object.entries(r.counts).map(([k, v]) => `${v} ${k}`).join(' · ')}`, 'ok'); return; }
-        if (r.kind !== 'tx') return;
-        const key = `${r.txidHex}:${r.status}`;
-        if (seen.has(key)) return; // a câmera lê o mesmo pagamento várias vezes
-        seen.add(key);
-        let mine = 0;
-        for (const o of r.outputs || []) if (wallet.isMine(toHex(o.addr))) mine += o.value;
-        if (mine && (r.status === 'aceita' || r.status === 'duplicada' || r.status === 'confirmada')) { success(mine, r.txidHex); return; }
-        const why = {
-          aceita: 'pagamento válido, mas não é para você',
-          pendente: 'este aparelho está atrás na cadeia · conecte à internet ou sincronize (menu ⋯ → cadeia)',
-          conflito: 'recusado: essas moedas já foram gastas (gasto duplo)',
-        }[r.status] || `recusado: ${r.reason || r.status}`;
-        toast(why, r.status === 'pendente' ? 'info' : 'err', 7000);
-      },
-    });
-    cleanup.add(rx.destroy);
-    root.replaceChildren(steps(1, labels),
-      h('p', { class: 'cue big' }, 'aponte para o QR de quem pagou'),
-      rx.el,
-      h('button', { class: 'link', onclick: stepCode }, 'voltar ao meu código'));
+  const stepOther = () => {
+    stopAll();
+    rx = makeReceiver({ onPacket: accept });
+    root.replaceChildren(h('p', { class: 'cue big' }, 'receba o pagamento'), rx.el, h('button', { class: 'link', onclick: stepWait }, 'voltar'));
   };
 
-  // 3 · sucesso: o valor, a prova e a confirmação acontecendo ao vivo
+  // sucesso: o valor, a prova, a confirmação ao vivo — e o "recebido" pela luz para quem pagou
   const success = (value, txidHex) => {
-    rx?.destroy(); rx = null; codeTx?.destroy(); codeTx = null;
+    done = true;
+    stopAll();
     const st = h('div', { class: 'pay-state center' });
     const paint = () => {
       const height = chain.txLoc.get(txidHex);
       st.replaceChildren(
-        h('div', {}, h('i', { class: 'ok' }), 'assinatura pós-quântica verificada neste aparelho'),
+        h('div', {}, h('i', { class: 'ok' }), 'assinatura pós-quântica verificada'),
         h('div', {}, h('i', { class: height !== undefined ? 'ok' : 'wait' }), height !== undefined ? `confirmado · bloco #${n(height)}` : 'confirmando…'));
     };
     paint();
     const iv = setInterval(paint, 1200);
     cleanup.add(() => clearInterval(iv));
+    const ack = h('canvas', { class: 'qr ack-qr' });
+    requestAnimationFrame(() => { ackQR = animateQR(ack, encodeAck(fromHexStr(txidHex)), { fps: 5 }); });
     root.replaceChildren(h('div', { class: 'received' },
       h('div', { class: 'r-glow' }),
       h('small', {}, 'recebido'),
       h('b', {}, `+${fmtLMN(value, 4)}`),
       h('span', {}, 'LMN'),
       st,
-      h('code', { class: 'r-tx' }, `tx ${txidHex.slice(0, 16)}`),
+      h('div', { class: 'ack' }, ack, h('p', { class: 'whisper' }, 'mantenha tela com tela: quem pagou vê que chegou')),
       h('button', { class: 'cta', onclick: () => go('luz') }, 'pronto')));
   };
 
   // pagamento que chega pela internet enquanto o código está na tela
   const before = new Set(wallet.history(chain, 50).filter((i) => i.kind === 'recebido').map((i) => i.txid));
   const off = chain.onChange(() => {
-    if (!codeTx) return;
+    if (done) return;
     const fresh = wallet.history(chain, 50).find((i) => i.kind === 'recebido' && !before.has(i.txid));
     if (fresh) success(fresh.value, fresh.txid);
   });
   cleanup.add(off);
 
-  stepCode();
+  stepWait();
   return root;
 }
+
+const fromHexStr = (hex) => Uint8Array.from(hex.match(/../g).map((x) => parseInt(x, 16)));
 
 // ================================================================= MINERAR
 

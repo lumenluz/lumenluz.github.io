@@ -399,3 +399,13 @@ textarea.code { font: 12px/1.6 var(--mono); word-break: break-all; resize: verti
 .vault-page { justify-items: center; text-align: center; }
 .vault-page .whisper { max-width: 440px; }
 .genesis.lit .ignite span { opacity: 0; transition: opacity 0.2s; }
+/* v0.4.1 — olho: a câmera que espera enquanto a tela mostra o QR (tela com tela) */
+.eye { display: flex; align-items: center; gap: 14px; justify-content: center; }
+.eye-lens { position: relative; width: 74px; height: 74px; padding: 0; border-radius: 50%; overflow: hidden; border: 1px solid var(--line2); background: #000; flex: none; }
+.eye.live .eye-lens { border-color: rgba(126, 240, 255, 0.5); box-shadow: 0 0 22px rgba(126, 240, 255, 0.18); }
+.eye-video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+.eye span { display: block; font: 12px var(--mono); color: var(--dim); letter-spacing: 0.04em; }
+.eye.live span::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 8px; border-radius: 50%; background: var(--cyan); animation: blink 1.6s ease-in-out infinite; }
+.eye-swap { font-size: 11px; margin-top: 4px; padding: 0; }
+.ack { display: grid; justify-items: center; gap: 6px; margin: 6px 0 10px; }
+.ack-qr { width: 170px; height: 170px; border-radius: 12px; background: #fff; }

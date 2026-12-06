@@ -93,10 +93,14 @@ export class CameraReceiver {
     try { return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput'); } catch { return []; }
   }
 
-  async start(deviceId) {
+  /**
+   * Padrão: câmera FRONTAL. Os dois aparelhos ficam tela com tela e cada um lê a tela do outro
+   * ao mesmo tempo (é o que deixa o pagamento chegar sem segundo passo). 'trocar câmera' muda.
+   */
+  async start(deviceId, facing = 'user') {
     const video = deviceId
       ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
-      : { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } };
+      : { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } };
     this.stream = await navigator.mediaDevices.getUserMedia({ video });
     this.deviceId = this.stream.getVideoTracks()[0]?.getSettings?.().deviceId;
     // foco contínuo onde o aparelho deixar (celulares Android)

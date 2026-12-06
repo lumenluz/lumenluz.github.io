@@ -11,7 +11,7 @@
 import { concatBytes, u16be, readU16be, u32be, readU32be } from './bytes.js';
 
 export const PACKET_VERSION = 2;
-export const PKT = { RECEIVE: 2, TX: 0x10, LOCATOR: 0x11, BLOCKS: 0x12, PAYMENT: 0x13, PAYMENT_PROOF: 0x14 };
+export const PKT = { RECEIVE: 2, TX: 0x10, LOCATOR: 0x11, BLOCKS: 0x12, PAYMENT: 0x13, PAYMENT_PROOF: 0x14, ACK: 0x15 };
 
 const head = (type) => Uint8Array.of(0x4c, 0x4d, PACKET_VERSION, type);
 
@@ -26,6 +26,8 @@ export function encodePayment(txs, blocks = []) {
   if (!blocks.length) return concatBytes(head(PKT.PAYMENT), ...body);
   return concatBytes(head(PKT.PAYMENT_PROOF), u16be(blocks.length), ...blocks.flatMap((b) => [u32be(b.length), b]), ...body);
 }
+// tipo 0x15 RECEBIDO: txid (32 B) — quem recebeu devolve pela luz; quem pagou vê "chegou"
+export function encodeAck(txid) { return concatBytes(head(PKT.ACK), txid); }
 export function encodeLocator(hashes) { return concatBytes(head(PKT.LOCATOR), Uint8Array.of(hashes.length), ...hashes); }
 export function encodeBlocks(blocks) {
   return concatBytes(head(PKT.BLOCKS), u16be(blocks.length), ...blocks.flatMap((b) => [u32be(b.length), b]));
@@ -74,6 +76,10 @@ export function decodePacket(u8) {
     }
     if (!txs.length) throw new Error('Pagamento vazio');
     return { type: PKT.PAYMENT, txs, tx: txs[txs.length - 1], blocks };
+  }
+  if (type === PKT.ACK) {
+    if (body.length !== 32) throw new Error('Recebido truncado');
+    return { type, txid: body };
   }
   if (type === PKT.LOCATOR) {
     const n = body[0];
