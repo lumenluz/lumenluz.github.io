@@ -43,6 +43,7 @@ export class KeyWallet {
     this.state = store.load() || EMPTY();
     this.master = !this.state.lock && this.state.masterHex ? fromHex(this.state.masterHex) : null;
     this.secret = null; // frase decifrada, só na memória e só enquanto destrancada
+    this._payLock = Promise.resolve();
   }
 
   get ready() { return !!this.master; }
@@ -163,7 +164,7 @@ export class KeyWallet {
       else out.spendable.push(item);
     }
     for (const m of chain.mempool.values()) {
-      m.tx.outputs.forEach((o, i) => { if (this.isMine(toHex(o.addr))) out.incoming.push({ key: outKey(m.txidHex, i), value: o.value, addrHex: toHex(o.addr), unconfirmed: true }); });
+      m.tx.outputs.forEach((o, i) => { if (this.isMine(toHex(o.addr)) && !spentInMempool.has(outKey(m.txidHex, i))) out.incoming.push({ key: outKey(m.txidHex, i), value: o.value, addrHex: toHex(o.addr), unconfirmed: true }); });
     }
     return out;
   }
@@ -181,16 +182,26 @@ export class KeyWallet {
    * Usa também saídas recebidas ainda pendentes (mempool), para poder passar adiante offline.
    */
   async pay(chain, toAddr, amount, fee = 0) {
-    if (!(amount > 0)) throw new Error('Valor precisa ser maior que zero');
+    const run = this._payLock.then(() => this._pay(chain, toAddr, amount, fee));
+    this._payLock = run.catch(() => {});
+    return run;
+  }
+
+  async _pay(chain, toAddr, amount, fee) {
+    if (!this.master) throw new Error('Carteira trancada');
+    if (!(toAddr instanceof Uint8Array) || toAddr.length !== 20) throw new Error('Endereço inválido');
+    if (!Number.isSafeInteger(amount) || amount <= 0 || !Number.isSafeInteger(fee) || fee < 0 || !Number.isSafeInteger(amount + fee) || amount + fee > chain.net.maxSupply) throw new Error('Valor inválido');
     if (this.isMine(toHex(toAddr))) throw new Error('Esse endereço é da sua própria carteira');
     const c = this.coins(chain);
     const pool = [...c.spendable, ...c.incoming].sort((a, b) => b.value - a.value);
     const picked = [];
+    const pickedAddresses = new Set();
     let total = 0;
     for (const u of pool) {
       if (total >= amount + fee) break;
       const key = this.state.keys[u.addrHex];
-      if (key.used) continue; // chave já assinou: não reutiliza
+      if (!key || key.used || pickedAddresses.has(u.addrHex)) continue; // WOTS: uma assinatura por chave
+      pickedAddresses.add(u.addrHex);
       picked.push(u); total += u.value;
       if (picked.length >= 50) break;
     }
@@ -202,6 +213,7 @@ export class KeyWallet {
     const txid = await txidOf(tx);
     const txidHex = toHex(txid);
     // 1) marca todas as chaves como usadas por ESTA transação antes de assinar
+    if (picked.some(u => this.state.keys[u.addrHex]?.used)) throw new Error('Moedas reservadas por outro pagamento');
     for (const u of picked) this.state.keys[u.addrHex].used = txidHex;
     this.save();
     // 2) assina
