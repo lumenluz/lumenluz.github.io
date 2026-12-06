@@ -11,14 +11,14 @@ const number=v=>Number(v).toLocaleString('pt-BR');
 function surface(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;return c;}
 function rng(seed){return()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}}
 const layers=new Map();function artLayer(i){if(layers.has(i))return layers.get(i);const r=rng((Math.imul(i|0,2654435761)^0x85ebca6b)>>>0);const v={angle:r()*TAU,offsetX:(r()-.5)*.28,offsetY:(r()-.5)*.2,stars:Array.from({length:310},()=>({x:r(),y:r(),z:r(),r:.22+r()*.95,a:.09+r()*.55})),sat:Array.from({length:3},()=>({x:r(),y:r(),a:r()*TAU,s:.12+r()*.22}))};layers.set(i,v);while(layers.size>6)layers.delete(layers.keys().next().value);return v}
-export function universeView(ctx, miner, onNavigate, cleanup){
+export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const {chain,wallet}=ctx;
   // The previous tab owns its callbacks. Avoid drawing detached home/mining canvases.
   miner.h={};
   const root=h('section',{class:'universe-live','aria-label':'Universo da cadeia LUMEN'});
   const canvas=h('canvas',{class:'universe-canvas',tabindex:'0','aria-label':'Universo interativo: arraste e use mais ou menos para aproximar'});
   const g=canvas.getContext('2d');
-  const back=h('button',{class:'universe-back material-command','aria-label':'Carteira',title:'Carteira',onclick:()=>onNavigate('luz')},materialIcon('wallet',30));
+  const back=h('button',{class:'universe-back material-command','aria-label':'Carteira','aria-expanded':'false',title:'Carteira',onclick:()=>toggleWallet()},materialIcon('wallet',30));
   const brand=document.createElementNS('http://www.w3.org/2000/svg','svg');brand.setAttribute('viewBox','0 0 40 40');brand.setAttribute('aria-hidden','true');brand.innerHTML='<path d="M20 2 23 11 20 8 17 11Z M38 20 29 23 32 20 29 17Z M20 38 17 29 20 32 23 29Z M2 20 11 17 8 20 11 23Z" fill="#c6b79a"/><circle cx="20" cy="20" r="13" fill="none" stroke="#c6b79a" stroke-opacity=".65" stroke-width=".7"/><path d="M20 11 22 18 29 20 22 22 20 29 18 22 11 20 18 18Z" fill="#d4c7ac"/>';
   const title=h('div',{class:'universe-wordmark'},brand,h('span',{},'LUMEN'));
   const network=h('div',{class:'universe-network'},'Rede de teste · LMN sem valor');
@@ -43,10 +43,50 @@ export function universeView(ctx, miner, onNavigate, cleanup){
   const foot=h('details',{class:'universe-footer'},
     h('summary',{'aria-label':'Indicadores da rede',title:'Indicadores da rede',class:'material-command'},materialIcon('stats',24)),
     h('div',{class:'universe-stat-panel'},h('div',{},h('small',{},'MINERAÇÃO LOCAL'),rate,status),h('div',{},h('small',{},'ALTURA LOCAL'),height),scaleLabel));
-  const primary=(route,name,glyph)=>h('button',{class:'material-command main-'+glyph,'aria-label':name,title:name,onclick:()=>onNavigate(route)},materialIcon(glyph,glyph==='mine'?38:45));
-  const dock=h('nav',{class:'universe-dock','aria-label':'Navegação do LUMEN'},
-    primary('enviar','Transferir','send'),primary('minerar','Mineração','mine'),primary('receber','Receber','receive'));
-  root.append(canvas,top,markers,exploration,details,list,foot,dock);
+  const primary=(route,name,glyph)=>h('button',{class:'material-command main-'+glyph,'aria-label':name,title:name,onclick:()=>onNavigate(route)},materialIcon(glyph,45));
+  let miningBusy=false, miningError='', miningIntent=0;
+  const mine=h('button',{class:'material-command main-mine','aria-label':'Mineração','aria-pressed':'false',title:'Iniciar mineração',onclick:()=>void toggleMining()},materialIcon('mine',38));
+  const mineState=h('div',{class:'universe-mine-state',role:'status','aria-live':'polite'});
+  const dock=h('nav',{class:'universe-dock','aria-label':'Comandos do LUMEN'},primary('enviar','Transferir','send'),mine,primary('receber','Receber','receive'));
+  const walletContent=h('div',{class:'universe-wallet-content'});
+  const walletPanel=h('section',{class:'universe-wallet',hidden:true,'aria-label':'Minha carteira'},h('header',{},materialIcon('wallet',30),h('b',{},'Minha carteira'),h('button',{class:'material-command wallet-close','aria-label':'Fechar carteira',onclick:()=>toggleWallet(false)},'×')),walletContent);
+  const walletCleanup=new Set();
+  function closeWallet(){
+    for(const fn of walletCleanup){try{fn();}catch{}}walletCleanup.clear();
+    walletContent.replaceChildren();walletPanel.hidden=true;back.setAttribute('aria-expanded','false');root.classList.remove('wallet-open');
+  }
+  function toggleWallet(force){
+    if(force===false||(!walletPanel.hidden&&force!==true)){closeWallet();return;}
+    if(!walletPanel.hidden)return;
+    walletPanel.hidden=false;root.classList.add('wallet-open');back.setAttribute('aria-expanded','true');
+    const total=h('strong',{class:'wallet-balance'}),sub=h('small',{class:'wallet-held'}),activity=h('div',{class:'wallet-activity'});
+    let previous='';
+    function paintWallet(){
+      const b=wallet.balance(chain),rows=wallet.history(chain,12),sig=JSON.stringify([b.spendable,b.incoming,b.immature,rows.map(x=>[x.txid,x.kind,x.height,x.value])]);if(sig===previous)return;previous=sig;
+      total.textContent=number(b.spendable/100000000)+' LMN';sub.textContent=[b.immature?number(b.immature/100000000)+' em maturação':'',b.incoming?number(b.incoming/100000000)+' pendentes':''].filter(Boolean).join(' · ');
+      activity.replaceChildren(...rows.map(it=>h('button',{class:'wallet-entry',onclick:()=>{if(it.height!=null){ctx.scanBlock=chain.entryAt(it.height)?.hex;onNavigate('cadeia');}else onNavigate('confirmacoes');}},materialIcon(it.kind==='minerado'?'mine':it.kind==='recebido'?'receive':'send',23),h('span',{},it.height==null?'Pendente':'#'+number(it.height)),h('b',{},(it.kind==='enviado'?'−':'+')+number(it.value/100000000)))));
+      if(!rows.length)activity.replaceChildren(h('small',{},'Sem movimentações'));
+    }
+    walletContent.replaceChildren(h('div',{class:'wallet-summary'},total,sub),buildSecurity(walletCleanup),h('details',{class:'wallet-history'},h('summary',{},'Movimentações'),activity));paintWallet();walletCleanup.add(chain.onChange(paintWallet));
+  }
+  async function toggleMining(){
+    if(disposed||wallet.locked)return;
+    if(miningBusy){miningIntent++;miningBusy=false;miner.stop();refresh();return;}
+    if(miner.running){miner.optOut=true;miner.stop();refresh();return;}
+    miningBusy=true;miningError='';const token=++miningIntent;refresh();
+    try{
+      if(ctx.net?.running&&ctx.net.connected>0&&!ctx.net.synced){
+        for(let i=0;i<40&&!ctx.net.synced;i++){await new Promise(r=>setTimeout(r,500));if(disposed||token!==miningIntent||wallet.locked)return;}
+        if(!ctx.net.synced)throw Error('Sincronize a cadeia antes de minerar');
+      }
+      if(disposed||token!==miningIntent||wallet.locked)return;
+      miner.auto=false;miner.optOut=false;await miner.start({threads:Math.max(1,Math.min((navigator.hardwareConcurrency||2)-1,6))});
+    }catch(e){miningError=e.message;miner.stop();}
+    finally{if(token===miningIntent){miningBusy=false;refresh();invalidate();}}
+  }
+  root.lumenOpen=id=>{if(id==='luz'||id==='cofre')toggleWallet(true);else closeWallet();};
+  root.append(canvas,top,markers,exploration,details,list,foot,mineState,dock,walletPanel);
+  cleanup.add(()=>{miningIntent++;closeWallet();});
   if(!g){details.textContent='Visualização indisponível. Use Carteira ou Operações.';return root;}
   const tiles=new Map(),tex=new Image(),ring=new Image();
   tex.onload=ring.onload=()=>invalidate();tex.onerror=ring.onerror=()=>{details.textContent='Textura cósmica indisponível. A carteira e os blocos continuam acessíveis.';invalidate();};
@@ -56,7 +96,7 @@ export function universeView(ctx, miner, onNavigate, cleanup){
     selected=b.id;
     const material=surface(192,192);material.className='universe-material';material.setAttribute('aria-hidden','true');
     material.getContext('2d').drawImage(cached(tiles,b.id,k=>texture(k,b.candidate),24),0,0);
-    details.replaceChildren(material,h('div',{class:'universe-detail-copy'},h('b',{},'Bloco #'+number(b.height)),h('span',{},b.candidate?'Candidato local · ainda não minerado':'Validado na cadeia local'),h('small',{},b.txs+' transações'),b.hash?h('code',{title:b.hash},b.hash):null,b.hash?h('button',{class:'universe-link',onclick:()=>onNavigate('cadeia')},'Auditar cadeia ›'):null),h('button',{class:'universe-detail-close','aria-label':'Fechar detalhes',onclick:()=>{selected=null;details.replaceChildren();}},'×'));
+    details.replaceChildren(material,h('div',{class:'universe-detail-copy'},h('b',{},'Bloco #'+number(b.height)),h('span',{},b.candidate?'Candidato local · ainda não minerado':'Validado na cadeia local'),h('small',{},b.txs+' transações'),b.hash?h('code',{title:b.hash},b.hash):null,b.hash?h('button',{class:'universe-link',onclick:()=>{ctx.scanBlock=b.hash;onNavigate('cadeia');}},'Abrir no Scan ›'):null),h('button',{class:'universe-detail-close','aria-label':'Fechar detalhes',onclick:()=>{selected=null;details.replaceChildren();}},'×'));
   };
   function refresh(){
     if(disposed||document.hidden)return;
@@ -70,7 +110,9 @@ export function universeView(ctx, miner, onNavigate, cleanup){
       invalidate();
     }
     const active=!!(miner.running&&miner.workers?.length);const currentRate=active?Math.round(miner.hashrate||0):0;
-    const s=chain.height+'|'+currentRate+'|'+active+'|'+!!miner.running;
+    const s=chain.height+'|'+currentRate+'|'+active+'|'+!!miner.running+'|'+miningBusy+'|'+miningError;
+    const pressed=!!(miner.running||miningBusy);mine.setAttribute('aria-pressed',String(pressed));mine.title=pressed?'Pausar mineração':'Iniciar mineração';root.classList.toggle('mining-active',active);
+    const indication=miningError||(active?number(currentRate)+' H/s':miningBusy?'Preparando…':miner.running?'Preparando bloco…':'');if(mineState.textContent!==indication)mineState.textContent=indication;
     if(s!==lastStats){lastStats=s;height.textContent='#'+number(chain.height);rate.textContent=number(currentRate)+' H/s';status.textContent=active?'Em atividade neste aparelho':miner.running?'Preparando bloco local':'Mineração parada';}
   }
   function resize(){
@@ -109,8 +151,9 @@ export function universeView(ctx, miner, onNavigate, cleanup){
     g.fillStyle='#080a0d';g.fillRect(0,0,w,hh);
     layer(index,Math.exp(f*step),1-blend,cx,cy);layer(index+1,Math.exp((f-1)*step),blend,cx,cy);
     drawHole(cx+wrap(px*.22+w/2,w)-w/2,cy+wrap(py*.22+hh/2,hh)-hh/2,extent*(.85+.24*Math.sin(f*Math.PI)),-.32+Math.sin(index*.7)*.22);
+    const phase=miner.running&&!reduced()?performance.now()/3200:0;
     const local=.82+.55*Math.sin(f*Math.PI),ax=wrap(px*.34+w/2,w)-w/2,ay=wrap(py*.34+hh/2,hh)-hh/2;
-    let n=0;positions=blocks.slice(0,10).map(b=>{const i=n,z=b.candidate?0:i*.21,x=b.candidate?.43:Math.cos(i*1.27+.6)*(.45+i*.055),y=b.candidate?-.31:Math.sin(i*1.27+.6)*(.25+i*.018);if(!b.candidate)n++;const rad=extent*.79*local/(1+z*.65);return {block:b,x:cx+x*rad+ax,y:cy+y*rad+ay,size:Math.max(9,Math.min(32,24*local/(1+z*.55)))};});
+    let n=0;positions=blocks.slice(0,10).map(b=>{const i=n,z=b.candidate?0:i*.21,x=b.candidate?Math.cos(phase)*.26:Math.cos(i*1.27+.6+phase*.12)*(.45+i*.055),y=b.candidate?Math.sin(phase)*.20:Math.sin(i*1.27+.6+phase*.12)*(.25+i*.018);if(!b.candidate)n++;const rad=extent*.79*local/(1+z*.65);return {block:b,x:cx+x*rad+ax,y:cy+y*rad+ay,size:Math.max(9,Math.min(32,24*local/(1+z*.55)))};});
     for(const p of [...positions].reverse()){
       if(p.x<-100||p.x>w+100||p.y<-100||p.y>hh+100)continue;
       const image=cached(tiles,p.block.id,k=>texture(k,p.block.candidate),24),s=p.size*2.65;
@@ -128,8 +171,8 @@ export function universeView(ctx, miner, onNavigate, cleanup){
   function tick(t){raf=0;if(disposed||document.hidden)return;
     const moving=Math.abs(target-zoom)>.001||Math.abs(gx-px)>.04||Math.abs(gy-py)>.04;
     if(moving){const f=reduced()?1:1-Math.exp(-Math.min(80,Math.max(16,t-last))/65);zoom+=(target-zoom)*f;px+=(gx-px)*f;py+=(gy-py)*f;dirty=true;}
-    if(dirty&&t-last>=32){last=t;dirty=false;draw();}
-    if(dirty||moving)raf=requestAnimationFrame(tick);
+    const mining=!!miner.running&&!reduced();if((dirty||mining)&&t-last>=32){last=t;dirty=false;draw();}
+    if(dirty||moving||mining)raf=requestAnimationFrame(tick);
   }
   const pts=new Map();let moved=0,dist=0;
   const distance=()=>{const [a,b]=pts.values();return Math.hypot(a.x-b.x,a.y-b.y);};
@@ -143,6 +186,8 @@ export function universeView(ctx, miner, onNavigate, cleanup){
   const observer=typeof ResizeObserver==='function'?new ResizeObserver(resize):null;observer?.observe(canvas);
   document.addEventListener('visibilitychange',visibility);window.addEventListener('resize',resize);
   cleanup.add(()=>{disposed=true;observer?.disconnect();clearInterval(timer);off();cancelAnimationFrame(raf);window.removeEventListener('resize',resize);document.removeEventListener('visibilitychange',visibility);tex.onload=ring.onload=tex.onerror=ring.onerror=null;tiles.clear();});
+  miner.h={onTemplate:()=>{refresh();invalidate();},onRate:()=>{refresh();invalidate();},onFound:()=>{refresh();invalidate();},onStop:()=>{refresh();invalidate();}};
+  cleanup.add(()=>{miner.h={};});
   refresh();requestAnimationFrame(()=>{if(!disposed)resize();});
   return root;
 }
