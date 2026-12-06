@@ -129,6 +129,7 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
   let profile = PROFILES[prefs.profile] ? prefs.profile : 'normal';
   const fragments=new FragmentReceiver();let repairTimer=null,repairPlayer=null,repairCount=0,destroyed=false,queue=Promise.resolve(),starting=null;
   let mic = null, cam = null, spectrum = null, startListening=null, generation=0;
+  let measured={rms:0,toneFraction:0,samples:0,sampleRate:0},lastTone=0;
   const body = h('div', { class: 'rx-body' });
   const status = h('div', { class: 'status' });
   const bar = h('div', { class: 'line' }, h('i'));
@@ -175,8 +176,9 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
       const token=generation;
       setMicState('requesting');setStatus('Permita o microfone','live');
       const receiver=new MicReceiver({
-        onCapture:({samples,sampleRate,rms})=>{if(token===generation){body.dataset.samples=String(samples);body.dataset.sampleRate=String(sampleRate);body.dataset.rms=rms.toFixed(5);}},
-        onFrame:(mag,rms,frac,best)=>{if(token===generation)spectrum?.feed(mag,rms,frac,best);},
+        suspendDecoding:()=>!!(ignoreSound?.()||repairPlayer),
+        onCapture:({samples,sampleRate,rms,settings})=>{if(token===generation){measured={...measured,samples,sampleRate,rms,settings};body.dataset.samples=String(samples);body.dataset.sampleRate=String(sampleRate);body.dataset.rms=rms.toFixed(5);}},
+        onFrame:(mag,rms,frac,best)=>{if(token===generation){if(best>=0&&frac>.35){measured.toneFraction=frac;measured.rms=rms;lastTone=performance.now();}spectrum?.feed(mag,rms,frac,best);}},
         onStatus:s=>{if(token!==generation)return;if(ignoreSound?.()||repairPlayer)return;if(s.state==='sync'){onSignal?.();onState?.('signal');setStatus('Sinal detectado','live');}if(s.state==='data'){setProg(s.progress);setStatus('Recebendo · '+Math.round(s.progress*100)+'%','live');}},
         onError:msg=>{if(token===generation){setProg(0);setStatus(msg,'warn');}},
         onPacket:(bytes,p)=>{if(token===generation&&!ignoreSound?.()&&!repairPlayer){setProg(1);setStatus('Dados recebidos · verificando','live');deliver(bytes,'som',p);}},
@@ -269,5 +271,5 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
   ], mode, (v) => { mode = v; render();onMode?.(v); });
   const el = h('div', { class: 'rx'+(guided?' guided-channel':'') }, body, bar, status, guided?h('details',{class:'channel-alternatives'},h('summary',{},'Outros meios'),picker):picker);
   render();
-  return { el, destroy:()=>{destroyed=true;stopAll();}, startListening:()=>mode==='mic'&&startListening?startListening():Promise.resolve(false), isListening:()=>!!mic?.running };
+  return { el, destroy:()=>{destroyed=true;stopAll();}, startListening:()=>mode==='mic'&&startListening?startListening():Promise.resolve(false), isListening:()=>!!mic?.running,quality:()=>({...measured,toneFraction:performance.now()-lastTone<2500?measured.toneFraction:0}) };
 }
