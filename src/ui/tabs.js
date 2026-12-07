@@ -745,11 +745,8 @@ export function chainTab(ctx, refresh, cleanup) {
   const netBox = h('div', { class: 'panel net-panel' });
   const renderNet = () => {
     const st = ctx.netStatus || { running: false, relays: [], received: 0, published: 0, connected: 0 };
-    const sw = h('button', { class: `switch ${st.running ? 'on' : ''}`, title: 'Liga ou desliga a sincronização pela internet', onclick: () => {
-      if (ctx.net.running) { ctx.net.stop(); localStorage.setItem('lumen.net.on', '0'); }
-      else { ctx.net.start(); localStorage.setItem('lumen.net.on', '1'); }
-      renderNet();
-    } }, h('i'));
+    const sw = h('button', { class: `switch ${st.running ? 'on' : ''}`, role: 'switch', 'aria-label': 'Internet do LUMEN',
+      'aria-checked': String(st.running), onclick: () => ctx.setInternet(!ctx.net.running) }, h('i'));
     netBox.replaceChildren(
       h('div', { class: 'row between' }, h('p', { class: 'cue' }, 'internet · opcional'), sw),
       st.running

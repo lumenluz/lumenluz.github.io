@@ -9,6 +9,7 @@ import { packetToText, textToPacket } from '../transport/optical.js';
 import { acousticPayment, paymentEnvelope, paymentFunding, paymentLocator } from '../transport/delivery.js';
 import { radioRequest, radioReply, radioImport, radioTipMatches, RADIO_FILE_BYTES } from '../transport/radio.js';
 import { ARCHIVE_MAX_BYTES } from '../transport/archive.js';
+import { RADIO_EVIDENCE_MS } from '../transport/sync-evidence.js';
 
 export function radioStation(ctx, cleanup, { authorize, fee }) {
   const { chain, wallet } = ctx;
@@ -99,6 +100,7 @@ export function radioStation(ctx, cleanup, { authorize, fee }) {
     }
     if (received.kind === 'station-blocks') {
       ctx.radioTip = received.valid ? received.tip : null;
+      if (origin === 'som' && listening) ctx.radioEvidence = received.valid ? { ...received.tip, expires: Date.now() + RADIO_EVIDENCE_MS } : null;
       updateSync();
       result.textContent = !received.valid ? 'O lote contém blocos inválidos ou faltam blocos anteriores.'
         : radioTipMatches(chain, received.tip) ? 'Ponta da estação verificada'
@@ -125,6 +127,7 @@ export function radioStation(ctx, cleanup, { authorize, fee }) {
       if (event === 'requesting') state('listening', 'Abrindo entrada de áudio');
       if (event === 'error' || event === 'off') {
         listening = false;
+        if (!closed) ctx.radioEvidence = null;
         clearTimeout(signalTimer);
         state('off', event === 'error' ? 'Entrada de áudio indisponível' : 'Escuta desligada');
       }

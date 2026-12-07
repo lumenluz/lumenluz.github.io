@@ -904,6 +904,15 @@ body.single-return .top .net{font-size:10px}
 .universe-tools .universe-radio{position:relative;width:48px;height:48px;min-height:44px;padding:7px;border-radius:17px;background:linear-gradient(145deg,#333638e8,#181b1fe8)}
 .universe-radio::after{content:'';position:absolute;top:7px;right:7px;width:6px;height:6px;border-radius:50%;background:#ceaa60}
 .universe-radio[data-synchronized=true]::after{background:#83c6a3}
+.universe-connectivity{display:flex;align-items:center;gap:6px;max-width:172px;pointer-events:auto}
+.universe-internet{min-height:44px;padding:0 8px;border:1px solid var(--line);border-radius:12px;background:#191c20c9;color:#d3cec1;font-size:10px}
+.universe-internet small{display:block;color:#adb3ae;font-size:9px}
+.universe-internet[aria-checked=true]{border-color:#b3bba7}
+.universe-brand-area .universe-network{justify-self:start;text-align:left}
+.universe-verification{display:flex;align-items:center;gap:5px;line-height:1.25;text-align:left;color:#dbc28a;font-size:10px}
+.universe-verification::before{content:'';width:6px;height:6px;flex:0 0 6px;border-radius:50%;background:#ceaa60}
+.universe-verification[data-verified=true]{color:#a5d5bb}
+.universe-verification[data-verified=true]::before{background:#83c6a3}
 .radio-station{padding:16px 12px 32px;min-width:0}
 .radio-status{display:flex;align-items:center;gap:14px;padding:14px;border:1px solid #b6aa8629;border-radius:14px;background:#191c20c9}
 .radio-status [role=status]{margin:0;line-height:1.4}

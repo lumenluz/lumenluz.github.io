@@ -9,7 +9,7 @@ A estação tem uma entrada pela antena no Universo e pelo botão **Rádio** em 
 3. Na estação que recebeu o pedido, escolha **Preparar resposta ao pedido** e transmita. A mesma troca funciona com arquivos `.lumen` ou gravações WAV.
 4. Se a ponta local ainda diferir da anunciada, peça outro lote. A resposta de áudio é limitada a 1.800 bytes. Para um bloco individual maior, use o pacote `.lumen` com um equipamento ou meio que aceite dados binários.
 
-**Recebendo sinal** indica que o modem detectou um preâmbulo. **Dados de rádio recebidos** indica um pacote decodificado na entrada de áudio. **Sincronizado com a ponta anunciada** exige que a altura e o hash completo da ponta local coincidam com os anunciados pela estação, após validar os blocos. A luz amarela indica sincronização pendente. O estado verde do atalho no Universo se refere à última ponta que o aparelho verificou. O navegador controla a entrada de áudio. A propagação e a indicação de portadora RF pertencem ao equipamento.
+**Recebendo sinal** indica que o modem detectou um preâmbulo. **Dados de rádio recebidos** indica um pacote decodificado na entrada de áudio. **Sincronizado com a ponta anunciada** exige que a altura e o hash completo da ponta local coincidam com os anunciados pela estação, após validar os blocos. A antena no Universo fica verde por até 45 segundos após uma conferência bem-sucedida pela entrada de áudio. Uma gravação importada pode confirmar o histórico dentro da estação. O navegador controla a entrada de áudio. A propagação e a indicação de portadora RF pertencem ao equipamento.
 
 ## Enviar a uma pessoa distante
 

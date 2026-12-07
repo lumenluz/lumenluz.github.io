@@ -162,6 +162,9 @@ function show(id) {
 
 addEventListener('online', updateHeader);
 addEventListener('offline', updateHeader);
+addEventListener('storage', event => {
+  if (ctx?.net.running && (event.key === 'lumen.net.on' || event.key === null) && event.newValue !== '1') ctx.net.stop();
+});
 addEventListener('lumen:go', (e) => show(e.detail));
 addEventListener('pagehide', () => {
   if (!ctx) return;
@@ -203,6 +206,12 @@ async function boot() {
   const kv = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* ok */ } } };
   ctx = { chain, wallet, netStatus: null };
   ctx.net = new NostrSync(chain, { store: kv, onStatus: (st) => { ctx.netStatus = st; updateHeader(); dispatchEvent(new CustomEvent('lumen:net', { detail: st })); } });
+  ctx.setInternet = (enabled) => {
+    if (pageLeaving || locking || !wallet.ready || !wallet.protected || wallet.locked) return;
+    kv.set('lumen.net.on', enabled ? '1' : '0');
+    if (enabled) ctx.net.start();
+    else ctx.net.stop();
+  };
   // Legacy v2 enabled relays without explicit consent. Reset once, then honor opt-in only.
   if (networkOptIn(kv)) ctx.net.start();
   // Avisos da carteira: pagamento que chega (pendente ou já dentro de um bloco) e confirmação.
