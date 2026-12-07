@@ -8,7 +8,7 @@ import { NETWORKS, COIN, blockReward } from '../src/core/params.js';
 import { encodeBlock, encodeHeader, decodeBlock, hashMeetsTarget, merkleRoot } from '../src/core/block.js';
 import { encodeTx, txidOf, sighash, decodeTx } from '../src/core/tx.js';
 import { wotsSign } from '../src/core/wots.js';
-import { encodeLocator, encodeBlocks, encodeTxPacket, encodePayment, encodeReceiveCode, decodePacket } from '../src/core/packets.js';
+import { encodeLocator, encodeBlocks, encodeTxPacket, encodePayment, encodeReceiveCode, encodeAck, PKT, decodePacket } from '../src/core/packets.js';
 import { toHex, fromHex } from '../src/core/bytes.js';
 import { sharedCoinKeys, paymentEnvelope, handlePacket, sharedHeight, paymentFunding, paymentLocator } from '../src/transport/delivery.js';
 
@@ -384,5 +384,26 @@ await test('localizador compacto conserva pontos úteis para 25 vs 740 blocos',a
  const common=sharedHeight(sender,loc);assert.ok(common>=10&&common<=25,'must not fall back to genesis');
  assert.equal(sharedHeight(receiver,loc),740);
 });
+
+await test('entrega rápida sem blocos: pendente persiste e só fica disponível após validação',async()=>{
+ const P=await device('defer-sender'),Q=await device('defer-peer');await mine(P,6);Q.now=P.now;
+ const store=memoryChainStore(), saved=new Map();
+ store.loadPending=async()=>[...saved.values()];
+ store.savePending=async(h,b)=>saved.set(h,b.slice());
+ store.deletePending=async(h)=>saved.delete(h);
+ Q.chain=await new Chain(store,{net:NET,clock:()=>Q.now}).init();
+ const tx=await P.wallet.pay(P.chain,await Q.wallet.newAddress(),COIN,1000);
+ assert.equal((await P.chain.addTx(tx.bytes)).status,'aceita');
+ const env=paymentEnvelope(P.chain,paymentLocator(Q.chain),tx.txidHex,tx.bytes,{deferProof:true});
+ assert.equal(env.proof.complete,false);assert.equal(env.proof.blocks.length,0);
+ assert.equal((await handlePacket({chain:Q.chain},env.packet,'som')).status,'pendente');
+ assert.equal(Q.wallet.balance(Q.chain).incoming,0);assert.ok(saved.has(tx.txidHex));
+ Q.chain=await new Chain(store,{net:NET,clock:()=>Q.now}).init();
+ assert.ok(Q.chain.pendingTx.has(tx.txidHex));assert.equal(Q.wallet.balance(Q.chain).incoming,0);
+ await sync(P,Q);assert.ok(Q.chain.mempool.has(tx.txidHex));assert.equal(Q.wallet.balance(Q.chain).incoming,COIN);
+ assert.equal(decodePacket(encodeAck(fromHex(tx.txidHex),true)).type,PKT.PENDING_ACK);
+ assert.equal(decodePacket(encodeAck(fromHex(tx.txidHex))).type,PKT.ACK);
+});
+
 console.log(`\n${passed} testes passaram.`);
 
