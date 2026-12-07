@@ -139,7 +139,7 @@ export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, g
 
 // ------------------------------------------------------------------ RECEPTOR
 
-export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,onSignal,onMode,onState,guided=false,maxRepairs=4,discovery=false,fullOfdm=false,initialMode='mic',hidePicker=false }) {
+export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,onSignal,onMode,onState,guided=false,maxRepairs=4,discovery=false,fullOfdm=false,initialMode='mic',hidePicker=false,micLabel='Ouvir' }) {
   let mode = ['mic','cam','file','text'].includes(initialMode)?initialMode:'mic';
   let profile = PROFILES[prefs.profile] ? prefs.profile : 'normal',repairProfile=profile;
   const fragments=new FragmentReceiver();let repairTimer=null,repairPlayer=null,repairCount=0,destroyed=false,queue=Promise.resolve(),starting=null;
@@ -186,7 +186,7 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
 
   const renderMic = () => {
     const canvas = h('canvas', { class: 'spectrum' });
-    const btn = h('button', { class: 'listen', title: 'Ouvir', 'aria-label':'Ouvir' }, materialIcon('mic', 30));
+    const btn = h('button', { class: 'listen', title: micLabel, 'aria-label':micLabel }, materialIcon('mic', 30));
     startListening=async()=>{
       if(destroyed||mode!=='mic')return false;
       if(mic)return !!mic.running;
@@ -206,10 +206,10 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
         const sr=await receiver.start('auto');
         if(token!==generation||mic!==receiver){receiver.stop();return false;}
         spectrum=new Spectrum(canvas);spectrum.sr=sr;
-        btn.classList.add('live');btn.setAttribute('aria-label','Parar escuta');setMicState('active');setStatus('Microfone ativo','live');return true;
+        btn.classList.add('live');btn.title='Parar escuta';btn.setAttribute('aria-label','Parar escuta');setMicState('active');setStatus('Microfone ativo','live');return true;
       }catch(e){if(token===generation){mic=null;setMicState('error');setStatus(e.message,'err');}return false;}
     };
-    btn.onclick=()=>{if(mic){stopAll();btn.classList.remove('live');btn.setAttribute('aria-label','Ouvir');setStatus('Microfone desligado');setProg(0);}else void startListening();};
+    btn.onclick=()=>{if(mic){stopAll();btn.classList.remove('live');btn.title=micLabel;btn.setAttribute('aria-label',micLabel);setStatus('Microfone desligado');setProg(0);}else void startListening();};
     return h('div', { class: 'rx-mic' },
       h('div', { class: 'spectrum-wrap' }, canvas, btn),
       h('small',{class:'whisper'},'Detecção automática'));

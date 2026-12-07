@@ -11,6 +11,7 @@ import { wotsSign } from '../src/core/wots.js';
 import { encodeLocator, encodeBlocks, encodeTxPacket, encodePayment, encodeReceiveCode, decodePacket } from '../src/core/packets.js';
 import { toHex, fromHex } from '../src/core/bytes.js';
 import { acousticPayment, sharedCoinKeys, paymentEnvelope, handlePacket, sharedHeight, paymentFunding, paymentLocator } from '../src/transport/delivery.js';
+import { radioRequest, radioReply, radioImport, radioTipMatches, RADIO_BATCH_BYTES } from '../src/transport/radio.js';
 
 const NET = { ...NETWORKS.teste, powLimitBits: 8, coinbaseMaturity: 3 }; // rápido para teste
 
@@ -429,6 +430,43 @@ await test('falha de gravação não gera recibo pendente; mesmo pacote pode ser
   assert.ok(!receiver.chain.pendingTx.has(tx.txidHex));
   receiver.chain.store.savePayment = save;
   assert.equal((await receiver.chain.addTx(tx.bytes, options)).status, 'pendente');
+});
+
+await test('estação de rádio verifica a ponta em lotes e recupera pagamento pendente', async () => {
+  const sender = await device('radio-sender'), receiver = await device('radio-receiver', 7);
+  await mine(sender, 23);
+  receiver.now = sender.now;
+  const { bytes, txidHex } = await sender.wallet.pay(sender.chain, await receiver.wallet.newAddress(), COIN, 1000);
+  assert.equal((await sender.chain.addTx(bytes)).status, 'aceita');
+  receiver.chain.store.persistent = true;
+  const payment = acousticPayment(sender.chain, txidHex, bytes);
+  const deferred = await radioImport(receiver, payment, 'som');
+  assert.equal(deferred.status, 'pendente');
+  assert.equal(deferred.stored, true);
+  assert.equal(receiver.wallet.balance(receiver.chain).incoming, 0);
+
+  const hashes = decodePacket(radioRequest(receiver.chain)).hashes;
+  assert.equal(radioReply(sender.chain, hashes, 42).tooLarge, true);
+  assert.throws(() => radioReply(sender.chain, [new Uint8Array(8)]), /outra rede/);
+  let rounds = 0;
+  while (receiver.chain.tipHex !== sender.chain.tipHex && rounds < 8) {
+    const request = await radioImport(sender, radioRequest(receiver.chain), 'som');
+    const { packet } = radioReply(sender.chain, request.packet.hashes);
+    assert.ok(packet.length <= RADIO_BATCH_BYTES);
+    await assert.rejects(radioImport(receiver, packet.subarray(0, packet.length - 1), 'arquivo'), /bloco|tamanho/i);
+    const imported = await radioImport(receiver, packet, 'arquivo');
+    assert.ok(imported.valid);
+    assert.equal(imported.tip.height, sender.chain.height);
+    assert.equal(radioTipMatches(receiver.chain, imported.tip), receiver.chain.tipHex === sender.chain.tipHex);
+    const replay = await radioImport(receiver, packet, 'som');
+    assert.equal(replay.counts.aceito, undefined);
+    rounds++;
+  }
+  assert.ok(rounds > 1);
+  assert.equal(receiver.chain.tipHex, sender.chain.tipHex);
+  assert.equal(radioTipMatches(receiver.chain, { height: receiver.chain.height, hex: '00'.repeat(32) }), false);
+  assert.equal(receiver.wallet.balance(receiver.chain).incoming, COIN);
+  assert.equal((await radioImport(receiver, payment, 'som')).status, 'duplicada');
 });
 console.log(`\n${passed} testes passaram.`);
 

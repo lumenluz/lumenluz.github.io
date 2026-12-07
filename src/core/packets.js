@@ -12,7 +12,7 @@ import { concatBytes, u16be, readU16be, u32be, readU32be } from './bytes.js';
 
 export const PACKET_VERSION = 2;
 export const PKT = { RECEIVE: 2, TX: 0x10, LOCATOR: 0x11, BLOCKS: 0x12, PAYMENT: 0x13, PAYMENT_PROOF: 0x14, ACK: 0x15, PAIR: 0x16,
-  PENDING_ACK: 0x17, SESSION_HELLO: 0x18, SESSION_OFFER: 0x19, SESSION_ACK: 0x1a };
+  PENDING_ACK: 0x17, SESSION_HELLO: 0x18, SESSION_OFFER: 0x19, SESSION_ACK: 0x1a, RADIO_BLOCKS: 0x1b };
 
 const head = (type) => Uint8Array.of(0x4c, 0x4d, PACKET_VERSION, type);
 
@@ -41,6 +41,10 @@ export function encodeSessionAck(txid, pending, signature) {
 export function encodeLocator(hashes) { return concatBytes(head(PKT.LOCATOR), Uint8Array.of(hashes.length), ...hashes); }
 export function encodeBlocks(blocks) {
   return concatBytes(head(PKT.BLOCKS), u16be(blocks.length), ...blocks.flatMap((b) => [u32be(b.length), b]));
+}
+export function encodeRadioBlocks(tip, height, blocks) {
+  if (tip.length !== 32 || !Number.isInteger(height) || height < 0 || height > 0xffffffff) throw Error('Ponta da estação inválida');
+  return concatBytes(head(PKT.RADIO_BLOCKS), tip, u32be(height), encodeBlocks(blocks).subarray(4));
 }
 
 export function decodePacket(u8) {
@@ -111,16 +115,23 @@ export function decodePacket(u8) {
   }
   if (type === PKT.LOCATOR) {
     const n = body[0];
+    if (body.length !== 1 + n * 8) throw Error('Localizador inválido');
     return { type, hashes: Array.from({ length: n }, (_, i) => body.slice(1 + i * 8, 9 + i * 8)) };
   }
-  if (type === PKT.BLOCKS) {
-    const n = readU16be(body, 0);
-    let off = 2;
+  if (type === PKT.BLOCKS || type === PKT.RADIO_BLOCKS) {
+    const prefix = type === PKT.RADIO_BLOCKS ? 36 : 0;
+    if (body.length < prefix + 2) throw Error('Pacote de blocos truncado');
+    const n = readU16be(body, prefix);
+    let off = prefix + 2;
     const blocks = [];
     for (let i = 0; i < n; i++) {
+      if (off + 4 > body.length) throw Error('Pacote de blocos truncado');
       const len = readU32be(body, off); off += 4;
+      if (!len || off + len > body.length) throw Error('Tamanho de bloco inválido');
       blocks.push(body.slice(off, off + len)); off += len;
     }
+    if (off !== body.length) throw Error('Bytes excedentes no pacote de blocos');
+    if (prefix) return { type, blocks, tip: body.slice(0, 32), height: readU32be(body, 32) };
     return { type, blocks };
   }
   throw new Error(`Tipo de pacote desconhecido (${type})`);

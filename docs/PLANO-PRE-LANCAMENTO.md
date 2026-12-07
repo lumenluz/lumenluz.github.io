@@ -1,0 +1,51 @@
+# Plano de verificação pré-lançamento do LUMEN
+
+Este roteiro complementa os [critérios de lançamento comercial](RELEASE-GATES.md) e a [carta de autonomia](AUTONOMY-CHARTER.md). A operação atual é a rede `teste-1`, com evidências de cada build e ambiente. Cada condição abaixo precisa de um responsável, artefato reproduzível e resultado antes de liberar a rede principal.
+
+## Próxima entrega de interface e privacidade
+
+| Requisito | Evidência necessária |
+| --- | --- |
+| Corrigir a tela presa em “Acendendo a cadeia…” | Reproduzir com perfis limpos e antigos em Chrome, Edge, Firefox, Android e Safari. Medir versão servida, `serviceWorker`, erro de inicialização e bloqueio do IndexedDB. Exercitar duas abas com versões antigas, atualização interrompida, primeira abertura offline e recuperação sem apagar chaves ou blocos. |
+| Exigir PIN ao reabrir e bloquear ao sair | Testar recarga, reabertura, fechamento da PWA, tela em segundo plano e bloqueio voluntário. Limpar estado de sessão, buffers de mídia e dados temporários do app. Chaves cifradas e cadeia persistem para que a carteira continue utilizável. O histórico geral é controlado pelo navegador. |
+| Política de cache por tipo de dado | Inspecionar Cache Storage e armazenamento local em perfis de QA. Só os arquivos públicos da PWA precisam de cache para reentrada em modo avião. Verificar que segredos, PIN e respostas sensíveis não aparecem em cache HTTP, diagnóstico ou telemetria. Exercitar a preferência de limpeza dos dados temporários do app sem excluir a carteira. |
+| Operações dentro da carteira | Exibir endereço, QR, modos de envio e recebimento e ações da chave apenas na carteira desbloqueada. PIN para assinar ou revelar a recuperação. O código que circula nos canais carrega dados públicos de destino e de transação. |
+| Tela de conclusão mínima | Símbolo, quantidade e estado da operação visíveis. Validar compreensão de recebido, pendente, validado e confirmado com pessoal que não conhece blockchain. Manter o identificador verificável nos detalhes. |
+| Indicador de sincronização e internet | Verde exige evidência de ponta de cadeia verificada. Amarelo indica falta de comprovação atual por rádio ou internet. Testar botão de internet, fechamento das conexões ao desligar e recuperação offline. A conexão de áudio ou de relay, sozinha, não comprova sincronização. |
+| Globo e idiomas | Definir a lista de idiomas de maior alcance e de uso regional com dados versionados. Separar traduções, manter revisão humana de termos financeiros e testar árabe e urdu em RTL, plural, número, decimal, teclado, leitor de tela, zoom e fallback. A escolha funciona offline. |
+| LUMEN Scan público | Exibir LMN minerados e LMN restantes com altura, rede e fórmula verificáveis. Comparar soma efetivamente emitida e teto do consenso em vetores de gênese, redução de recompensa, reorganização e bloco que não usa toda a recompensa permitida. Reproduzir o total por verificador independente. |
+
+**Reprodução preliminar da tela presa.** Em Chromium, uma aba de teste com o IndexedDB v1 aberto bloqueou a abertura da versão atual em outra aba. A tela mostrou “Acendendo a cadeia…” até que a conexão antiga fosse fechada. Esse ensaio identifica um caso reproduzível de bloqueio na migração. A causa nos aparelhos do relato ainda precisa de diagnóstico.
+
+## Canais de envio e recebimento
+
+- Rádio, QR, Bluetooth, internet e som devem usar a mesma transação assinada e passar pela mesma validação. Conferir endereço e rede antes da autorização. Confirmar que troca de meio e reenvio mantêm a assinatura e não criam crédito duplicado.
+- Bluetooth exige matriz de navegadores e periféricos. A edição PWA deve reconhecer os pares e acessórios que realmente oferecem um canal bidirecional. Testar descoberta, permissão, fragmentação, perda de conexão e recuperação em Android e iOS nos caminhos compatíveis.
+- Pela internet, definir como os dados assinados chegam ao destino por endereço com consentimento explícito. Auditar a publicação opcional e a recuperação de dados via relays, inclusive conexões falhas, relays lentos, atraso e cadeias divergentes. Um endereço identifica o destino financeiro. A entrega e a disponibilidade dos dados de cadeia precisam de um canal.
+- Pelo rádio, usar duas estações autorizadas e confirmar o alcance em bancada e campo. Ensaiar falta de retorno, arquivo assíncrono, pacote repetido, incompatibilidade de áudio e reentrada a partir de um histórico parcial.
+
+## Perguntas para revisão criptográfica e de engenharia quântica
+
+| Pergunta de auditoria | Teste defensivo com dados sintéticos |
+| --- | --- |
+| Quais parâmetros de segurança são declarados e quais suposições sustentam cada estimativa sob Grover e Shor? | Comparar parâmetros e formatos com vetores de referência e independentes. Registrar separadamente assinatura monetária, PIN, transporte, criptografia de armazenamento e prova de trabalho. |
+| Uma chave W-OTS+ pode ser reutilizada após reimportação, rollback, abas simultâneas, interrupção de gravação ou reorganização? | Gerar carteiras descartáveis e exercitar concorrência, backup e reconciliação. Verificar atomicidade dos índices e que pagamentos repetidos reaproveitam bytes assinados. Exigir auditoria independente dos resultados. |
+| Dados públicos, logs ou pacotes incluem algum segredo recuperável? | Inspecionar saídas e armazenamento de sessão com canários conhecidos, instrumentar limites de vida útil e assertar ausência de PIN, semente e chave privada em logs, QR, arquivos e rede. |
+| A carteira mantém seu isolamento com origem errada, versão antiga, importação malformada ou atualização interrompida? | Rodar regressões de autorização e validação em ambientes descartáveis com versões fixadas. Exercitar limites de entrada e estados de recuperação por fuzzing restrito a dados sintéticos. |
+| Os recibos provam qual estado, e qual é a identidade autenticada de cada contraparte? | Verificar que mudança de sessão, endereço, estado ou transação invalida recibos. Testar a distinção entre entrega, persistência, validação, inclusão local e reconciliação. |
+| Como uma futura troca de parâmetros evitará gasto duplo, downgrade e perda de recuperação? | Usar um protocolo experimental em rede isolada, com vetores de migração e compatibilidade, testes diferenciais e recuperação verificada de backups antigos. |
+| Onde a IA poderia ampliar volume, adaptação ou engenharia social? | Modelar rajadas, entradas sintéticas fora do formato, cargas de reconexão e cenários de interface confusa. Medir limites de recursos e falsos aceites. Revisar os resultados com equipe independente. |
+
+## Mineração e escala
+
+1. Medir taxa de hash, energia, aquecimento, acessibilidade e participação por classe de celular. A dificuldade de rede e a probabilidade de bloco são coisas distintas. Comparar a concentração do SHA-256 atual e variantes experimentais com orçamentos de memória e energia. Qualquer regra monetária nova entra primeiro numa rede experimental separada.
+2. Fazer testes reproduzíveis com nós e carteiras reais em laboratório, depois expandir em infraestrutura distribuída. Medir throughput validado, fila, p50/p95/p99, orçamento por dispositivo, forks, tempo de convergência e custo do pico de sincronização.
+3. Para milhões de reconexões e até bilhões de mineradores, usar simulador de eventos com agregação por classes de dispositivo, potência, latência, geografia e partição. Calibrar com nós reais, publicar denominadores e medir sensibilidade às hipóteses. Separar resultados do modelo de execuções com conexões reais.
+4. Rodar cenários de apagão, internet parcial, estações desligadas, relógios incorretos, reconexões em rajada, entregas duplicadas e filas persistentes. Verificar segurança sob partição e quais operações voltam a avançar quando energia e comunicação retornam.
+
+## Evidências de liberação
+
+- Perfis locais de desenvolvimento, CI com builds fixados e entradas geradas por sementes, bancada móvel e de rádio, rede distribuída de homologação e simulador de escala com resultados distintos.
+- Milhares de casos reproduzíveis por gerador de falha, além de vetores de referência e testes de propriedade. Registrar sementes, arquivos esperados, logs sem segredos, build, equipamento e limites. Reexecutar as falhas com o mesmo cenário antes de aumentar o volume de casos.
+- Revisão de código e dependências por componente, inventário de ameaças, auditoria independente e encerramento das descobertas críticas e altas. Nenhum resultado pode afirmar invulnerabilidade a IA, computação quântica futura ou funcionamento durante ausência total de energia e comunicação.
+- Pilotar e medir com operadores independentes, documentar recuperação de carteiras e atualização voluntária, e cumprir as etapas da [matriz física e dos critérios comerciais](RELEASE-GATES.md).

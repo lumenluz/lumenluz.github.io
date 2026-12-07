@@ -4,7 +4,7 @@ import { h, svgIcon } from './ui/dom.js';
 import { logoSVG, Cosmos, celebrate } from './ui/visual.js';
 import { universeView } from './ui/universe.js';
 import {installProductArt,confirmationsTab,transactionRecordTab} from './ui/product-shell.js';
-import { walletTab, sendTab, receiveTab, chainTab, vaultTab, getMiner, lockScreen, pinSetup } from './ui/tabs.js';
+import { walletTab, sendTab, receiveTab, chainTab, radioTab, vaultTab, getMiner, lockScreen, pinSetup } from './ui/tabs.js';
 import { Chain, memoryChainStore } from './core/chain.js';
 import { indexedDbChainStore } from './core/store.js';
 import { KeyWallet, localKeyStore } from './core/keys.js';
@@ -15,12 +15,12 @@ import {networkOptIn} from './transport/net-preference.js';
 // Only transfers and technical inspection leave the universe.
 const HOME_ALIASES=new Set(['luz','universo','minerar','cofre','conectar']);
 const fromHash=location.hash.slice(1);
-let current=['enviar','receber','cadeia','confirmacoes'].includes(fromHash)?fromHash:'universo';
+let current=['enviar','receber','radio','cadeia','confirmacoes'].includes(fromHash)?fromHash:'universo';
 let homeIntent=HOME_ALIASES.has(fromHash)?fromHash:'universo';
 const TABS=[
   {id:'luz',view:walletTab},
   {id:'universo',view:(ctx,refresh,cleanup)=>universeView(ctx,getMiner(ctx),show,cleanup,local=>activeTransfer?h('p',{class:'whisper'},'Encerre a transferência antes de alterar as chaves da carteira.'):vaultTab(ctx,refresh,local))},
-  {id:'enviar',view:sendTab},{id:'receber',view:receiveTab},{id:'transacao',view:transactionRecordTab},
+  {id:'enviar',view:sendTab},{id:'receber',view:receiveTab},{id:'radio',view:radioTab},{id:'transacao',view:transactionRecordTab},
   {id:'cadeia',view:(ctx,refresh,cleanup)=>{
     const scan=chainTab(ctx,refresh,cleanup);
     const history=h('details',{class:'scan-history',open:current==='confirmacoes'},h('summary',{},'Confirmações de transferências'),confirmationsTab(ctx,refresh,cleanup));
@@ -191,7 +191,7 @@ addEventListener('lumen:go', (e) => show(e.detail));
   setInterval(() => {
     if (!wallet.exists) return; // trancada também confirma (usa chaves de mineração já preparadas)
     const m = getMiner(ctx);
-    if (activeTransfer) {
+    if (activeTransfer || current === 'radio') {
       if (m.running && m.auto) { m.stop(); m.auto = false; updateHeader(); }
       return;
     }

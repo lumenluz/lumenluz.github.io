@@ -5,6 +5,7 @@ import {materialIcon} from './material-icon.js';
 import { NEBULA } from './universe-art.js';
 import {CORE_ART} from './core-art.js';
 import { sceneBlocks, sceneSignature, randomFor, wrap, accretionPath } from './universe-model.js';
+import { radioTipMatches } from '../transport/radio.js';
 
 const TAU=Math.PI*2;
 const number=v=>Number(v).toLocaleString('pt-BR');
@@ -24,7 +25,8 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const network=h('div',{class:'universe-network'},'Rede de teste · LMN sem valor');
   const balance=h('strong',{class:'universe-balance-value'},'—');
   const pending=h('small',{class:'universe-pending'}),backup=h('button',{class:'universe-backup',hidden:true,onclick:()=>onNavigate('cofre')},'Guardar minhas palavras');
-  const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},title,h('small',{class:'universe-eyebrow'},'SALDO DISPONÍVEL'),h('div',{class:'universe-balance'},balance,h('small',{},'LMN')),pending,backup),h('div',{class:'universe-top-right'},h('div',{class:'universe-tools'},productCommands(true),back),network));
+  const radio = h('button', { class: 'universe-radio material-command', 'aria-label': 'Estação de rádio', onclick: () => onNavigate('radio') }, materialIcon('radio', 27));
+  const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},title,h('small',{class:'universe-eyebrow'},'SALDO DISPONÍVEL'),h('div',{class:'universe-balance'},balance,h('small',{},'LMN')),pending,backup),h('div',{class:'universe-top-right'},h('div',{class:'universe-tools'},radio,productCommands(true),back),network));
   const height=h('strong',{},'—'),rate=h('strong',{},'—'),status=h('small',{},'');
   const details=h('div',{class:'universe-detail',role:'status','aria-live':'polite'});
   const markers=h('div',{class:'universe-markers'});
@@ -101,6 +103,9 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   };
   function refresh(){
     if(disposed||document.hidden)return;
+    const matched = radioTipMatches(chain, ctx.radioTip);
+    radio.dataset.synchronized = String(matched);
+    radio.title = matched ? 'Estação de rádio · ponta local coincide com a última anunciada' : 'Estação de rádio · sincronização pendente';
     const next=sceneBlocks(chain,miner),sig=sceneSignature(next);
     const bal=wallet.balance(chain);const val=bal.spendable;const text=(val/100000000).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:4});if(balance.textContent!==text)balance.textContent=text;
     const held=bal.immature+bal.incoming;pending.textContent=[bal.incoming?number(bal.incoming/100000000)+' LMN pendentes':'',bal.immature?number(bal.immature/100000000)+' LMN em maturação':''].filter(Boolean).join(' · ');backup.hidden=!(val+held>0&&!wallet.state.backedUp);
