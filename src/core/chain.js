@@ -127,8 +127,19 @@ export class Chain {
 
   supplyAt(height) {
     let s = 0;
-    for (let h = 1; h <= height; h++) s += blockReward(h, this.net);
+    const interval = this.net.halvingInterval;
+    for (let h = 1; h <= height; h += interval) {
+      const reward = blockReward(h, this.net);
+      if (!reward) break;
+      s += Math.min(interval, height - h + 1) * reward;
+    }
     return s;
+  }
+
+  issuance() {
+    const scheduled = this.supplyAt(this.height);
+    const cap = this.supplyAt(Infinity);
+    return { mined: this.mined, remaining: cap - scheduled, unclaimed: scheduled - this.mined, cap };
   }
 
   // ------------------------------------------------------------ blocos
@@ -265,6 +276,7 @@ export class Chain {
     cb.tx.outputs.forEach((o, i) => added.set(outKey(cb.txidHex, i), { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: entry.height, coinbase: true }));
     return {
       fees,
+      minted: Math.max(0, cbOut - fees),
       commit: () => { for (const k of removed) utxo.delete(k); for (const [k, v] of added) utxo.set(k, v); },
     };
   }
@@ -273,6 +285,7 @@ export class Chain {
     const r = this._apply(entry, this.utxo);
     if (r.err) { entry.invalidReason = r.err; return r.err; }
     r.commit();
+    this.mined += r.minted;
     this.tipHex = entry.hex;
     this.best.push(entry.hex);
     for (const t of entry.txs) this.txLoc.set(t.txidHex, entry.height);
@@ -290,15 +303,18 @@ export class Chain {
       }
       const path = this.ancestors(cand, cand.height + 1);
       const utxo = new Map();
+      let mined = 0;
       let bad = null;
       for (const e of path) {
         if (e.height === 0) { e.txs[0].tx.outputs.forEach((o, i) => utxo.set(outKey(e.txs[0].txidHex, i), { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: 0, coinbase: true })); continue; }
         const r = this._apply(e, utxo);
         if (r.err) { bad = e; e.invalidReason = r.err; break; }
         r.commit();
+        mined += r.minted;
       }
       if (bad) { this._invalidate(bad); continue; }
       this.utxo = utxo;
+      this.mined = mined;
       this.best = path.map((e) => e.hex);
       this.tipHex = cand.hex;
       this.txLoc = new Map();

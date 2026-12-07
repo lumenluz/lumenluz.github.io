@@ -219,6 +219,11 @@ textarea.code { font: 12px/1.6 var(--mono); word-break: break-all; resize: verti
 .stats div { display: grid; justify-items: center; padding: 18px 6px; background: rgba(6, 8, 13, 0.75); backdrop-filter: blur(14px); }
 .stats b { font: 100 34px var(--sans); color: #fff6e2; } .stats span { font: 10px var(--mono); letter-spacing: 0.2em; text-transform: uppercase; color: var(--faint); }
 .stats .bad b { color: var(--bad); }
+.chain > .stats { grid-template-columns: repeat(3, 1fr); }
+.issuance .stats { grid-template-columns: repeat(2, 1fr); }
+.issuance .stats b { font-size: clamp(14px, 3vw, 27px); font-weight: 350; text-align: center; }
+.issuance .stats span { text-align: center; }
+.issuance code { overflow-wrap: anywhere; }
 .rows { display: grid; gap: 2px; }
 .nrow { display: grid; grid-template-columns: 14px 1fr auto 70px; gap: 14px; align-items: center; padding: 12px 10px; border: 0; border-radius: 12px; background: none; text-align: left; font: 12px var(--mono); color: var(--dim); transition: 0.2s; }
 .nrow:hover { background: var(--glass2); color: var(--ink); }

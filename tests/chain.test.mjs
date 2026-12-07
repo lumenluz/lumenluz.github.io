@@ -78,6 +78,41 @@ await test('recompensa e halving: 50 → 25 LMN a cada 210.000 blocos', async ()
   console.log(`      oferta total final: ${(total / COIN).toLocaleString('pt-BR')} LMN`);
 });
 
+await test('emissão do Scan acompanha a moeda criada, o halving e a reorganização', async () => {
+  const net = { ...NET, powLimitBits: 4, halvingInterval: 1 };
+  const options = { net, clock: () => net.genesisTime + 600 };
+  const store = memoryChainStore();
+  const chain = await new Chain(store, options).init();
+  const fork = await new Chain(memoryChainStore(), options).init();
+  const initial = chain.issuance();
+  assert.equal(initial.mined, 0);
+  assert.equal(initial.remaining, initial.cap);
+  async function blockWithReward(branch, value, tag) {
+    const address = new Uint8Array(20);
+    address[0] = tag;
+    const template = await branch.template(address, 'scan');
+    const tx = decodeTx(template.txs[0]).tx;
+    tx.outputs[0].value = value;
+    const header = { ...template.header, merkle: await merkleRoot([await txidOf(tx)]) };
+    header.time = net.genesisTime + 60 * template.height;
+    for (let nonce = 0; ; nonce++) {
+      new DataView(header.nonce.buffer).setUint32(0, nonce);
+      const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', encodeHeader(header)));
+      if (hashMeetsTarget(hash, template.target)) break;
+    }
+    const result = await branch.addBlock(encodeBlock(header, [encodeTx(tx)]));
+    assert.equal(result.status, 'aceito');
+  }
+  await blockWithReward(chain, 17 * COIN, 1);
+  assert.deepEqual(chain.issuance(), { mined: 17 * COIN, remaining: initial.cap - 50 * COIN, unclaimed: 33 * COIN, cap: initial.cap });
+  await blockWithReward(fork, 50 * COIN, 2);
+  await blockWithReward(fork, 25 * COIN, 2);
+  await chain.importBlocks(fork.allBlocks());
+  assert.equal(chain.tipHex, fork.tipHex);
+  assert.deepEqual(chain.issuance(), { mined: 75 * COIN, remaining: initial.cap - 75 * COIN, unclaimed: 0, cap: initial.cap });
+  assert.deepEqual((await new Chain(store, options).init()).issuance(), chain.issuance());
+});
+
 const A = await device('A'), B = await device('B', 7), C = await device('C', 13);
 
 await test('mineração: blocos aceitos, recompensa amadurece', async () => {
@@ -108,6 +143,7 @@ await test('pagamento com troco por pacote de som: A → B 7,5 LMN', async () =>
   const { tx } = decodeTx(bytes);
   assert.equal(tx.outputs.length, 2, 'tem troco');
   await mine(B, 1);
+  assert.equal(B.chain.issuance().mined, B.chain.height * 50 * COIN, 'taxas reaproveitadas pela coinbase não emitem moedas');
   assert.equal(B.wallet.balance(B.chain).spendable >= 7.5 * COIN, true);
 });
 

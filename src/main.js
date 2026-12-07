@@ -12,6 +12,7 @@ import { NET, fmtLMN } from './core/params.js';
 import { NostrSync } from './transport/nostr.js';
 import {networkOptIn} from './transport/net-preference.js';
 import { clearDiagnostic } from './transport/diagnostics.js';
+import { publicIssuance } from './ui/issuance.js';
 
 // Only transfers and technical inspection leave the universe.
 const HOME_ALIASES=new Set(['luz','universo','minerar','cofre','conectar']);
@@ -176,13 +177,20 @@ addEventListener('pageshow', (event) => { if (event.persisted) location.reload()
 async function boot() {
   clearDiagnostic();
   let chain;
+  const publicScan = fromHash === 'scan';
   const store = indexedDbChainStore(`lumen-${NET.id}`, { onBlocked() {
     startupStatus.textContent = 'Feche as outras abas ou janelas do LUMEN para concluir a atualização. Esta tela continua sozinha.';
   } });
-  try { chain = await new Chain(store).init(); }
+  const chainStore = publicScan ? { ...memoryChainStore(), loadBlocks: store.loadBlocks } : store;
+  try { chain = await new Chain(chainStore).init(); }
   catch (error) {
     if (location.protocol !== 'file:') throw error;
     chain = await new Chain(memoryChainStore()).init();
+  }
+  if (publicScan) {
+    document.body.classList.add('product-shell');
+    main.replaceChildren(publicIssuance(chain));
+    return;
   }
   const wallet = new KeyWallet(localKeyStore());
   for (const payment of [...(wallet.state.sent || [])].reverse()) {

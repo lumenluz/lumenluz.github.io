@@ -196,6 +196,14 @@ try{
   await p.screenshot({path:out+'/unified-wallet-'+width+'x'+height+'.png'});
   await p.getByRole('button',{name:'Fechar carteira'}).click();
  }
+ await openCommand('Scan · cadeia e confirmações');
+ await p.getByText('Sincronizar blocos',{exact:true}).click();
+ const [chainExport] = await Promise.all([
+   p.waitForEvent('download'),p.getByTitle('Exportar a cadeia inteira (arquivo)').click(),
+ ]);
+ const archive = await readFile(await chainExport.path());
+ const localIssuance = await p.getByRole('region',{name:'Emissão verificada'}).innerText();
+ await p.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
  await openCommand('Trancar');
  await p.locator('.genesis.locked').waitFor();
  await p.setViewportSize({width:390,height:844});
@@ -203,6 +211,23 @@ try{
  await p.screenshot({path:out+'/material-locked-mobile.png',fullPage:true});
  assert.deepEqual(errors,[]);
  await ctx.close();
+ const publicScan = await browser.newContext({viewport:{width:320,height:568}});
+ const publicPage = await publicScan.newPage();
+ await publicPage.goto(`${url}/#scan`);
+ await publicPage.getByRole('heading',{name:'LUMEN Scan'}).waitFor();
+ await publicPage.getByText(/só tem o bloco inicial/).waitFor();
+ const [file] = await Promise.all([
+   publicPage.waitForEvent('filechooser'), publicPage.getByRole('button',{name:'Conferir arquivo .lumen'}).click(),
+ ]);
+ await file.setFiles({name:'cadeia.lumen',mimeType:'application/octet-stream',buffer:archive});
+ await publicPage.getByRole('status').filter({hasText:/[1-9]\d* blocos novos processados/}).waitFor();
+ assert.equal(await publicPage.getByRole('region',{name:'Emissão verificada'}).innerText(), localIssuance);
+ assert.equal(await publicPage.evaluate(()=>localStorage.getItem('lumen.keys.teste-1')),null);
+ assert.ok(await publicPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'public Scan fits a small screen');
+ await publicPage.getByRole('button',{name:'Abrir carteira'}).click();
+ await publicPage.getByRole('button',{name:'acender',exact:true}).waitFor();
+ await publicScan.close();
+ console.log('✓ Public Scan verified the exported chain and reproduced its issuance without a wallet.');
  // Real browser APIs with fake physical input. No claims of air-channel/hardware testing.
  // Verify the virtual device independently of LUMEN. No mocked getUserMedia success.
  const probe=await browser.newContext({permissions:['microphone']});
