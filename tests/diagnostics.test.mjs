@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import {createDiagnosticJournal,cleanDiagnostic,packetKind} from '../src/transport/diagnostics.js';
+const m=new Map(),store={getItem:k=>m.get(k),setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)};
+const a=createDiagnosticJournal(store,{clock:()=>123,build:'1234567890abcdef'});
+a.record('packet',{kind:'payment',bytes:42,codec:'ofdm-full',pin:'123456',txid:'private',address:'private',payload:'private',message:'private'});
+assert.deepEqual(a.snapshot().events[0],{event:'packet',kind:'payment',codec:'ofdm-full',bytes:42,t:123,build:'1234567890abcdef'});
+assert.equal(cleanDiagnostic('private',{pin:'123456'}),null);
+assert.deepEqual(cleanDiagnostic('mic',{state:'untrusted secret',sampleRate:NaN,echoCancellation:false}),{event:'mic',echoCancellation:false});
+for(let i=0;i<610;i++)a.record('capture',{samples:i,rms:.1});
+assert.equal(a.snapshot().events.length,600);assert.equal(a.snapshot().dropped,11);
+const b=createDiagnosticJournal(store);assert.equal(b.snapshot().events.length,600);b.clear();assert.equal(m.size,0);
+const bad=createDiagnosticJournal({getItem(){throw Error()},setItem(){throw Error()},removeItem(){throw Error()}});bad.record('mic',{state:'active'});assert.equal(bad.snapshot().events.length,1);bad.clear();
+assert.equal(packetKind(Uint8Array.of(76,77,2,21)),'ack');
+console.log('DIAGNOSTICS: allowlist privacy, bounded history, reload, clear, storage failure, frame classification passed');
