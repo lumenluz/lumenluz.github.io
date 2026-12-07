@@ -49,8 +49,8 @@ export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, g
   let mode = ['som','luz','texto'].includes(initialMode)?initialMode:'som';
   let profile = PROFILES[initialProfile]?initialProfile:PROFILES[prefs.profile] ? prefs.profile : 'normal';
   let player = null, qr = null, wave=null, epoch=0, playing=false, startSound=null, destroyed=false, transfer=null, repairRounds=0;
-  let fast=fullTransport===true;
-  const segmented=()=>soundPacket.length>(fast?fullFrameBytes:360)||(!fast&&estimateSeconds(soundPacket.length,profile)>SOUND_MAX_SECONDS);
+  let fast=fullTransport===true, useFragments=false;
+  const segmented=()=>useFragments||soundPacket.length>(fast?fullFrameBytes:360)||(!fast&&estimateSeconds(soundPacket.length,profile)>SOUND_MAX_SECONDS);
   const duration=()=>fast?(segmented()?Math.ceil(soundPacket.length/FRAGMENT_BYTES):1)*4:segmented()?Array.from({length:Math.ceil(soundPacket.length/FRAGMENT_BYTES)},(_,i)=>estimateSeconds(Math.min(FRAGMENT_BYTES,soundPacket.length-i*FRAGMENT_BYTES)+42,profile)+.25).reduce((a,b)=>a+b,0):estimateSeconds(soundPacket.length,profile)+.25;
   const repair=async frame=>{if(destroyed||playing||!transfer||repairRounds>=maxRepairs)return false;const missing=decodeRepair(frame,transfer);if(!missing?.length)return false;repairRounds++;return startSound(missing);};
   const body = h('div', { class: 'tx-body' });
@@ -134,7 +134,7 @@ export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, g
     (v) => { mode = v; render();onMode?.(v); });
   const el = h('div', { class: 'tx'+(guided?' guided-channel':'') }, body, guided?h('details',{class:'channel-alternatives'},h('summary',{},'Outros meios'),picker):picker);
   render();
-  return { el, repair, destroy:()=>{destroyed=true;stopAll();}, startSound:()=>mode==='som'&&startSound?startSound():Promise.resolve(false), isPlaying:()=>playing, mode:()=>mode, duration, pause:stopAll, useNative:()=>{fast=false;}, selectQR:()=>{if(!destroyed)picker.querySelector('[aria-label="QR"]')?.click();} };
+  return { el, repair, destroy:()=>{destroyed=true;stopAll();}, startSound:()=>mode==='som'&&startSound?startSound():Promise.resolve(false), isPlaying:()=>playing, mode:()=>mode, duration, pause:stopAll, useNative:()=>{fast=false;}, useFragments:()=>{useFragments=true;}, selectQR:()=>{if(!destroyed)picker.querySelector('[aria-label="QR"]')?.click();} };
 }
 
 // ------------------------------------------------------------------ RECEPTOR

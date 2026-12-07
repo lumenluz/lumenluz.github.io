@@ -106,6 +106,9 @@ jobs:
           - scenario: retransmission
             shared: '0'
             loss: '1'
+          - scenario: lost-frame-recovery
+            shared: '0'
+            loss: auto
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

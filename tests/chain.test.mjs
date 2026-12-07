@@ -389,7 +389,7 @@ await test('pagamento acústico em cadeia divergente sobrevive à reabertura sem
   const payer = await device('payer'), receiver = await device('receiver', 9);
   await mine(receiver, 2);
   await mine(payer, 6);
-  const address = await receiver.wallet.newAddress();
+  const [address] = await receiver.wallet.receiveAddresses(receiver.chain, 1);
   const tx = await payer.wallet.pay(payer.chain, address, COIN, 1000);
   assert.equal((await payer.chain.addTx(tx.bytes)).status, 'aceita');
   const packet = acousticPayment(payer.chain, tx.txidHex, tx.bytes);
@@ -406,6 +406,7 @@ await test('pagamento acústico em cadeia divergente sobrevive à reabertura sem
   assert.equal(receiver.wallet.balance(receiver.chain).incoming, 0);
   assert.equal(receiver.wallet.balance(receiver.chain).spendable, 0);
   assert.equal(receiver.wallet.history(receiver.chain, 10, { includeUnverified: true })[0].validation, 'waiting');
+  assert.notDeepEqual((await receiver.wallet.receiveAddresses(receiver.chain, 1))[0], address, 'a pending payment reserves its receiving address');
   await receiver.chain.importBlocks(payer.chain.allBlocks());
   assert.ok(!receiver.chain.pendingTx.has(tx.txidHex));
   assert.ok(receiver.chain.mempool.has(tx.txidHex));

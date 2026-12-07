@@ -8,7 +8,7 @@
 
 ## Fluxo e garantias
 
-O remetente solicita conexão. O destinatário escuta até a solicitação e responde com o endereço, um localizador reduzido e uma chave efêmera de recibo. Após valor e PIN, o remetente transmite a transação assinada e eventuais dependências não confirmadas. OFDM é preferido, com tentativas limitadas e alternativa FSK. QR, texto e WAV continuam a usar o pacote com prova de blocos quando ela estiver disponível. A escuta encerra no resultado ou no cancelamento. Uma tentativa curta sem recibo pode repetir automaticamente os mesmos bytes uma vez.
+O remetente solicita conexão. O destinatário escuta até a solicitação e responde com o endereço, um localizador reduzido e uma chave efêmera de recibo. Após valor e PIN, o remetente transmite a transação assinada e eventuais dependências não confirmadas. OFDM é preferido, com tentativas limitadas e alternativa FSK. QR, texto e WAV mantêm a opção de transferir a prova de blocos. O endereço cabe em um QR estático. A escuta encerra no resultado ou no cancelamento. Uma tentativa curta sem recibo provoca um reenvio automático da mesma transação em quadros menores, que podem ser recuperados seletivamente.
 
 | Estado | Evidência |
 | --- | --- |

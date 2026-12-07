@@ -144,6 +144,10 @@ export class KeyWallet {
   async receiveAddresses(chain, n = 2) {
     const seen = new Set([...chain.utxo.values()].map((u) => u.addrHex));
     for (const m of chain.mempool.values()) for (const o of m.tx.outputs) seen.add(toHex(o.addr));
+    for (const { bytes } of chain.savedPayments.values()) {
+      try { for (const o of decodeTx(bytes).tx.outputs) seen.add(toHex(o.addr)); }
+      catch { /* registro local ilegível */ }
+    }
     const fresh = this.state.receive.filter((h) => !seen.has(h) && !this.state.keys[h]?.used);
     while (fresh.length < n) fresh.push(toHex(await this.newAddress('receber')));
     if (fresh.join() !== this.state.receive.join()) { this.state.receive = fresh; this.save(); }
@@ -239,7 +243,8 @@ export class KeyWallet {
     if (includeUnverified) {
       for (const row of [...chain.savedPayments.values()].reverse()) {
         if (chain.txLoc.has(row.hex) || chain.mempool.has(row.hex)) continue;
-        const { tx } = decodeTx(row.bytes);
+        let tx;
+        try { ({ tx } = decodeTx(row.bytes)); } catch { continue; }
         const value = tx.outputs.filter(o => this.isMine(toHex(o.addr))).reduce((sum, o) => sum + o.value, 0);
         if (value > 0) out.push({ txid: row.hex, value, kind: 'recebido', height: null,
           validation: chain.pendingTx.has(row.hex) ? 'waiting' : 'rejected' });

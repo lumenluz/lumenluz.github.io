@@ -392,14 +392,15 @@ export function sendTab(ctx, refresh, cleanup) {
       if (ended || closed || arrived) return;
       stage.show('listen', 'Aguardando resposta', amount, ackRx.el);
       clearTimeout(waitTimer);
-      const short = session && fast && soundPacket.length <= OFDM_FRAME_BYTES;
+      const short = session && fast && tx.duration() <= 4;
       waitTimer = setTimeout(() => {
         if (short && !autoRetried) {
           autoRetried = true;
           endMedia();
+          tx.useFragments();
           void start();
         } else failure('Nenhum recibo chegou. Você pode reenviar o mesmo pagamento.');
-      }, short ? 8000 : 70000);
+      }, short ? 8000 : session && fast ? 25000 : 70000);
     };
     tx=makeTransmitter(packet,{filename:'lumen-pagamento',guided:true,initialMode:origin==='luz'?'luz':origin==='texto'?'texto':'som',initialProfile:'rapido',fullTransport:fast,maxRepairs:2,soundPacket,fullFrameBytes:session?OFDM_FRAME_BYTES:360,onRequestSound:()=>void start(allowLong),
       onState:event=>{if(ended||closed||arrived)return;if(event==='sending'){clearTimeout(waitTimer);stage.show('send','Enviando pagamento',amount,tx.el);}if(event==='sent')wait();if(event==='interrupted')failure('O som foi interrompido.');},
@@ -639,7 +640,10 @@ export function receiveTab(ctx, refresh, cleanup) {
     stage.mount(panel);stage.show('manual','Receber','',panel);stage.extra.append(changeChannel(chooseReceive));
     const addrs=await wallet.receiveAddresses(chain,1);if(!live())return;
     const text=await addressToText(addrs[0]);if(!live())return;
-    codeTx=makeTransmitter(encodeReceiveCode(addrs,paymentLocator(chain)),{filename:'lumen-endereco',guided:true,initialMode:mode==='cam'?'luz':mode==='file'?'som':'texto'});
+    const locator = paymentLocator(chain);
+    // O código ocupa 26 + 8 bytes por hash, com até 110 bytes por quadro QR.
+    if (mode === 'cam' && locator.length > 10) locator.splice(2, 1);
+    codeTx=makeTransmitter(encodeReceiveCode(addrs,locator),{filename:'lumen-endereco',guided:true,initialMode:mode==='cam'?'luz':mode==='file'?'som':'texto'});
     const code=codeTx.el;code.querySelector('.channel-alternatives')?.remove();
     const scan=h('button',{class:'material-command channel-shortcut',title:mode==='cam'?'Ler pagamento por QR':mode==='file'?'Ler gravação':'Colar pagamento','aria-label':mode==='cam'?'Ler pagamento por QR':mode==='file'?'Ler gravação':'Colar pagamento'},materialIcon(mode==='cam'?'camera':mode==='file'?'file':'text',32));
     scan.onclick=()=>{

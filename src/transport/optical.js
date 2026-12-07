@@ -33,8 +33,9 @@ export class FrameAssembler {
     if (typeof text !== 'string' || !text.startsWith('LQ:')) return false;
     let raw;
     try { raw = fromBase64(text.slice(3)); } catch { return false; }
-    if (raw.length < 7) return false;
+    if (raw.length < 7 || raw.length > 6 + CHUNK_BYTES) return false;
     const idx = raw[0], total = raw[1], crc = readU32be(raw, 2);
+    if (idx >= total) return false;
     if (crc === this.done) return true; // já recebido: o carrossel continua girando, a tela não volta a contar
     if (crc !== this.crc) { this.reset(); this.crc = crc; this.total = total; }
     if (!this.parts.has(idx)) this.parts.set(idx, raw.slice(6));
@@ -74,6 +75,10 @@ export function animateQR(canvas, packet, { fps = 5, onFrame } = {}) {
   let i = 0;
   const show = () => { drawQR(canvas, frames[i], Math.min(520, canvas.parentElement?.clientWidth || 360)); onFrame?.(i, frames.length); i = (i + 1) % frames.length; };
   show();
+  if (frames.length === 1) {
+    addEventListener('resize', show);
+    return { frames: 1, stop: () => removeEventListener('resize', show) };
+  }
   const id = setInterval(show, 1000 / fps);
   return { frames: frames.length, stop: () => clearInterval(id) };
 }
