@@ -95,23 +95,42 @@ try{
  await p.setViewportSize({width:1902,height:857});
  await assertScene('first-entry-desktop-no-resize');
  assert.equal(await p.locator('.universe-canvas').getAttribute('data-visual-blocks'),'0','idle scene must contain no blocks');
- assert.equal(await p.locator('.universe-marker:visible').count(),0);
  assert.equal(await p.locator('.universe-live .product-command-menu').evaluate(e=>e.open),false);
- assert.match(await p.locator('.universe-eyebrow').innerText(),/SALDO DISPONÍVEL/);
+ assert.equal(await p.getByText('Saldo disponível',{exact:true}).count(),0);
+ assert.equal(await p.getByText('Guardar minhas palavras',{exact:true}).count(),0);
+ assert.equal(await p.locator('[aria-label="Explorar universo"], [aria-label="Aproximar"], [aria-label="Afastar"]').count(),0);
  const assertIconHome=async()=>{
    const order=await p.locator('.universe-dock button').evaluateAll(es=>es.map(e=>({label:e.getAttribute('aria-label'),text:e.innerText,rect:e.getBoundingClientRect().toJSON()})));
    assert.deepEqual(order.map(e=>e.label),['Transferir','Receber']);
    assert.ok(order.every(e=>!e.text.trim()&&e.rect.width>=44&&e.rect.height>=44),'large icon-only primary actions');
    assert.ok(order[0].rect.x<order[1].rect.x&&Math.abs(order[0].rect.y-order[1].rect.y)<2&&order[1].rect.x-order[0].rect.x-order[0].rect.width>=14,'separate matte arrow keys');
    assert.equal(await p.locator('.analog-key .analog-cap').count(),0,'no enclosing key cap');
-   const center=await p.locator('.main-mine').boundingBox();assert.ok(center.width>=44&&center.height>=44&&center.y+center.height<order[0].rect.y,'mining target in scene center, outside dock');
-   assert.equal(await p.locator('.universe-dock .main-mine').count(),0);
-   const wallet=await p.locator('.universe-top .universe-back').boundingBox();
-   assert.ok(wallet.x>await p.evaluate(()=>innerWidth/2)&&wallet.y<100&&wallet.width>=44,'wallet at top right');
-   assert.equal(await p.locator('.universe-stat-panel:visible,.universe-controls:visible').count(),0,'diagnostics collapsed');
+   const keys=await p.locator('.universe-tools .material-command').evaluateAll(es=>es.map(e=>{
+     const rect=e.getBoundingClientRect();
+     return {label:e.getAttribute('aria-label'), text:e.innerText, rect:rect.toJSON(),
+       hit:e.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2))};
+   }));
+   assert.deepEqual(keys.map(key=>key.label),['Carteira','Internet do LUMEN','Operações','Estação de rádio','Mineração']);
+   const width=await p.evaluate(()=>innerWidth);
+   assert.ok(keys.every(({rect,text,hit})=>rect.x>width/2&&rect.width>=44&&rect.height>=44&&!text.trim()&&hit),'right-hand controls are independent and tappable');
+   assert.ok(keys.every(({rect},i)=>rect.x===keys[0].rect.x&&(!i||rect.y>keys[i-1].rect.bottom)),'single right column');
  };
- const explore=async()=>{const el=p.locator('.universe-exploration');if(!await el.evaluate(e=>e.open))await el.locator('summary').click();};
- const hideExplore=async()=>{const el=p.locator('.universe-exploration');if(await el.evaluate(e=>e.open))await el.locator('summary').click();};
+ const menu=p.locator('.universe-tools .product-command-menu');
+ const menuTrigger=menu.locator(':scope > summary');
+ const openLocalBlocks=async()=>{
+   await menuTrigger.click();
+   await menu.getByText('Blocos locais',{exact:true}).click();
+   await p.locator('.universe-list button').first().waitFor();
+ };
+ const assertIssuanceFits=async page=>{
+   const amounts=page.locator('.issuance .stats b');
+   assert.equal(await amounts.count(),3);
+   assert.ok(await amounts.evaluateAll(items=>items.every(item=>{
+     const range=document.createRange();range.selectNodeContents(item);
+     const rects=range.getClientRects(), row=item.parentElement.getBoundingClientRect();
+     return rects.length===1&&rects[0].left>=row.left&&rects[0].right<=row.right;
+   })),'precise amounts must fit each row');
+ };
  await assertIconHome();
  await p.locator('.universe-dock').getByRole('button',{name:'Transferir',exact:true}).click();
  await p.locator('.product-send .channel-choice').waitFor();
@@ -121,33 +140,42 @@ try{
  await p.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
  await p.locator('.universe-live').waitFor();
 
- await explore();
- await p.getByRole('button',{name:'Blocos',exact:true}).click();
+ await openLocalBlocks();
  await p.locator('.universe-list button').first().click();
  assert.match(await p.locator('.universe-detail').innerText(),/Bloco #0/);
  assert.match(await p.locator('.universe-detail').innerText(),/Validado na cadeia local/);
  await p.getByRole('button',{name:'Fechar detalhes'}).click();
- await p.getByRole('button',{name:'Blocos',exact:true}).click();
- await hideExplore();
- for(const [width,height] of [[320,568],[390,844],[844,390],[1440,900]]){
+ for(const [width,height] of [[320,568],[390,844],[844,390],[1042,852],[1440,900]]){
   await p.setViewportSize({width,height});await p.waitForTimeout(180);
   const box=await p.locator('.universe-canvas').boundingBox();
   assert.ok(Math.abs(box.x)<1&&Math.abs(box.y)<1&&Math.abs(box.width-width)<1&&Math.abs(box.height-height)<1,'canvas must fill viewport');
   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'horizontal overflow');
   await assertIconHome();
   await assertScene(width+'x'+height);
-  await p.locator('.universe-live .product-command-menu summary').click();
+  await menuTrigger.click();
   await p.locator('.universe-live .product-command').getByText('Scan · cadeia e confirmações',{exact:true}).waitFor({state:'visible'});
   await p.screenshot({path:out+'/universe-commands-'+width+'x'+height+'.png'});
   await p.keyboard.press('Escape');
   assert.equal(await p.locator('.universe-live .product-command-menu').evaluate(e=>e.open),false);
  }
  await p.setViewportSize({width:390,height:844});
- await explore();
- for(let i=0;i<15;i++)await p.getByRole('button',{name:'Aproximar'}).click();
- await p.waitForFunction(()=>document.querySelector('.universe-scale').textContent.includes('Profundidade'),{},{timeout:5000});
- await p.getByRole('button',{name:'Centralizar'}).click();
- await p.waitForFunction(()=>document.querySelector('.universe-scale').textContent==='Escala cósmica');
+ const canvas=p.locator('.universe-canvas');
+ await p.mouse.move(180,430);
+ for(let i=0;i<3;i++)await p.mouse.wheel(0,-650);
+ await p.waitForFunction(()=>Number(document.querySelector('.universe-canvas').dataset.depth)>0);
+ await canvas.press('Home');
+ await p.waitForFunction(()=>document.querySelector('.universe-canvas').dataset.depth==='0');
+ const touch=await ctx.newCDPSession(p);
+ const fingers=(left,right)=>[{x:left,y:420,id:1},{x:right,y:420,id:2}];
+ await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:fingers(170,198)});
+ await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:fingers(115,255)});
+ await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:fingers(56,313)});
+ await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+ await touch.detach();
+ await p.waitForFunction(()=>Number(document.querySelector('.universe-canvas').dataset.depth)>0);
+ await canvas.press('Home');
+ await p.waitForFunction(()=>document.querySelector('.universe-canvas').dataset.depth==='0');
+ assert.equal(await p.getByRole('button',{name:'Mineração'}).getAttribute('aria-pressed'),'false','gesture does not start mining');
  // Wallet and mining are transformations of the same canvas, including in offline mode.
  await ctx.setOffline(true);
  await p.evaluate(()=>{window.qaCanvas=document.querySelector('.universe-canvas');});
@@ -155,7 +183,7 @@ try{
  await p.locator('.universe-wallet').waitFor();
  assert.ok(await p.evaluate(()=>window.qaCanvas===document.querySelector('.universe-canvas')),'wallet must not remount the universe');
  assert.equal(await p.locator('.phrase').textContent(),'','secret must not exist in the DOM before PIN');
- await p.getByRole('button',{name:'Mostrar frase secreta'}).click();
+ await p.getByRole('region',{name:'Minha carteira'}).getByRole('button',{name:'Guardar minhas palavras'}).click();
  await p.locator('.pin-sheet').waitFor();
  for(const digit of '123456')await p.locator('.pin-sheet').getByRole('button',{name:digit,exact:true}).click();
  await p.locator('.phrase:not(.blur)').waitFor();
@@ -163,52 +191,65 @@ try{
  // Never record the secret phrase in screenshot artifacts.
  await p.getByRole('button',{name:'Anotei no papel'}).click();
  assert.equal(await p.locator('.phrase').textContent(),'');
+ await p.getByRole('button',{name:'Frase secreta',exact:true}).waitFor();
  await p.screenshot({path:out+'/wallet-integrated.png'});
  await p.getByRole('button',{name:'Fechar carteira'}).click();
  assert.equal(await p.locator('.phrase').count(),0,'secret panel must be destroyed');
  assert.ok(await p.evaluate(()=>window.qaCanvas===document.querySelector('.universe-canvas')));
  await assertScene('offline-reentry-no-resize');
- await explore();await p.getByRole('button',{name:'Blocos',exact:true}).click();
- assert.match(await p.locator('.universe-list').innerText(),/#0/);
- await p.getByRole('button',{name:'Blocos',exact:true}).click();await hideExplore();
- const minePoint=async()=>{const r=await p.locator('.main-mine').boundingBox();return {x:r.x+r.width/2,y:r.y+r.height/2};};
- let center=await minePoint();await p.mouse.move(center.x,center.y);await p.mouse.down();await p.mouse.move(center.x+44,center.y+12,{steps:6});await p.mouse.up();
- assert.equal(await p.locator('.main-mine').getAttribute('aria-pressed'),'false','drag across center must not mine');
- await p.mouse.move(center.x,center.y);await p.mouse.down();await p.waitForFunction(()=>document.querySelector('.universe-live')?.classList.contains('mining-contact'));await p.mouse.up();
+ const mine=p.getByRole('button',{name:'Mineração'});
+ await p.mouse.click(180,430);
+ assert.equal(await mine.getAttribute('aria-pressed'),'false','the center is only the scene');
+ await mine.click();
  await p.waitForFunction(()=>document.querySelector('.main-mine')?.getAttribute('aria-pressed')==='true');
  await p.waitForFunction(()=>document.querySelector('.universe-live')?.classList.contains('mining-active'),{},{timeout:20000});
  await p.waitForFunction(()=>document.querySelector('.universe-mine-state')?.textContent.includes('Minerando'),{},{timeout:20000});
  assert.ok(await p.locator('.universe-canvas').evaluate(canvas=>Number(canvas.dataset.visualBlocks)<=Number(canvas.dataset.chainHeight)),'only accepted blocks have cube geometry');
  await p.screenshot({path:out+'/candidate-forming.png'});
- await p.waitForFunction(()=>{const el=document.querySelector('.universe-footer');return !!el&&Array.from(el.querySelectorAll('strong')).some(e=>/^#([3-9]|[1-9][0-9]+)$/.test(e.textContent.replace(/\./g,'')));},{},{timeout:90000});
+ await p.waitForFunction(()=>Number(document.querySelector('.universe-canvas')?.dataset.chainHeight)>=3,{},{timeout:90000});
  assert.ok(await p.locator('.universe-canvas').evaluate(canvas=>Number(canvas.dataset.visualBlocks)<=Number(canvas.dataset.chainHeight)));
  assert.ok(await p.evaluate(()=>window.qaCanvas===document.querySelector('.universe-canvas')),'mining must not remount the universe');
- await explore();await p.getByRole('button',{name:'Blocos',exact:true}).click();
+ await p.evaluate(()=>{
+   const original=CanvasRenderingContext2D.prototype.drawImage;
+   window.cubeDraws={count:0,right:0};
+   CanvasRenderingContext2D.prototype.drawImage=function(image,...bounds){
+     if(this.canvas.classList.contains('universe-canvas')&&image instanceof HTMLCanvasElement&&bounds.length===4){
+       window.cubeDraws.count++;
+       window.cubeDraws.right=Math.max(window.cubeDraws.right,bounds[0]+bounds[2]);
+     }
+     return original.call(this,image,...bounds);
+   };
+ });
+ await p.waitForFunction(()=>window.cubeDraws.count>5);
+ await p.mouse.move(172,410);await p.mouse.down();await p.mouse.move(303,410,{steps:8});await p.mouse.up();
+ await openLocalBlocks();
  assert.ok(await p.locator('.universe-list button').count()>=4);
- await p.getByRole('button',{name:'Blocos',exact:true}).click();await hideExplore();
+ const panel=menu.locator('.product-command-panel');
+ assert.equal(await panel.evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(21, 23, 27)','cubes cannot show through the open menu');
+ assert.ok(await p.evaluate(()=>window.cubeDraws.right<document.querySelector('.universe-tools').getBoundingClientRect().left),'animated cubes stay out of the control column after dragging');
+ await p.keyboard.press('Escape');
+ await canvas.press('Home');
  await p.setViewportSize({width:1440,height:900});await assertScene('live-mining-desktop');
  await p.setViewportSize({width:390,height:844});await assertScene('live-mining-mobile');
- center=await minePoint();await p.mouse.click(center.x,center.y);
+ await mine.press('Space');
  await p.waitForFunction(()=>document.querySelector('.main-mine')?.getAttribute('aria-pressed')==='false');
- await p.mouse.move(5,Math.round((await p.viewportSize()).height/2));await p.waitForFunction(()=>Number(getComputedStyle(document.querySelector('.main-mine')).opacity)<.01);
  assert.equal(await p.locator('.universe-live.mining-active').count(),0);
  await p.waitForFunction(()=>document.querySelector('.universe-canvas')?.dataset.visualBlocks==='0');
- assert.equal(await p.locator('.universe-marker:visible').count(),0);
  await p.screenshot({path:out+'/universe-after-mining-no-blocks.png'});
  assert.equal(await p.locator('.screen.mine,.screen.home,.product-dock:visible').count(),0,'duplicate screens absent');
  const openCommand=async label=>{
-  const menu=p.locator('.product-command-menu');
   assert.equal(await menu.evaluate(e=>e.open),false);
-  await menu.locator('summary').click();
+  await menuTrigger.click();
   await menu.locator('.product-command').getByText(label,{exact:true}).click();
  };
- for(const [width,height] of [[320,568],[390,844],[844,390],[1440,900]]){
+ for(const [width,height] of [[320,568],[390,844],[844,390],[1042,852],[1440,900]]){
   await p.setViewportSize({width,height});
   for(const [tile,selector] of [['Transferir','.product-send'],['Receber','.product-receive'],['Scan · cadeia e confirmações','.screen.chain']]){
    if(tile.startsWith('Scan'))await openCommand(tile);else await p.locator('.universe-dock').getByRole('button',{name:tile,exact:true}).click();
    await p.locator(selector).waitFor();
    if(tile==='Receber'||tile==='Transferir'){await p.locator('.channel-choice').waitFor();assert.equal(await p.locator('.channel-choice button').count(),5);assert.equal(await p.locator('.channel-choice').innerText(),'');}
    if(tile.startsWith('Scan')){
+    await assertIssuanceFits(p);
     await p.locator('.scan-history>summary').click();
     assert.match(await p.locator('.product-confirmations').innerText(),/Ainda não há transferências/);
     await p.locator('.scan-history>summary').click();
@@ -255,11 +296,10 @@ try{
  await publicPage.getByRole('status').filter({hasText:/[1-9]\d* blocos novos processados/}).waitFor();
  assert.equal(await publicPage.getByRole('region',{name:'Emissão verificada'}).innerText(), localIssuance);
  assert.equal(await publicPage.getByRole('region',{name:'Emissão verificada'}).getAttribute('data-block-count'), localBlocks);
- assert.ok(await publicPage.locator('.issuance .stats b').evaluateAll(amounts=>amounts.every(amount=>{
-   const text = document.createRange();
-   text.selectNodeContents(amount);
-   return text.getClientRects().length === 1;
- })), 'precise amounts must fit on one line in the small-screen Scan');
+ await assertIssuanceFits(publicPage);
+ await publicPage.setViewportSize({width:1042,height:852});
+ await assertIssuanceFits(publicPage);
+ await publicPage.setViewportSize({width:320,height:568});
  assert.equal(await publicPage.evaluate(()=>localStorage.getItem('lumen.keys.teste-1')),null);
  assert.ok(await publicPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'public Scan fits a small screen');
  await publicPage.getByRole('button',{name:'Abrir carteira'}).click();
@@ -352,5 +392,5 @@ try{
  await audio.close();
  console.log('✓ Browser media: decoded stable QR, legacy audio, and microphone and camera release.');
  console.log('✓ Radio: explicit capture and release, WAV decoding, verified local tip and antenna on the home screen.');
- console.log('✓ Compiled app: fresh wallet, PIN, real local genesis, full viewport at four sizes, deep zoom, return to wallet, offline navigation');
+ console.log('✓ Compiled app: wallet recovery with PIN, right-hand controls, wheel and pinch zoom, safe cube animation, offline navigation');
 }finally{clearTimeout(deadline);await browser.close();await new Promise(r=>server.close(r));}

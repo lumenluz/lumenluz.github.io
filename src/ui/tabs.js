@@ -194,12 +194,13 @@ export function vaultTab(ctx, refresh, cleanup=new Set()) {
   const {wallet}=ctx;if(!wallet.ready)return needWallet();
   let closed=false,shown=false;const phrase=h('div',{class:'phrase blur',hidden:true});
   const hide=()=>{shown=false;phrase.replaceChildren();phrase.hidden=true;phrase.classList.add('blur');reveal.hidden=false;done.hidden=true;};
-  const reveal=h('button',{class:'material-command wallet-key-action','aria-label':'Mostrar frase secreta',title:'Mostrar frase secreta',onclick:async()=>{
+  const revealLabel=h('span',{},wallet.state.backedUp?'Frase secreta':'Guardar minhas palavras');
+  const reveal=h('button',{class:'material-command wallet-key-action',title:'Mostrar frase secreta',onclick:async()=>{
     if(closed||!(await askPin(wallet,'senha para mostrar as palavras',cleanup))||closed||wallet.locked)return;
     phrase.replaceChildren(...(wallet.phrase||'').split(' ').filter(Boolean).map((w,i)=>h('span',{},h('i',{},i+1),w)));
     shown=true;phrase.hidden=false;phrase.classList.remove('blur');reveal.hidden=true;done.hidden=false;
-  }},materialIcon('shield',26),h('span',{},'Frase secreta'));
-  const done=h('button',{class:'cta',hidden:true,onclick:()=>{if(!shown)return;wallet.state.backedUp=true;wallet.save();hide();toast('Frase guardada','ok');}},'Anotei no papel');
+  }},materialIcon('shield',26),revealLabel);
+  const done=h('button',{class:'cta',hidden:true,onclick:()=>{if(!shown)return;wallet.state.backedUp=true;wallet.save();revealLabel.textContent='Frase secreta';hide();toast('Frase guardada','ok');}},'Anotei no papel');
   const more=h('details',{class:'wallet-advanced'},h('summary',{'aria-label':'Opções de segurança',title:'Opções de segurança'},materialIcon('menu',22)),
     h('div',{class:'row center wrap'},
       h('button',{class:'icon-btn',title:'Copiar frase',onclick:async()=>{if(!closed&&await askPin(wallet,'senha para copiar as palavras',cleanup)&&!closed&&!wallet.locked)copyText(wallet.phrase||'');}},svgIcon('copy',18)),

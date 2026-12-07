@@ -56,7 +56,7 @@ try{
  }
  // Independent real wallet states. No balance injected, no direct decoder call.
  {const r=await a.p.locator('.main-mine').boundingBox();await a.p.mouse.click(r.x+r.width/2,r.y+r.height/2);}
- await a.p.waitForFunction(()=>{const e=document.querySelector('.universe-footer');return e&&Array.from(e.querySelectorAll('strong')).some(x=>/^#(1[1-9]|[2-9][0-9]|[1-9][0-9]{2,})$/.test(x.textContent.replace(/\./g,'')));},{},{timeout:150000});
+ await a.p.waitForFunction(()=>Number(document.querySelector('.universe-canvas')?.dataset.chainHeight)>=11,{},{timeout:150000});
  {const r=await a.p.locator('.main-mine').boundingBox();await a.p.mouse.click(r.x+r.width/2,r.y+r.height/2);}
  await a.p.waitForFunction(()=>document.querySelector('.main-mine')?.getAttribute('aria-pressed')==='false');
  if (quick) {
@@ -70,7 +70,7 @@ try{
      await b.p.goto(url+'/#cadeia');
      await b.p.reload();
      for(const digit of '123456')await b.p.getByRole('button',{name:digit,exact:true}).click();
-     await b.p.locator('.product-command-menu summary').click();
+     await b.p.locator('.product-command-menu > summary').click();
      await b.p.locator('.product-command').getByText('Scan · cadeia e confirmações',{exact:true}).click();
      if (!quickShared) {
        await b.p.locator('.scan-history>summary').click();
