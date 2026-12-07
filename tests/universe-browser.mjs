@@ -39,6 +39,8 @@ try{
  await p.locator('.universe-live').waitFor({timeout:10000});
  await p.getByText('Rede de teste · LMN sem valor',{exact:true}).waitFor();
  assert.deepEqual(await p.evaluate(()=>[localStorage.getItem('lumen.net.v'),localStorage.getItem('lumen.net.on')]),['3','0']);
+ assert.equal(await p.getByRole('switch',{name:'Internet do LUMEN'}).getAttribute('aria-checked'),'false');
+ assert.equal(await p.getByRole('button',{name:'Enviar o aplicativo LUMEN'}).count(),1);
  assert.deepEqual(sockets,[],'fresh wallet must not contact external relays');assert.deepEqual(external,[],'fresh wallet must not request external resources');
  // Regression: check the FIRST entry at the user's desktop size, before any resize.
  // Inspect the backing buffer and rendered pixels, not just the CSS rectangle.

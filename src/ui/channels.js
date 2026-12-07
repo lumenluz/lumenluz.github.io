@@ -134,7 +134,7 @@ export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, g
     (v) => { mode = v; render();onMode?.(v); });
   const el = h('div', { class: 'tx'+(guided?' guided-channel':'') }, body, guided?h('details',{class:'channel-alternatives'},h('summary',{},'Outros meios'),picker):picker);
   render();
-  return { el, repair, destroy:()=>{destroyed=true;stopAll();}, startSound:()=>mode==='som'&&startSound?startSound():Promise.resolve(false), isPlaying:()=>playing, mode:()=>mode, duration, pause:stopAll, useNative:()=>{fast=false;}, selectQR:()=>{if(!destroyed)picker.querySelector('[aria-label="QR"]')?.click();} };
+  return { el, repair, destroy:()=>{destroyed=true;stopAll();}, startSound:()=>mode==='som'&&startSound?startSound():Promise.resolve(false), isPlaying:()=>playing, mode:()=>mode, duration, pause:()=>{stopAll();body.querySelector('.emit')?.classList.remove('live');}, resumeVisual:()=>{if(!destroyed&&mode==='luz')render();}, useNative:()=>{fast=false;}, selectQR:()=>{if(!destroyed)picker.querySelector('[aria-label="QR"]')?.click();} };
 }
 
 // ------------------------------------------------------------------ RECEPTOR
@@ -143,7 +143,7 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
   let mode = ['mic','cam','file','text'].includes(initialMode)?initialMode:'mic';
   let profile = PROFILES[prefs.profile] ? prefs.profile : 'normal',repairProfile=profile;
   const fragments=new FragmentReceiver();let repairTimer=null,repairPlayer=null,repairCount=0,destroyed=false,queue=Promise.resolve(),starting=null;
-  let mic = null, cam = null, spectrum = null, startListening=null, generation=0;
+  let mic = null, cam = null, spectrum = null, startListening=null, resumeCamera=null, opticalAssembler=null, generation=0;
   let measured={rms:0,toneFraction:0,samples:0,sampleRate:0},lastTone=0;
   const body = h('div', { class: 'rx-body' });
   const status = h('div', { class: 'status' });
@@ -237,6 +237,7 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
           onProgress: (n, t) => { setProg(n / t); setStatus(`${n} / ${t}`, 'live'); },
           onPacket: (bytes) => { setProg(1); setStatus('recebido por luz · completo', 'ok'); deliver(bytes, 'luz'); },
         });
+        if(opticalAssembler)candidate.assembler=opticalAssembler;else opticalAssembler=candidate.assembler;
         try { await candidate.start(devId); } catch { if(destroyed||token!==generation||cam!==candidate){candidate.stop();return;}await candidate.start(); } // câmera salva sumiu: volta ao padrão
         if(destroyed||token!==generation||cam!==candidate){candidate.stop();return;}
         btn.classList.add('live');
@@ -244,6 +245,7 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
         swap.style.display = (await CameraReceiver.cameras()).length > 1 ? '' : 'none';
       } catch (e) { candidate?.stop();if(token===generation&&cam===candidate){cam = null; btn.classList.remove('live'); setStatus(`toque para ligar a câmera · ${e.message}`, 'warn');} }
     };
+    resumeCamera=()=>{if(!destroyed&&!cam)void btn.onclick();};
     // Liga sozinha (um toque a menos). Se o navegador exigir toque, o botão continua ali.
     requestAnimationFrame(() => { if (!destroyed&&video.isConnected && !cam) btn.click(); });
     return h('div', {}, h('div', { class: 'cam-wrap' }, video, h('div', { class: 'cam-frame' }), btn), h('div', { class: 'row center' }, swap));
@@ -297,5 +299,5 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
   const diagnostic=h('details',{class:'audio-diagnostic',ontoggle:()=>{if(diagnostic.open)refreshDiagnostic();}},h('summary',{},'Diagnóstico de áudio'),reading,h('button',{class:'link',onclick:refreshDiagnostic},'Atualizar leitura'),h('button',{class:'link',onclick:()=>downloadBlob(new Blob([JSON.stringify({reading:snapshot(),journal:diagnosticSnapshot()},null,2)],{type:'application/json'}),'lumen-diagnostico.json')},'Exportar diagnóstico'));
   const el = h('div', { class: 'rx'+(guided?' guided-channel':'') }, body, bar, status, hidePicker?diagnostic:guided?h('details',{class:'channel-alternatives'},h('summary',{},'Outros meios'),picker,diagnostic):picker);
   render();
-  return { el, destroy:()=>{destroyed=true;stopAll();}, startListening:()=>mode==='mic'&&startListening?startListening():Promise.resolve(false), isListening:()=>!!mic?.running,pause:()=>{stopAll();body.querySelector('.listen')?.classList.remove('live');},selectFile:()=>{if(!destroyed)picker.querySelector('[aria-label="Gravação"]')?.click();},quality:()=>({...measured,toneFraction:performance.now()-lastTone<2500?measured.toneFraction:0}) };
+  return { el, destroy:()=>{destroyed=true;stopAll();}, startListening:()=>mode==='mic'&&startListening?startListening():Promise.resolve(false), isListening:()=>!!mic?.running,resume:()=>{if(mode==='mic')return startListening?.();if(mode==='cam')resumeCamera?.();},pause:()=>{stopAll();body.querySelector('.listen')?.classList.remove('live');},selectFile:()=>{if(!destroyed)picker.querySelector('[aria-label="Gravação"]')?.click();},quality:()=>({...measured,toneFraction:performance.now()-lastTone<2500?measured.toneFraction:0}) };
 }

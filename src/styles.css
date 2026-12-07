@@ -895,3 +895,25 @@ body.single-return .top .net{font-size:10px}
 
 /* Outbound PCM shares the receiver's quiet spectrum language. */
 .product-shell .emission-panel,.emission-panel{position:relative;width:100%;max-width:390px;display:grid;place-items:center;background:transparent;border:0;border-radius:0;box-shadow:none;animation:none;height:clamp(132px,26vh,224px);overflow:hidden}.emission-panel .emission-wave{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.emission-panel .emission-glyph,.emission-panel .emit{position:relative;z-index:1}.product-shell .emission-panel .emit{width:94px;height:94px}.product-shell .emission-panel .emit-core{width:66px;height:66px}.emission-glyph{display:grid;place-items:center;width:76px;height:76px;border-radius:50%;background:radial-gradient(circle at 35% 25%,#4b4b42,#161a1c 78%);box-shadow:inset 0 1px #c6bfa43b,0 5px 20px #0005}.conversation-flow[data-phase=choice] .tx-sound .emit{pointer-events:none;opacity:.45}
+
+/* Accessible home shortcuts and logical transfer sessions; keep the full-bleed cosmos. */
+.universe-access{display:grid;justify-items:end;gap:5px;pointer-events:auto}
+.home-net-control,.home-share-control{display:flex;align-items:center;gap:7px;min-height:44px;padding:5px 9px;border:1px solid #b6aa8629;border-radius:12px;background:#191c20dd;color:#e0d7c6;font:500 11px var(--sans);white-space:nowrap;cursor:pointer}
+.home-net-control .material-glyph,.home-share-control .material-glyph{display:flex}
+.home-net-switch{width:27px;height:16px;display:flex;align-items:center;padding:2px;border-radius:10px;background:#3e4245}
+.home-net-switch i{height:12px;width:12px;border-radius:50%;background:#b8b7ad;transition:transform .18s}
+.home-net-control[aria-checked=true] .home-net-switch{background:#426b59}.home-net-control[aria-checked=true] .home-net-switch i{transform:translateX(11px);background:#e3e9d9}
+.payment-directions{width:min(100%,390px);display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;background:#14171bc9;border:1px solid #a79b7e29;border-radius:14px}
+.payment-direction{min-height:44px;display:flex;align-items:center;justify-content:center;gap:7px;border-radius:10px;color:#b2b2aa;background:transparent;border:0;font:500 13px var(--sans)}
+.payment-direction[aria-pressed=true]{background:#373630;color:#e7dec9;box-shadow:inset 0 1px #c0b49832}
+.payment-stage-track{width:min(100%,390px);display:flex;justify-content:space-between;gap:5px;color:#888c8b;font:400 10px var(--sans)}
+.payment-stage-track[hidden]{display:none}.payment-stage-track span{flex:1;display:grid;gap:6px;text-align:center;justify-items:center}.payment-stage-track i{width:100%;height:3px;background:#454849;border-radius:3px}.payment-stage-track [data-step=done] i{background:#608875}.payment-stage-track [data-step=active] i{background:#c6b79a}.payment-stage-track [data-step=active]{color:#e3d7be}
+.transfer-notice{display:grid;gap:6px;top:max(190px,calc(env(safe-area-inset-top) + 178px));max-width:min(430px,calc(100vw - 24px))}
+.transfer-notice-row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.transfer-notice-row>span{flex:1;min-width:140px}.transfer-notice-row .link{min-height:44px}
+.record-success .record-mark{position:relative;animation:lumen-arrive .7s cubic-bezier(.2,.8,.2,1) both;box-shadow:inset 0 1px #ddd5b65e,0 0 30px #74917c33}
+.record-success .record-mark:after{content:'';position:absolute;inset:-6px;border:1px solid #97b6a0;border-radius:50%;animation:lumen-halo 1.3s ease-out both;pointer-events:none}
+@keyframes lumen-arrive{from{opacity:.2;transform:scale(.76)}to{opacity:1;transform:scale(1)}}
+@keyframes lumen-halo{from{opacity:.8;transform:scale(.88)}to{opacity:0;transform:scale(1.55)}}
+@media(prefers-reduced-motion:reduce){.record-success .record-mark,.record-success .record-mark:after{animation:none}.record-success .record-mark:after{opacity:0}.home-net-switch i{transition:none}}
+@media(max-width:359px){.home-net-control,.home-share-control{font-size:10px;padding:4px 6px;gap:4px}}
+@media(max-height:480px) and (orientation:landscape){.universe-access{display:flex}.transfer-notice{top:112px}.conversation-flow{gap:9px}}

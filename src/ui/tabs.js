@@ -3,6 +3,7 @@ import {AcousticLink,readLink} from '../transport/link.js';
 import {ofdmEnabled,fullOfdmEnabled} from '../transport/ofdm-discovery.js';
 import {handlePacket,directProofStatus,sharedCoinKeys,paymentEnvelope} from '../transport/delivery.js';
 import {materialIcon} from './material-icon.js';
+import {shareLumenApp} from './product-shell.js';
 // LUMEN v0.2 — as cinco telas sobre a Cadeia de Luz. Pouca palavra, dado preciso.
 import { h, svgIcon, toast, copyText, downloadBlob, pickFile, fmtTime, fmtDuration } from './dom.js';
 import { makeTransmitter, makeReceiver } from './channels.js';
@@ -227,10 +228,16 @@ function conversationStage(root){
   const note=h('p',{class:'conversation-note'});
   const content=h('div',{class:'conversation-content'});
   const extra=h('div',{class:'conversation-extra'});
-  root.replaceChildren(heading,note,content,extra);
+  const outgoing=root.classList.contains('product-send');
+  const directions=h('nav',{class:'payment-directions','aria-label':'Direção do pagamento'},...[
+   ['enviar','Transferir','send'],['receber','Receber','receive']
+  ].map(([id,label,glyph])=>h('button',{class:'payment-direction',type:'button','aria-pressed':String(outgoing? id==='enviar':id==='receber'),onclick:()=>go(id)},materialIcon(glyph,20),label)));
+  const progress=h('div',{class:'payment-stage-track','aria-label':'Etapas do pagamento'});
+  const steps=(outgoing?['Conectar','Valor','Enviar','Retorno']:['Conectar','Aguardar','Validar','Retorno']).map(label=>h('span',{},h('i'),label));progress.append(...steps);
+  root.replaceChildren(directions,heading,note,progress,content,extra);
   const mount=(...panels)=>{content.replaceChildren(...panels);};
   const show=(stage,title,description,panel)=>{
-    diag('phase',{role:root.classList.contains('product-send')?'send':'receive',phase:stage,online:navigator.onLine});root.dataset.phase=stage;heading.textContent=title;note.textContent=description||'';
+    diag('phase',{role:root.classList.contains('product-send')?'send':'receive',phase:stage,online:navigator.onLine});root.dataset.phase=stage;heading.textContent=title;note.textContent=description||'';const n=outgoing?({amount:1,send:2,listen:3,manual:2,choice:2}[stage]??0):({payment:1,validate:2,ack:3,repair:1}[stage]??0);progress.hidden=stage==='channel';steps.forEach((s,i)=>s.dataset.step=i<n?'done':i===n?'active':'next');
     for(const el of content.children)el.hidden=el!==panel;
   };
   return {mount,show,extra};
@@ -254,14 +261,14 @@ export function sendTab(ctx, refresh, cleanup) {
   const root = h('div', { class: 'screen flow product-send conversation-flow' });
   const labels = ['Destino', 'Valor', 'Entrega'];
 
-  const chooseDest=()=>{epoch++;stopDiscovery?.();discoveryRx?.destroy();pairPlayer?.stop();delete root.dataset.keepTransfer;delete root.dataset.linkPhase;const stage=conversationStage(root),panel=channelChoice(stepDest);stage.mount(panel);stage.show('channel','Conectar carteira','',panel);const pending=pendingSends();if(pending)stage.extra.append(h('details',{class:'conversation-pending'},h('summary',{},'Pagamentos anteriores'),pending));};
+  const chooseDest=()=>{root.lumenPause=()=>true;root.lumenResume=()=>{};epoch++;stopDiscovery?.();discoveryRx?.destroy();pairPlayer?.stop();delete root.dataset.keepTransfer;delete root.dataset.linkPhase;const stage=conversationStage(root),panel=channelChoice(stepDest);stage.mount(panel);stage.show('channel','Conectar carteira','',panel);const pending=pendingSends();if(pending)stage.extra.append(h('details',{class:'conversation-pending'},h('summary',{},'Pagamentos anteriores'),pending));};
   const stepDest=(channel='mic')=>{
     destFast=false;
     if(channel==='mic')void unlockSound();
     delete root.dataset.keepTransfer;const token=++epoch;let paired=false,link,player=null,playing=false,discoveryTimer=null;stopDiscovery?.();discoveryRx?.destroy();pairPlayer?.stop();pairPlayer=null;pairReady=Promise.resolve();
     const stage=conversationStage(root),wave=outgoingSignal(),signal=wave.el,retry=h('button',{class:'cta',hidden:true},'Tentar novamente');
     const live=()=>!closed&&token===epoch&&!paired;
-    const finish=(p,origin)=>{if(!live())return;paired=true;root.dataset.keepTransfer='true';clearTimeout(discoveryTimer);dest=p.addrs[0];destLoc=p.locator?.length?p.locator:null;destOrigin=origin;link.stop();rx.destroy();void stepValue();};
+    const finish=(p,origin)=>{if(!live())return;root.lumenPause=()=>true;root.lumenResume=()=>{};paired=true;root.dataset.keepTransfer='true';clearTimeout(discoveryTimer);dest=p.addrs[0];destLoc=p.locator?.length?p.locator:null;destOrigin=origin;link.stop();rx.destroy();void stepValue();};
     const rx=makeReceiver({guided:true,initialMode:channel,hidePicker:true,discovery:channel==='mic'&&(!directAudio()||directFull())&&ofdmEnabled(),fullOfdm:fullOfdmEnabled(),ignoreSound:()=>playing,
       onPacket:async(bytes,origin,profile)=>{
         if(!live())return;
@@ -278,6 +285,7 @@ export function sendTab(ctx, refresh, cleanup) {
       onState:(phase,detail)=>{if(!live())return;diag('link',{role:root.classList.contains('product-send')?'send':'receive',link:phase,codec:detail?.profile});root.dataset.linkPhase=phase;retry.hidden=phase!=='retry';const talk=['reply','accept'].includes(phase);stage.show(phase==='retry'?'retry':talk?'pairing':'discover',phase==='retry'?'Não conectou':talk?'Respondendo ao sinal':phase==='discover'?'Procurando carteira':'Confirmando conexão',phase==='retry'?(detail?.reason||'Aproxime os aparelhos.'):'Aproxime os aparelhos e mantenha o som ligado.',talk?signal:rx.el);},
       onConnected:(p,profile)=>{destFast=profile==='ofdm-full'&&fullOfdmEnabled();root.dataset.paymentCodec=destFast?'ofdm-full':'fsk';pairReady=new Promise(resolve=>setTimeout(resolve,1200));finish(p,'som');}});
     retry.onclick=()=>{if(live()&&!link.closed){void rx.startListening().then(ok=>{if(ok&&live()){retry.hidden=true;link.retry();}});}else stepDest(channel);};
+    root.lumenPause=()=>{epoch++;stopDiscovery?.();return true;};root.lumenResume=()=>stepDest(channel);
     discoveryRx=rx;stopDiscovery=()=>{clearTimeout(discoveryTimer);link.stop();player?.stop();wave.stop();rx.destroy();};cleanup.add(stopDiscovery);stage.mount(rx.el,signal);stage.show(channel==='mic'?'discover':'manual',channel==='mic'?'Procurando carteira':'Ler destino',channel==='mic'?'Aproxime o aparelho que vai receber.':'',rx.el);stage.extra.append(retry,changeChannel(chooseDest));
     const pending=pendingSends();if(pending)stage.extra.append(h('details',{class:'conversation-pending'},h('summary',{},'Pagamentos anteriores'),pending));
     if(channel!=='mic')return;
@@ -294,7 +302,7 @@ export function sendTab(ctx, refresh, cleanup) {
     const shared=v=>sharedCoinKeys(chain,wallet,destLoc,v+FEE);
     const compatible=v=>!!shared(v)||!directFull()||destOrigin!=='som'||directProofStatus(chain,destLoc).ok;
     const showSync=()=>toast('Este valor precisa de moedas ainda desconhecidas pelo destino. Sincronize a cadeia ou escolha um valor menor. Nada foi assinado.','info',7000);
-    let authorizing=false,signed=false;
+    let authorizing=false,signed=false;root.lumenPause=()=>!authorizing;root.lumenResume=()=>{};
     const input = h('input', { class: 'amount', inputmode: 'decimal', placeholder: '0', autocomplete: 'off' });
     const sign = h('button', { class: 'cta reveal' }, svgIcon('shield', 18), 'Enviar');
     sign.setAttribute('aria-label','assinar');
@@ -341,7 +349,7 @@ export function sendTab(ctx, refresh, cleanup) {
     root.dataset.keepTransfer='true';
     const {packet,proof}=paymentEnvelope(chain,destLoc,txidHex,bytes);diag('session',{role:'send',kind:'payment',bytes:packet.length,proofBlocks:proof.blocks.length,chainHeight:chain.height,codec:fast?'ofdm-full':'fsk'});const amount=fmtLMN(value)+' LMN';
     const stage=conversationStage(root);
-    let ended=false,arrived=false,waitTimer=null,absoluteTimer=null,starting=false,tx,ackRx,allowLong=false;
+    let ended=false,arrived=false,waitTimer=null,absoluteTimer=null,starting=false,tx,ackRx,allowLong=false,attempt=0,paused=false,resumePhase='';
     const endMedia=()=>{clearTimeout(waitTimer);clearTimeout(absoluteTimer);waitTimer=null;absoluteTimer=null;tx?.pause();ackRx?.pause();};
     const record=(receipt)=>{if(ended||closed)return;ended=true;endMedia();tx.destroy();ackRx.destroy();ctx.transferRecord={txid:txidHex,value,kind:'enviado',receipt};go('transacao');};
     const retry=h('button',{class:'cta',hidden:true,onclick:()=>void start(allowLong)},'Reenviar mesmo pagamento');
@@ -349,28 +357,30 @@ export function sendTab(ctx, refresh, cleanup) {
     const qr=h('button',{class:'link',onclick:()=>{endMedia();tx.selectQR();stage.show('manual','Mostre o QR','O outro aparelho deve escolher Receber por QR.',tx.el);long.hidden=true;retry.hidden=true;}},'Enviar por QR');
     const long=h('button',{class:'link',hidden:true,onclick:()=>void start(true)},'Enviar por som (mais lento)');
     const view=h('button',{class:'link',onclick:()=>record(arrived?'signal':'unknown')},'Ver registro');
-    const failure=(why)=>{if(ended||closed)return;endMedia();stage.show('retry','Entrega não confirmada',why,tx.el);retry.hidden=false;qr.hidden=false;view.hidden=false;native.hidden=!fast;long.hidden=tx.duration()<=45;};
+    const failure=(why)=>{if(ended||closed||paused)return;endMedia();stage.show('retry','Entrega não confirmada',why,tx.el);retry.hidden=false;qr.hidden=false;view.hidden=false;native.hidden=!fast;long.hidden=tx.duration()<=45;};
     const wait=()=>{if(ended||closed||arrived)return;stage.show('listen','Aguardando resposta',amount,ackRx.el);clearTimeout(waitTimer);waitTimer=setTimeout(()=>failure('Nenhuma resposta válida. Você pode reenviar a mesma transação.'),70000);};
     tx=makeTransmitter(packet,{filename:'lumen-pagamento',guided:true,initialMode:origin==='luz'?'luz':origin==='texto'?'texto':'som',initialProfile:'rapido',fullTransport:fast,maxRepairs:2,onRequestSound:()=>void start(allowLong),
-      onState:event=>{if(ended||closed||arrived)return;if(event==='sending'){clearTimeout(waitTimer);stage.show('send','Enviando pagamento',amount,tx.el);}if(event==='sent')wait();if(event==='interrupted')failure('O som foi interrompido.');},
+      onState:event=>{if(ended||closed||arrived||paused)return;if(event==='sending'){clearTimeout(waitTimer);stage.show('send','Enviando pagamento',amount,tx.el);}if(event==='sent')wait();if(event==='interrupted')failure('O som foi interrompido.');},
       onMode:mode=>{endMedia();stage.show('manual','Entregar pagamento',mode==='luz'?'Mostre o QR ao destinatário.':amount,tx.el);}});
     ackRx=makeReceiver({guided:true,discovery:fast,fullOfdm:fast,ignoreSound:()=>tx.isPlaying(),onRepair:async frame=>{await new Promise(r=>setTimeout(r,1100));if(!ended&&!closed&&absoluteTimer)await tx.repair(frame);},onPacket:ackBytes=>{
-      if(ended||closed||arrived)return;
+      if(ended||closed||arrived||paused)return;
       try{const p=decodePacket(ackBytes);if(p.type!==PKT.ACK||toHex(p.txid)!==txidHex){diag('receipt',{role:'send',matched:false});return;}diag('receipt',{role:'send',matched:true,result:'signal'});
         arrived=true;record('signal');
       }catch{}
     }});
     const start=async(extended=false)=>{
-      if(ended||closed||arrived||starting||tx.isPlaying())return;
+      if(ended||closed||arrived||paused||starting||tx.isPlaying())return;
       if(tx.mode()!=='som'){failure('Escolha Som em Outros meios para reenviar.');return;}
       if(!extended&&tx.duration()>45){endMedia();stage.show('choice','Pagamento com blocos adicionais','Áudio estimado: '+fmtDuration(tx.duration())+'. Use QR para agilizar ou autorize o áudio longo.',tx.el);retry.hidden=true;long.hidden=false;qr.hidden=false;view.hidden=false;return;}
-      allowLong=extended;starting=true;native.hidden=true;retry.hidden=true;long.hidden=true;qr.hidden=true;view.hidden=true;
-      try{await pairReady;if(ended||closed)return;const listening=await ackRx.startListening();if(ended||closed)return;
+      allowLong=extended;const token=++attempt;starting=true;native.hidden=true;retry.hidden=true;long.hidden=true;qr.hidden=true;view.hidden=true;
+      try{await pairReady;if(ended||closed||paused||token!==attempt)return;const listening=await ackRx.startListening();if(ended||closed||paused||token!==attempt)return;
         if(!listening){failure('Ative o microfone para receber o retorno.');return;}
         absoluteTimer=setTimeout(()=>failure('Tempo máximo da tentativa atingido.'),Math.min(600000,Math.max(120000,(tx.duration()*2+100)*1000)));
-        const ok=await tx.startSound();if(!ok&&!ended&&!closed)failure('Não foi possível concluir a emissão.');
-      }finally{starting=false;}
+        const ok=await tx.startSound();if(!ok&&!ended&&!closed&&!paused&&token===attempt)failure('Não foi possível concluir a emissão.');
+      }finally{if(token===attempt)starting=false;}
     };
+    root.lumenPause=()=>{resumePhase=root.dataset.phase;paused=true;attempt++;starting=false;endMedia();return true;};
+    root.lumenResume=()=>{paused=false;if(resumePhase==='send'){void start(allowLong);}else if(resumePhase==='listen'){void ackRx.startListening().then(ok=>{if(!paused&&!ended){if(ok)wait();else failure('Ative o microfone para receber o retorno.');}});}else if(tx.mode()==='luz')tx.resumeVisual();};
     stage.mount(tx.el,ackRx.el);stage.extra.append(qr,long,retry,native,view);
     if(!proof.complete)stage.extra.append(h('p',{class:'conversation-warning'},'O destino pode precisar de mais blocos no Scan.'));
     stage.show('manual','Entregar pagamento',amount,tx.el);if(automatic)void start();else{long.hidden=tx.mode()!=='som';}
@@ -434,7 +444,7 @@ export function receiveTab(ctx, refresh, cleanup) {
     toast(why, r.status === 'pendente' ? 'info' : 'err', 7000);
   };
 
-  const chooseReceive=()=>{generation++;stopAll();delete root.dataset.keepTransfer;delete root.dataset.linkPhase;stage=conversationStage(root);const panel=channelChoice(mode=>{void (mode==='mic'?stepWait():stepManual(mode)).catch(e=>{if(!closed)toast(e.message,'err');});});stage.mount(panel);stage.show('channel','Receber','',panel);};
+  const chooseReceive=()=>{root.lumenPause=()=>true;root.lumenResume=()=>{};generation++;stopAll();delete root.dataset.keepTransfer;delete root.dataset.linkPhase;stage=conversationStage(root);const panel=channelChoice(mode=>{void (mode==='mic'?stepWait():stepManual(mode)).catch(e=>{if(!closed)toast(e.message,'err');});});stage.mount(panel);stage.show('channel','Receber','',panel);};
   const stepWait=async()=>{
     if(directAudio())return stepDirect();
     void unlockSound();
@@ -456,6 +466,8 @@ export function receiveTab(ctx, refresh, cleanup) {
     stage.mount(signal,rx.el,codeTx.el);stage.show('prepare','Preparando recebimento','',rx.el);
     retry.onclick=()=>{if(live()&&!link.closed&&!paired){void rx.startListening().then(ok=>{if(ok&&live()){retry.hidden=true;arm(120000);link.retry();}});}else void stepWait();};
     stage.extra.append(retry,changeChannel(chooseReceive));
+    root.lumenPause=()=>{if(processing||done||linkPlaying)return false;clearTimeout(receiveTimer);clearTimeout(receiveAbsolute);if(paired){rx.pause();}else{generation++;stopAll();}return true;};
+    root.lumenResume=()=>{if(paired){void rx.startListening().then(ok=>{if(ok&&live()){arm(120000);receiveAbsolute=setTimeout(expire,600000);}});}else void stepWait();};
     const ready=await listening;if(live()){if(ready){arm(120000);receiveAbsolute=setTimeout(expire,600000);link.start();}else{stage.show('prepare','Ative o microfone','',rx.el);retry.hidden=false;}}
   };
 
@@ -485,6 +497,7 @@ export function receiveTab(ctx, refresh, cleanup) {
       }catch{if(live())toast('Não foi possível emitir o endereço','err');}
       finally{wave.stop();if(live()){busy=false;linkPlayer=null;await listen();}}
     };
+    root.lumenPause=()=>{if(busy||processing||done||!addressPacket)return false;rx.pause();return true;};root.lumenResume=()=>void listen();
     const listening=rx.startListening(),addrs=await wallet.receiveAddresses(chain,1);
     if(!live())return;announceAddress=addrs[0].slice();addressPacket=encodeReceiveCode(addrs,directFull()?chain.locator(4).slice(0,1):chain.locator(4));
     const ready=await listening;if(!live())return;
@@ -499,6 +512,7 @@ export function receiveTab(ctx, refresh, cleanup) {
     const live=()=>!closed&&!done&&token===generation;
     const panel=h('div',{class:'manual-channel-panel'});
     stage.mount(panel);stage.show('manual','Receber','',panel);stage.extra.append(changeChannel(chooseReceive));
+    root.lumenPause=()=>{if(processing||done||(!codeTx&&!rx))return false;codeTx?.pause();rx?.pause();return true;};root.lumenResume=()=>{codeTx?.resumeVisual();rx?.resume();};
     const addrs=await wallet.receiveAddresses(chain,1);if(!live())return;
     const text=await addressToText(addrs[0]);if(!live())return;
     codeTx=makeTransmitter(encodeReceiveCode(addrs,chain.locator(4)),{filename:'lumen-endereco',guided:true,initialMode:mode==='cam'?'luz':mode==='file'?'som':'texto'});
@@ -515,7 +529,7 @@ export function receiveTab(ctx, refresh, cleanup) {
 
   // sucesso: o valor, a prova, a confirmação ao vivo — e o "recebido" pela luz para quem pagou
   const success=(value,txidHex,automatic=false,fast=false)=>{
-    if(closed||done)return;root.dataset.keepTransfer='true';done=true;stopAll();
+    if(closed||done)return;root.lumenPause=()=>false;root.dataset.keepTransfer='true';done=true;stopAll();
     stage=conversationStage(root);
     const finish=receipt=>{if(closed)return;diag('receipt',{role:'receive',result:receipt});ackTx?.destroy();ackTx=null;ctx.transferRecord={txid:txidHex,value,kind:'recebido',receipt};go('transacao');};
     if(!automatic){finish('local');return;}
@@ -671,15 +685,7 @@ export function chainTab(ctx, refresh, cleanup) {
   const SITE = 'https://lumenluz.github.io/';
   const qrSite = h('canvas', { class: 'qr site-qr' });
   requestAnimationFrame(() => { try { drawQR(qrSite, SITE, 220); } catch { /* sem QR */ } });
-  const shareApp = async () => {
-    try {
-      if (location.protocol === 'file:') { toast('Você abriu o LUMEN de um arquivo: mande esse mesmo arquivo pelo compartilhar do aparelho', 'ok', 7000); return; }
-      const html = await (await fetch('./index.html')).text(); // vem do cache do aparelho, sem internet
-      const file = new File([html], 'LUMEN.html', { type: 'text/html' });
-      if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: 'LUMEN' });
-      else downloadBlob(file, 'LUMEN.html');
-    } catch (e) { if (e.name !== 'AbortError') toast(e.message, 'err'); }
-  };
+  const shareApp = shareLumenApp;
   const passBox = h('div', { class: 'panel pass' },
     h('p', { class: 'cue' }, 'passar o LUMEN para outra pessoa'),
     h('div', { class: 'pass-row' }, qrSite,

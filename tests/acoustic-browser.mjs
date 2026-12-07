@@ -79,7 +79,9 @@ try{
  await a.p.locator('.transfer-notice').getByRole('button',{name:'Retomar'}).click();
  assert.equal(await a.p.locator('input.amount').inputValue(),'5','connected form survives navigation');
  await b.p.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
+ assert.ok(await b.p.evaluate(()=>window.qaCaptureTracks.every(t=>t.readyState==='ended')),'paused receive must release microphone');
  await b.p.locator('.transfer-notice').getByRole('button',{name:'Retomar'}).click();
+ await b.p.waitForFunction(()=>document.querySelector('.rx-body')?.dataset.micState==='active');
  assert.equal(await b.p.locator('.product-receive').getAttribute('data-phase'),'payment');await a.p.getByRole('button',{name:'assinar',exact:true}).click();
  await a.p.locator('.pin-sheet').waitFor();for(const digit of '123456')await a.p.locator('.pin-sheet').getByRole('button',{name:digit,exact:true}).click();
  await a.p.waitForFunction(()=>['send','choice'].includes(document.querySelector('.product-send')?.dataset.phase),{},{timeout:20000});
@@ -90,12 +92,11 @@ try{
  await a.p.waitForFunction(()=>document.querySelector('.tx .emission-wave')?.dataset.emitting==='true',{},{timeout:8000});
  await a.p.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
  await a.p.locator('.transfer-notice').waitFor();
+ assert.ok(await a.p.evaluate(()=>window.qaCaptureTracks.every(t=>t.readyState==='ended')),'paused send must release microphone');
  await a.p.locator('.transfer-notice').getByRole('button',{name:'Retomar'}).click();
  await a.p.waitForFunction(()=>document.querySelector('.product-send')?.dataset.phase==='listen',{},{timeout:480000});
  assert.equal(await a.p.locator('.conversation-content>.tx:visible').count(),0);
  assert.equal(await a.p.locator('.conversation-content>.rx:visible').count(),1);
- await b.p.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
- await b.p.locator('.transfer-notice').waitFor();
  await b.p.locator('.transaction-record[data-kind="recebido"]').waitFor({timeout:180000});
  await a.p.locator('.transaction-record[data-kind="enviado"]').waitFor({timeout:35000});
  assert.match(await b.p.locator('.record-value').innerText(),/\+5/);
@@ -103,6 +104,7 @@ try{
  assert.equal(await a.p.locator('.transaction-record').getAttribute('data-txid'),await b.p.locator('.transaction-record').getAttribute('data-txid'));
  assert.match(await a.p.locator('.transaction-record-state').innerText(),/não autenticado/);
  const framesAtEnd=traces.length;await new Promise(r=>setTimeout(r,8000));
+ for(const d of [a,b])await d.p.locator('.universe-wallet:visible').waitFor();
  assert.equal(traces.length,framesAtEnd,'no sound after terminal records');
  for(const d of [a,b]){assert.equal(await d.p.locator('.conversation-flow,.rx,.tx').count(),0,'no communication UI remains');assert.ok(await d.p.evaluate(()=>window.qaCaptureTracks.length>0&&window.qaCaptureTracks.every(t=>t.readyState==='ended')),'all captured microphone tracks must end');}
  assert.equal(traces.filter(x=>x.phase==='ack').length,1,'exactly one receipt');
