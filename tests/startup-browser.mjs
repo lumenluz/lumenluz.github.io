@@ -120,7 +120,7 @@ async function retryStorage(browser) {
   } finally { await ctx.close(); }
 }
 
-async function cachedPublicFiles(browser) {
+async function cachedPublicFiles(browser, engine) {
   const ctx = await browser.newContext();
   try {
     const page = await ctx.newPage();
@@ -148,21 +148,25 @@ async function cachedPublicFiles(browser) {
     assert.match(stored.names[1], /^lumen-(?!0{12})[a-f0-9]{12}$/);
     assert.deepEqual(stored.requests, ['icon.svg', 'index.html', 'manifest.webmanifest'].map(file => url + file));
     assert.ok(stored.html.includes(`content="${build}"`));
+    const verifyCached = async offline => {
+      await offline.goto(`${url}#radio`);
+      await pinScreen(offline).waitFor();
+      assert.equal(await offline.locator('meta[name=lumen-build]').getAttribute('content'), build);
+      assert.equal(await offline.locator('.radio-station').count(), 0);
+      const download = await offline.evaluate(async () => (await fetch('./index.html')).text());
+      assert.equal(download, stored.html);
+    };
     serverUnavailable = true;
     try {
-      await page.goto(url);
-      await pinScreen(page).waitFor();
-      assert.equal(await page.locator('meta[name=lumen-build]').getAttribute('content'), build);
+      await verifyCached(await ctx.newPage());
       console.log('✓ PWA reabriu com o servidor fora do ar.');
     } finally { serverUnavailable = false; }
-    await ctx.setOffline(true);
-    const offline = await ctx.newPage();
-    await offline.goto(`${url}#radio`);
-    await pinScreen(offline).waitFor();
-    assert.equal(await offline.locator('meta[name=lumen-build]').getAttribute('content'), build);
-    assert.equal(await offline.locator('.radio-station').count(), 0);
-    const offlineDownload = await offline.evaluate(async () => (await fetch('./index.html')).text());
-    assert.equal(offlineDownload, stored.html);
+    // WebKit's Playwright offline switch produced an internal navigation error. The
+    // socket shutdown above exercises its real service worker without that emulation.
+    if (engine !== 'webkit') {
+      await ctx.setOffline(true);
+      await verifyCached(await ctx.newPage());
+    }
   } finally { await ctx.close(); }
 }
 
@@ -224,7 +228,7 @@ try {
     try {
       for (const version of [1, 2]) await migrate(browser, version);
       await retryStorage(browser);
-      await cachedPublicFiles(browser);
+      await cachedPublicFiles(browser, name);
       await stalledStorage(browser);
       const profiles = { chromium: ['Desktop Chrome', 'Pixel 7'], firefox: ['Desktop Firefox'], webkit: ['iPhone 13'] };
       for (const profile of profiles[name]) await sameJourney(browser, profile);
