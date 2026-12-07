@@ -9,7 +9,7 @@
 import { toHex, fromHex, toBase64, fromBase64 } from './bytes.js';
 import { generateSeed, seedToPhrase, phraseToSeed, deriveMaster } from './seed.js';
 import { wotsKeygen, wotsSign } from './wots.js';
-import { encodeTx, txidOf, sighash, outKey } from './tx.js';
+import { decodeTx, encodeTx, txidOf, sighash, outKey } from './tx.js';
 
 const EMPTY = () => ({ v: 2, phrase: null, masterHex: null, nextKey: 0, keys: {}, receive: [], sent: [], createdAt: Date.now() });
 
@@ -220,7 +220,7 @@ export class KeyWallet {
    * Histórico da carteira, lido da cadeia: minerado, recebido e enviado (mais os pendentes).
    * Cada item: { kind, value, fee?, height|null, time, txid, confirmations }
    */
-  history(chain, limit = 60) {
+  history(chain, limit = 60, { includeUnverified = false } = {}) {
     const out = [];
     const classify = (t, height, time) => {
       let inMine = 0, outMine = 0, outOther = 0;
@@ -236,6 +236,15 @@ export class KeyWallet {
       if (inMine) out.push({ ...base, kind: 'enviado', value: outOther, fee: inMine - outMine - outOther });
       else if (outMine) out.push({ ...base, kind: 'recebido', value: outMine });
     };
+    if (includeUnverified) {
+      for (const row of [...chain.savedPayments.values()].reverse()) {
+        if (chain.txLoc.has(row.hex) || chain.mempool.has(row.hex)) continue;
+        const { tx } = decodeTx(row.bytes);
+        const value = tx.outputs.filter(o => this.isMine(toHex(o.addr))).reduce((sum, o) => sum + o.value, 0);
+        if (value > 0) out.push({ txid: row.hex, value, kind: 'recebido', height: null,
+          validation: chain.pendingTx.has(row.hex) ? 'waiting' : 'rejected' });
+      }
+    }
     for (const m of chain.mempool.values()) classify(m, null, Math.floor(m.t / 1000));
     for (let h = chain.height; h >= 1 && out.length < limit; h--) {
       const e = chain.entryAt(h);

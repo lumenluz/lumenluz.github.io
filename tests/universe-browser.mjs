@@ -217,7 +217,9 @@ try{
  });
  await audio.route('**/*',r=>r.request().url().startsWith(url)?r.continue():r.abort());
  const ap=await audio.newPage();const ae=[];ap.on('pageerror',e=>ae.push(e.message));
- await ap.goto(url);await ap.getByRole('button',{name:'acender',exact:true}).click();
+ // Exercise the retained receive-announces-first path with the independent fake-device preflight.
+ // The default request/reply path is covered with two browsers in acoustic-browser.mjs.
+ await ap.goto(url+'/?codec=fsk');await ap.getByRole('button',{name:'acender',exact:true}).click();
  for(let i=0;i<2;i++){await ap.getByText(i?'repita a senha':'crie uma senha de 6 números',{exact:true}).waitFor();for(const digit of '123456')await ap.getByRole('button',{name:digit,exact:true}).click();}
  await ap.locator('.universe-dock').getByRole('button',{name:'Transferir',exact:true}).click();
  const mediaCheck=async(name,condition)=>{

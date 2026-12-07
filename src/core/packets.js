@@ -11,7 +11,8 @@
 import { concatBytes, u16be, readU16be, u32be, readU32be } from './bytes.js';
 
 export const PACKET_VERSION = 2;
-export const PKT = { RECEIVE: 2, TX: 0x10, LOCATOR: 0x11, BLOCKS: 0x12, PAYMENT: 0x13, PAYMENT_PROOF: 0x14, ACK: 0x15, PAIR: 0x16 };
+export const PKT = { RECEIVE: 2, TX: 0x10, LOCATOR: 0x11, BLOCKS: 0x12, PAYMENT: 0x13, PAYMENT_PROOF: 0x14, ACK: 0x15, PAIR: 0x16,
+  PENDING_ACK: 0x17, SESSION_HELLO: 0x18, SESSION_OFFER: 0x19, SESSION_ACK: 0x1a };
 
 const head = (type) => Uint8Array.of(0x4c, 0x4d, PACKET_VERSION, type);
 
@@ -29,7 +30,14 @@ export function encodePayment(txs, blocks = []) {
 // tipo 0x15 RECEBIDO: txid (32 B) — quem recebeu devolve pela luz; quem pagou vê "chegou"
 // PAIR only acknowledges discovery, never acceptance or payment authorization.
 export function encodePair(addr) { if(!(addr instanceof Uint8Array)||addr.length!==20)throw Error('Destino inválido');return concatBytes(head(PKT.PAIR),addr); }
-export function encodeAck(txid) { return concatBytes(head(PKT.ACK), txid); }
+export function encodeAck(txid, pending = false) { return concatBytes(head(pending ? PKT.PENDING_ACK : PKT.ACK), txid); }
+export function encodeSessionHello(nonce) { return concatBytes(head(PKT.SESSION_HELLO), nonce); }
+export function encodeSessionOffer(nonce, publicKey, addr, locator) {
+  return concatBytes(head(PKT.SESSION_OFFER), nonce, publicKey, encodeReceiveCode([addr], locator));
+}
+export function encodeSessionAck(txid, pending, signature) {
+  return concatBytes(head(PKT.SESSION_ACK), Uint8Array.of(Number(pending)), txid, signature);
+}
 export function encodeLocator(hashes) { return concatBytes(head(PKT.LOCATOR), Uint8Array.of(hashes.length), ...hashes); }
 export function encodeBlocks(blocks) {
   return concatBytes(head(PKT.BLOCKS), u16be(blocks.length), ...blocks.flatMap((b) => [u32be(b.length), b]));
@@ -83,9 +91,23 @@ export function decodePacket(u8) {
     return { type: PKT.PAYMENT, txs, tx: txs[txs.length - 1], blocks };
   }
   if(type===PKT.PAIR){if(body.length!==20)throw Error('Pareamento inválido');return {type,addr:body.slice()};}
-  if (type === PKT.ACK) {
+  if (type === PKT.ACK || type === PKT.PENDING_ACK) {
     if (body.length !== 32) throw new Error('Recebido truncado');
     return { type, txid: body };
+  }
+  if (type === PKT.SESSION_HELLO) {
+    if (body.length !== 8) throw Error('Solicitação de pagamento inválida');
+    return { type, nonce: body.slice() };
+  }
+  if (type === PKT.SESSION_OFFER) {
+    if (body.length < 65 || body.length > 114 || body[43] !== PKT.RECEIVE) throw Error('Destino inválido');
+    const code = decodePacket(body.subarray(40));
+    if (code.addrs.length !== 1 || code.locator.length > 6) throw Error('Destino inválido');
+    return { ...code, type, nonce: body.slice(0, 8), publicKey: body.slice(8, 40) };
+  }
+  if (type === PKT.SESSION_ACK) {
+    if (body.length !== 97 || body[0] > 1) throw Error('Recibo inválido');
+    return { type, pending: body[0] === 1, txid: body.slice(1, 33), signature: body.slice(33) };
   }
   if (type === PKT.LOCATOR) {
     const n = body[0];

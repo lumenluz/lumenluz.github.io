@@ -3,9 +3,10 @@ import {chromium} from 'playwright';
 import {createServer} from 'node:http';
 import {readFile,mkdir,writeFile} from 'node:fs/promises';
 import {resolve,extname} from 'node:path';
-const dist=resolve('dist'),out=resolve('qa-acoustic');await mkdir(out,{recursive:true});
+const dist=resolve('dist'),out=resolve(process.env.LUMEN_QA_OUTPUT||'qa-acoustic');await mkdir(out,{recursive:true});
 const server=createServer(async(req,res)=>{try{const p=new URL(req.url,'http://localhost').pathname,file=resolve(dist,'.'+(p==='/'?'/index.html':p));if(!file.startsWith(dist+'/'))throw Error('path');res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.webmanifest':'application/manifest+json','.svg':'image/svg+xml'})[extname(file)]||'application/octet-stream');res.end(await readFile(file));}catch{res.writeHead(404);res.end();}});
-await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port;const codec=process.env.LUMEN_DISCOVERY_CODEC,directFull=codec==='direct-ofdm',direct=codec==='direct'||directFull,full=codec==='ofdm-full'||directFull,ofdm=codec==='ofdm'||full;
+await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://localhost:'+server.address().port;const codec=process.env.LUMEN_DISCOVERY_CODEC,directFull=codec==='direct-ofdm',direct=codec==='direct'||directFull,full=codec==='ofdm-full'||directFull,ofdm=codec==='ofdm'||full;
+const quick=codec==='quick',quickLoss=process.env.LUMEN_QUICK_LOSS==='1',quickShared=process.env.LUMEN_QUICK_SHARED==='1';
 const browser=await chromium.launch({headless:true,args:['--autoplay-policy=no-user-gesture-required','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
 const deadline=setTimeout(()=>{console.error('acoustic browser deadline');process.exit(1);},840000);
 const traces=[],errors=[];let a,b;
@@ -38,13 +39,13 @@ try{
  const lost=new Set();
  for(const [from,to] of [[a,b],[b,a]])await from.p.exposeFunction('qaForwardWave',async frame=>{
    const n=++from.frames,key=frame.phase==='send'?'payment':frame.linkPhase;
-   const target=direct?from.name==='A'&&key==='payment':from.name==='B'&&['announce','ready'].includes(key)||from.name==='A'&&['accept','payment'].includes(key);
+   const target=quick?quickLoss&&from.name==='A'&&key==='payment':direct?from.name==='A'&&key==='payment':from.name==='B'&&['announce','ready'].includes(key)||from.name==='A'&&['accept','payment'].includes(key);
    const drop=target&&!lost.has(key);if(drop)lost.add(key);
-   traces.push({from:from.name,n,seconds:frame.seconds,phase:frame.phase,linkPhase:frame.linkPhase,drop,key});console.log('WIRE',JSON.stringify(traces.at(-1)));
+   traces.push({from:from.name,n,seconds:frame.seconds,phase:frame.phase,linkPhase:frame.linkPhase,drop,key,at:performance.now()});console.log('WIRE',JSON.stringify(traces.at(-1)));
    if(!drop)await to.p.evaluate(f=>window.qaReceiveWave(f),frame);
  });
  for(const d of [a,b]){
-   await d.p.goto(url+(directFull?'/?codec=ofdm-full&flow=direct':direct?'/?codec=fsk&flow=direct':full?'/?codec=ofdm-full':ofdm?'/?codec=ofdm':'/?codec=fsk'));await d.p.getByRole('button',{name:'acender',exact:true}).click();
+   await d.p.goto(url+(quick?'/':directFull?'/?codec=ofdm-full&flow=direct':direct?'/?codec=fsk&flow=direct':full?'/?codec=ofdm-full':ofdm?'/?codec=ofdm':'/?codec=fsk'));await d.p.getByRole('button',{name:'acender',exact:true}).click();
    for(let i=0;i<2;i++){await d.p.getByText(i?'repita a senha':'crie uma senha de 6 números',{exact:true}).waitFor();for(const digit of '123456')await d.p.getByRole('button',{name:digit,exact:true}).click();}
    await d.p.locator('.universe-live').waitFor();
  }
@@ -53,6 +54,84 @@ try{
  await a.p.waitForFunction(()=>{const e=document.querySelector('.universe-footer');return e&&Array.from(e.querySelectorAll('strong')).some(x=>/^#(1[1-9]|[2-9][0-9]|[1-9][0-9]{2,})$/.test(x.textContent.replace(/\./g,'')));},{},{timeout:150000});
  {const r=await a.p.locator('.main-mine').boundingBox();await a.p.mouse.click(r.x+r.width/2,r.y+r.height/2);}
  await a.p.waitForFunction(()=>document.querySelector('.main-mine')?.getAttribute('aria-pressed')==='false');
+ if (quick) {
+   const blocks=await a.p.evaluate(async()=>{
+     const db=await new Promise((resolve,reject)=>{const req=indexedDB.open('lumen-teste-1');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
+     const rows=await new Promise((resolve,reject)=>{const req=db.transaction('blocks').objectStore('blocks').getAll();req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
+     db.close();return rows.sort((a,b)=>a.height-b.height).map(row=>Array.from(row.bytes));
+   });
+   const importBlocks=async()=>{
+     const {encodeBlocks}=await import('../src/core/packets.js');
+     await b.p.goto(url+'/#cadeia');
+     await b.p.reload();
+     for(const digit of '123456')await b.p.getByRole('button',{name:digit,exact:true}).click();
+     await b.p.locator('.product-command-menu summary').click();
+     await b.p.locator('.product-command').getByText('Scan · cadeia e confirmações',{exact:true}).click();
+     if (!quickShared) {
+       await b.p.locator('.scan-history>summary').click();
+       await b.p.getByText('Aguardando validação',{exact:true}).first().waitFor();
+     }
+     await b.p.getByText('Sincronizar blocos',{exact:true}).click();
+     const [chooser]=await Promise.all([b.p.waitForEvent('filechooser'),b.p.getByRole('button',{name:'Importar cadeia de arquivo'}).click()]);
+     await chooser.setFiles({name:'cadeia.lumen',mimeType:'application/octet-stream',buffer:Buffer.from(encodeBlocks(blocks.map(row=>Uint8Array.from(row))))});
+     await b.p.getByText(/blocos:.*aceito/).first().waitFor();
+   };
+   for(const d of [a,b]){
+     await d.p.waitForFunction(()=>!!navigator.serviceWorker.controller);
+     await d.ctx.setOffline(true);
+     assert.equal(await d.p.evaluate(()=>navigator.onLine),false);
+   }
+   if(quickShared){await importBlocks();await b.p.getByRole('button',{name:'Voltar ao universo',exact:true}).click();}
+   const metrics=await Promise.all([a,b].map(async d=>{
+     const cdp=await d.ctx.newCDPSession(d.p);
+     await cdp.send('Performance.enable');
+     const snapshot=async()=>Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map(m=>[m.name,m.value]));
+     const before=await snapshot();
+     return async()=>{const after=await snapshot();return {taskSeconds:after.TaskDuration-before.TaskDuration,heapMiB:after.JSHeapUsedSize/1048576};};
+   }));
+   await b.p.locator('.universe-dock').getByRole('button',{name:'Receber',exact:true}).click();
+   await b.p.locator('.channel-choice').getByRole('button',{name:'Som',exact:true}).click();
+   await b.p.getByText('Pronto para receber',{exact:true}).waitFor();
+   await a.p.locator('.universe-dock').getByRole('button',{name:'Transferir',exact:true}).click();
+   const started=performance.now();
+   await a.p.locator('.channel-choice').getByRole('button',{name:'Som',exact:true}).click();
+   await a.p.locator('input.amount').fill('5');
+   const connected=performance.now();
+   assert.equal(await a.p.locator('.product-send').getAttribute('data-payment-codec'),'ofdm-full');
+   await a.p.getByRole('button',{name:'assinar',exact:true}).click();
+   for(const digit of '12345')await a.p.locator('.pin-sheet').getByRole('button',{name:digit,exact:true}).click();
+   const authorized=performance.now();
+   await a.p.locator('.pin-sheet').getByRole('button',{name:'6',exact:true}).click();
+   if(quickLoss){
+     await a.p.getByText('Enviando pagamento',{exact:true}).waitFor();
+     await a.p.getByRole('button',{name:'Tocar',exact:true}).click();
+     await a.p.getByRole('button',{name:'Reenviar mesmo pagamento',exact:true}).click();
+   }
+   await Promise.all([a.p.locator('.transaction-record[data-kind="enviado"]').waitFor(),b.p.locator('.transaction-record[data-kind="recebido"]').waitFor()]);
+   const elapsed=(connected-started+performance.now()-authorized)/1000;
+   const renderer=await Promise.all(metrics.map(snapshot=>snapshot()));
+   const txid=await a.p.locator('.transaction-record').getAttribute('data-txid');
+   assert.equal(txid,await b.p.locator('.transaction-record').getAttribute('data-txid'));
+   assert.match(await a.p.locator('.transaction-record-state').innerText(),quickShared?/validado no destino/:/validação pendente no destino/);
+   assert.match(await b.p.locator('.transaction-record h2').innerText(),quickShared?/Pagamento recebido/:/Aguardando validação/);
+   assert.equal(await b.p.locator('.record-balance strong').innerText(),'0 LMN');
+   for(const d of [a,b])assert.ok(await d.p.evaluate(()=>window.qaCaptureTracks.length>0&&window.qaCaptureTracks.every(t=>t.readyState==='ended')));
+   const payment=traces.filter(x=>x.phase==='send');
+   assert.equal(payment.length,quickLoss?2:1);
+   assert.ok(payment.every(x=>x.seconds<4));
+   assert.equal(traces.filter(x=>x.phase==='ack').length,1);
+   const emitted=traces.filter(x=>!x.drop).reduce((sum,x)=>sum+x.seconds,0);
+   if(!quickLoss)assert.ok(emitted<10,'common waveform budget');
+   if(!quickShared){
+     await importBlocks();
+     const row=b.p.locator('.product-confirmation').filter({hasText:'Pagamento recebido'});
+     await row.waitFor();
+     assert.equal(await row.locator('code').textContent(),txid);
+   }
+   assert.deepEqual(errors,[]);
+   console.log('QUICK PAYMENT',JSON.stringify({elapsed,emitted,quickLoss,quickShared,frames:traces.length,renderer}));
+   await writeFile(out+'/browser-quick.json',JSON.stringify({passed:true,elapsed,emitted,quickLoss,quickShared,renderer,traces},null,2));
+ } else {
  await a.p.locator('.universe-dock').getByRole('button',{name:'Transferir',exact:true}).click();
  await a.p.locator('.channel-choice').getByRole('button',{name:'Som',exact:true}).click();
  await a.p.waitForFunction(()=>document.querySelector('.rx-body')?.dataset.micState==='active');
@@ -115,8 +194,9 @@ try{
  assert.deepEqual(errors,[]);
  console.log('BROWSER LINK SUCCESS: virtual PCM, '+(direct?'one destination announcement, lost fragment':'lost probe, acceptance, readiness and fragment')+', signature/PIN, accepted value, single unauthenticated receipt, terminal records and no subsequent sound');
  await writeFile(out+'/browser-link.json',JSON.stringify({passed:true,traces},null,2));
+ }
 }catch(e){
  console.error('BROWSER LINK FAILED',e.message,JSON.stringify(traces),errors);
- for(const d of [a,b].filter(Boolean)){try{await d.p.screenshot({path:out+'/FAILED-'+d.name+'.png',fullPage:true});console.error(d.name,await d.p.locator('body').innerText());}catch{}}
+ for(const d of [a,b].filter(Boolean)){try{await d.p.screenshot({path:out+'/FAILED-'+d.name+'.png',fullPage:true});console.error(d.name,await d.p.locator('body').innerText());if(quick) console.error(await d.p.evaluate(()=>JSON.parse(localStorage.getItem('lumen.diagnostic.v1'))?.events.slice(-24)));}catch{}}
  await writeFile(out+'/browser-link.json',JSON.stringify({passed:false,error:e.message,traces,errors},null,2));throw e;
 }finally{clearTimeout(deadline);await browser.close();await new Promise(r=>server.close(r));}

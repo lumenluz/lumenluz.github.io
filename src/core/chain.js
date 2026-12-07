@@ -11,6 +11,7 @@
 import { toHex, fromHex, textEncoder, bytesEqual } from './bytes.js';
 import { NET, blockReward, powLimit } from './params.js';
 import { decodeTx, encodeTx, txidOf, verifyTxSigs, outKey } from './tx.js';
+import { MAX_STORED_PAYMENTS, MAX_STORED_PAYMENT_BYTES } from './store.js';
 import {
   HEADER_BYTES, encodeHeader, decodeBlock, headerHash, merkleRoot, compactToTarget, targetToCompact,
   workOf, hashMeetsTarget, encodeBlock,
@@ -18,10 +19,14 @@ import {
 
 export function memoryChainStore() {
   const m = new Map();
+  const payments = new Map();
   return {
     async loadBlocks() { return [...m.values()].sort((a, b) => a.height - b.height).map((x) => x.bytes); },
     async saveBlock(hex, bytes, height) { m.set(hex, { bytes, height }); },
-    async clear() { m.clear(); },
+    async loadPayments() { return [...payments.values()]; },
+    async savePayment(row) { payments.set(row.hex, { ...row, bytes: row.bytes.slice() }); return row; },
+    async deletePayments(ids) { for (const id of ids) payments.delete(id); },
+    async clear() { m.clear(); payments.clear(); },
   };
 }
 
@@ -36,6 +41,7 @@ export class Chain {
     this.allOutputs = new Map(); // txid hex → saídas (de qualquer bloco válido ou da mempool)
     this.mempool = new Map();   // txid hex → { tx, bytes, txid, fee, t }
     this.pendingTx = new Map(); // txid hex → bytes (esperando a cadeia chegar)
+    this.savedPayments = new Map(); // txid hex → pagamento fora de bloco, preservado no armazenamento
     this.listeners = new Set();
     this.seq = 0;
     this._lock = Promise.resolve();
@@ -66,6 +72,10 @@ export class Chain {
     this._rebuild();
     const stored = await this.store.loadBlocks();
     for (const bytes of stored) await this.addBlock(bytes, { trusted: true, save: false, quiet: true });
+    for (const row of await (this.store.loadPayments?.() ?? [])) this.savedPayments.set(row.hex, row);
+    await this._forgetPayments([...this.savedPayments.keys()].filter(id => this.txLoc.has(id)));
+    for (const { bytes } of this.savedPayments.values()) await this._addTx(bytes, { quiet: true, noRetry: true });
+    await this._retryPending();
     this._emit({ type: 'init' });
     return this;
   }
@@ -179,7 +189,10 @@ export class Chain {
       tipChanged = this.tipHex === hex || this.best.includes(hex);
       await this._revalidateMempool();
     }
-    if(save&&entry.status==='valid')await this.store.saveBlock(hex,bytes,entry.height);
+    if (save && entry.status === 'valid') {
+      await this.store.saveBlock(hex, bytes, entry.height);
+      if (this.best[entry.height] === hex) await this._forgetPayments(txs.map(t => t.txidHex));
+    }
     const result = { status: entry.status === 'invalid' ? 'inválido' : 'aceito', hex, tipChanged, reason: entry.invalidReason };
 
     const waiting = this.orphans.get(hex);
@@ -308,7 +321,10 @@ export class Chain {
   // ------------------------------------------------------------ mempool
 
   async _revalidateMempool() {
-    const again = [...this.mempool.values()].map((m) => m.bytes).concat(this._disconnected || [], [...this.pendingTx.values()]);
+    const again = [...this.mempool.values()].map(tx => tx.bytes).concat(this._disconnected || [], [...this.pendingTx.values()]);
+    for (const [id, row] of this.savedPayments) {
+      if (!this.mempool.has(id) && !this.pendingTx.has(id)) again.push(row.bytes);
+    }
     this._disconnected = [];
     this.mempool.clear();
     this.pendingTx.clear();
@@ -370,19 +386,48 @@ export class Chain {
    */
   async addTx(bytes, opts = {}) { return this._serial(() => this._addTx(bytes, opts)); }
 
-  async _addTx(bytes, { quiet = false, noRetry = false } = {}) {
+  async _savePayment(hex, bytes, checked) {
+    if (!this.store.savePayment) return false;
+    const previous = this.savedPayments.get(hex);
+    if (previous && (!checked || bytesEqual(previous.bytes, bytes))) {
+      return this.store.persistent === true && bytesEqual(previous.bytes, bytes);
+    }
+    const size = [...this.savedPayments.values()].reduce((sum, row) => sum + row.bytes.length, 0);
+    if ((!previous && this.savedPayments.size >= MAX_STORED_PAYMENTS) || size + bytes.length - (previous?.bytes.length || 0) > MAX_STORED_PAYMENT_BYTES) {
+      throw Error('O armazenamento de pagamentos está cheio');
+    }
+    const row = { hex, bytes: bytes.slice(), time: previous?.time ?? Date.now() };
+    const saved = await this.store.savePayment(row, { checked });
+    this.savedPayments.set(hex, saved);
+    return this.store.persistent === true && bytesEqual(saved.bytes, bytes);
+  }
+
+  async _forgetPayments(ids) {
+    const saved = ids.filter(id => this.savedPayments.has(id));
+    if (!saved.length) return;
+    try {
+      await this.store.deletePayments(saved);
+      for (const id of saved) this.savedPayments.delete(id);
+    } catch (error) { console.error(error); }
+  }
+
+  async _addTx(bytes, { quiet = false, noRetry = false, remember = false } = {}) {
     let tx;
     try { const decoded=decodeTx(bytes);if(decoded.off!==bytes.length)throw Error('Bytes sobrando na transação');tx=decoded.tx; } catch (e) { return { status: 'inválida', reason: e.message }; }
     if (tx.coinbase) return { status: 'inválida', reason: 'coinbase só existe dentro de bloco' };
     const txid = await txidOf(tx);
     const txidHex = toHex(txid);
     if (this.txLoc.has(txidHex)) return { status: 'confirmada', txidHex, height: this.txLoc.get(txidHex) };
-    if (this.mempool.has(txidHex)) return { status: 'duplicada', txidHex };
+    if (this.mempool.has(txidHex)) {
+      if (remember) await this._savePayment(txidHex, this.mempool.get(txidHex).bytes, true);
+      return { status: 'duplicada', txidHex };
+    }
     const spent = this._mempoolSpent();
     const ownInputs=new Set();
     for(const inp of tx.inputs){const k=outKey(toHex(inp.prevTxid),inp.prevIndex);if(ownInputs.has(k))return {status:'inválida',txidHex,reason:'entrada repetida'};ownInputs.add(k);}
     const addrs = [];
-    let sumIn = 0;
+    const mayWait = remember || this.savedPayments.has(txidHex);
+    let sumIn = 0, waiting = false;
     for (const inp of tx.inputs) {
       const k = outKey(toHex(inp.prevTxid), inp.prevIndex);
       if (spent.has(k)) return { status: 'conflito', txidHex, reason: 'gasta uma saída que outra transação pendente já gastou (tentativa de gasto duplo)' };
@@ -390,20 +435,33 @@ export class Chain {
       if (!u) {
         const previous=toHex(inp.prevTxid);
         if(this.txLoc.has(previous))return {status:'conflito',txidHex,reason:'saída já gasta ou inexistente na cadeia local'};
-        this.pendingTx.set(txidHex, bytes);
-        if (!quiet) this._emit({ type: 'tx', txidHex });
-        return { status: 'pendente', txidHex, reason: 'este aparelho ainda não conhece as moedas gastas — sincronize a cadeia com quem pagou' };
+        waiting = true;
+        continue;
       }
-      if (u.coinbase && this.height + 1 - u.height < this.net.coinbaseMaturity) return { status: 'inválida', txidHex, reason: 'recompensa ainda não amadureceu' };
+      if (u.coinbase && this.height + 1 - u.height < this.net.coinbaseMaturity) {
+        if (!mayWait) return { status: 'inválida', txidHex, reason: 'recompensa ainda não amadureceu' };
+        waiting = true;
+      }
       addrs.push(u.addr);
       sumIn += u.value;
       if(!Number.isSafeInteger(sumIn)||sumIn>this.net.maxSupply)return {status:'inválida',txidHex,reason:'soma de entradas fora do limite'};
     }
     const sumOut = tx.outputs.reduce((s, o) => s + o.value, 0);
     if(!Number.isSafeInteger(sumOut)||sumOut>this.net.maxSupply)return {status:'inválida',txidHex,reason:'soma de saídas fora do limite'};
+    if (waiting) {
+      if (!this.pendingTx.has(txidHex) && this.pendingTx.size >= MAX_STORED_PAYMENTS) {
+        return { status: 'inválida', txidHex, reason: 'Fila de validação cheia' };
+      }
+      const stored = remember && await this._savePayment(txidHex, bytes, false);
+      this.pendingTx.set(txidHex, this.savedPayments.get(txidHex)?.bytes ?? bytes);
+      if (!quiet) this._emit({ type: 'tx', txidHex });
+      return { status: 'pendente', txidHex, stored, reason: 'Faltam dados para validar as moedas deste pagamento' };
+    }
     if (sumOut > sumIn) return { status: 'inválida', txidHex, reason: 'gasta mais do que tem' };
     const err = await verifyTxSigs(tx, txid, addrs);
     if (err) return { status: 'inválida', txidHex, reason: err };
+    if (mayWait) await this._savePayment(txidHex, bytes, true);
+    this.pendingTx.delete(txidHex);
     this.mempool.set(txidHex, { tx, bytes, txid, txidHex, fee: sumIn - sumOut, t: Date.now() });
     this.allOutputs.set(txidHex, tx.outputs);
     if (!noRetry) await this._retryPending();

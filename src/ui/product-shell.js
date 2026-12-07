@@ -40,12 +40,13 @@ export function confirmationsTab(ctx,refresh,cleanup){
   const list=h('div',{class:'product-history'});
   let sig=null;
   const update=()=>{
-    const rows=ctx.wallet.history(ctx.chain,40).filter(x=>x.kind!=='minerado');
-    const next=JSON.stringify(rows.map(x=>[x.txid,x.height,x.value,x.kind]));if(sig===next)return;sig=next;
+    const rows=ctx.wallet.history(ctx.chain,40,{includeUnverified:true}).filter(x=>x.kind!=='minerado');
+    const next=JSON.stringify(rows.map(x=>[x.txid,x.height,x.value,x.kind,x.validation]));if(sig===next)return;sig=next;
     list.replaceChildren(...(rows.length?rows.map(it=>{
       const included=it.height!=null;
-      const status=included?'Incluída na cadeia local':'Pendente na cadeia local';
-      return h('details',{class:'product-confirmation'},h('summary',{},materialIcon(included?'check':'mine',28),h('span',{},h('b',{},it.kind==='enviado'?'Pagamento enviado':'Pagamento recebido'),h('small',{},status)),h('strong',{},(it.kind==='enviado'?'−':'+')+fmtLMN(it.value,4)+' LMN')),h('div',{class:'product-proof'},included?'Bloco #'+it.height:'Aguardando inclusão em bloco',h('code',{},it.txid)));
+      const status=included?'Incluída na cadeia local':it.validation==='waiting'?'Aguardando validação':it.validation==='rejected'?'Validação recusada':'Aguardando inclusão em bloco';
+      const title=it.kind==='enviado'?'Pagamento enviado':it.validation?'Pagamento guardado':'Pagamento recebido';
+      return h('details',{class:'product-confirmation'},h('summary',{},materialIcon(included?'check':'mine',28),h('span',{},h('b',{},title),h('small',{},status)),h('strong',{},(it.kind==='enviado'?'−':'+')+fmtLMN(it.value,4)+' LMN')),h('div',{class:'product-proof'},included?'Bloco #'+it.height:status,h('code',{},it.txid)));
     }):[h('p',{class:'product-empty'},'Ainda não há transferências nesta carteira.')]));
   };
   update();cleanup.add(ctx.chain.onChange(update));
@@ -61,18 +62,27 @@ export function transactionRecordTab(ctx,refresh,cleanup){
   root.dataset.txid=r.txid;root.dataset.kind=r.kind;
   const outgoing=r.kind==='enviado';
   const state=h('div',{class:'transaction-record-state'});
-  const title=outgoing?(r.receipt==='signal'?'Pagamento enviado':r.receipt==='history'?'Registro de envio':'Pagamento assinado'):'Pagamento recebido';
+  const awaiting = ['pending-session','pending-signal','pending-local'].includes(r.receipt);
+  const verifiedReceipt = ['pending-session','validated-session'].includes(r.receipt);
+  const heading = h('h2');
+  const mark = h('div', { class: 'record-mark' });
   const balance=h('div',{class:'record-balance'});
-  root.append(h('div',{class:'record-mark'},materialIcon(outgoing&&r.receipt!=='signal'?'sound':'check',62)),h('h2',{},title),
+  root.append(mark,heading,
     h('strong',{class:'record-value'},(outgoing?'−':'+')+fmtLMN(r.value,4)+' LMN'),state,balance,
     h('details',{class:'record-proof'},h('summary',{},'Registro da transação'),h('code',{},r.txid)),
     h('button',{class:'cta',onclick:()=>window.dispatchEvent(new CustomEvent('lumen:go',{detail:'universo'}))},'Voltar ao saldo'));
   const update=()=>{
     const height=ctx.chain.txLoc.get(r.txid),pending=ctx.chain.mempool.has(r.txid);
+    const validated = height !== undefined || pending;
+    const waiting = ctx.chain.pendingTx.has(r.txid);
+    heading.textContent = outgoing
+      ? awaiting ? 'Entregue para validação' : (verifiedReceipt || r.receipt==='signal') ? 'Pagamento enviado' : r.receipt==='history' ? 'Registro de envio' : 'Pagamento assinado'
+      : validated ? 'Pagamento recebido' : waiting ? 'Aguardando validação' : 'Validação recusada';
+    mark.replaceChildren(materialIcon(outgoing ? (verifiedReceipt && !awaiting || r.receipt === 'signal') ? 'check' : 'sound' : validated ? 'check' : 'mine',62));
     const b=ctx.wallet.balance(ctx.chain);
     balance.replaceChildren(h('small',{},'Saldo disponível'),h('strong',{},fmtLMN(b.spendable,4)+' LMN'),h('small',{},'Pendente: '+fmtLMN(b.incoming,4)+' LMN · Em maturação: '+fmtLMN(b.immature,4)+' LMN'));
-    state.replaceChildren(h('p',{},outgoing?(r.receipt==='signal'?'Sinal de recebimento não autenticado':r.receipt==='history'?'Registro local · entrega não comprovada':'Entrega ainda não confirmada'):'Assinatura validada neste aparelho'),
-      h('p',{},height!==undefined?'Incluída no bloco local #'+height:pending?'Aguardando inclusão em bloco local':'Não consta na cadeia local atual'),
+    state.replaceChildren(h('p',{},outgoing?(verifiedReceipt?(awaiting?'Recibo da sessão · validação pendente no destino':'Recibo da sessão · validado no destino'):r.receipt==='signal'||r.receipt==='pending-signal'?'Sinal de recebimento não autenticado':r.receipt==='history'?'Registro local · entrega não comprovada':'Entrega ainda não confirmada'):(validated?'Assinatura validada neste aparelho':waiting?'Dados guardados · valor indisponível':'Valor indisponível')),
+      h('p',{},height!==undefined?'Incluída no bloco local #'+height:pending?'Aguardando inclusão em bloco local':waiting?'Aguardando dados da cadeia':'Não consta na cadeia local atual'),
       h('small',{},'Confirmação local não é liquidação global.'));
   };
   update();cleanup.add(ctx.chain.onChange(update));return root;
