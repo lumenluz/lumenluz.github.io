@@ -180,11 +180,11 @@ export class KeyWallet {
    * Monta e assina uma transação: `amount` fótons para `toAddr`, troco para um endereço novo.
    * Usa também saídas recebidas ainda pendentes (mempool), para poder passar adiante offline.
    */
-  async pay(chain, toAddr, amount, fee = 0) {
+  async pay(chain, toAddr, amount, fee = 0, {eligibleKeys=null} = {}) {
     if(!Number.isSafeInteger(amount)||amount<=0||!Number.isSafeInteger(fee)||fee<0||!Number.isSafeInteger(amount+fee))throw new Error('Valor ou taxa inválida');
     if (this.isMine(toHex(toAddr))) throw new Error('Esse endereço é da sua própria carteira');
     const c = this.coins(chain);
-    const pool = [...c.spendable, ...c.incoming].sort((a, b) => b.value - a.value);
+    const pool = [...c.spendable, ...c.incoming].filter(u=>!eligibleKeys||eligibleKeys.has(u.key)).sort((a, b) => b.value - a.value);
     const picked = [],pickedAddresses=new Set();
     let total = 0;
     for (const u of pool) {
