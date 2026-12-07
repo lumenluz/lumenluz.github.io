@@ -12,7 +12,7 @@ import { encodeLocator, encodeBlocks, encodeTxPacket, encodePayment, encodeRecei
 import { toHex, fromHex } from '../src/core/bytes.js';
 import { sharedCoinKeys, paymentEnvelope, handlePacket, sharedHeight, paymentFunding, paymentLocator } from '../src/transport/delivery.js';
 
-import { radioRequest,radioReply,radioImport,queueRadioPayment,radioQueue,radioPacket } from '../src/transport/radio.js';
+import { radioRequest,radioReply,radioImport,queueRadioPayment,radioQueue,radioPacket,releaseRadioPayment } from '../src/transport/radio.js';
 
 const NET = { ...NETWORKS.teste, powLimitBits: 8, coinbaseMaturity: 3 }; // rápido para teste
 
@@ -396,12 +396,13 @@ await test('estação rádio: pedidos limitados, recepção independente, replay
  assert.equal(A.chain.tipHex,B.chain.tipHex);assert.ok(rounds>1);
  const loc=paymentLocator(B.chain),value=COIN,fee=1000,plan=paymentFunding(A.chain,A.wallet,loc,value+fee);
  const tx=await A.wallet.pay(A.chain,await B.wallet.newAddress(),value,fee,{eligibleKeys:plan.keys});
- await A.chain.addTx(tx.bytes);
  const due=Date.now()+10000;const e=queueRadioPayment(A.wallet,A.chain,tx,loc,due,value);
  assert.throws(()=>radioPacket(e,due-1),/horário/);
+ await assert.rejects(releaseRadioPayment(A.chain,e,due-1),/horário/);
+ assert.ok(!A.chain.mempool.has(tx.txidHex),'scheduled transaction must not be broadcast/mined before release');
  const restored=new KeyWallet(memoryKeyStore());restored.importBackup(A.wallet.exportBackup());
  assert.equal(radioQueue(restored).length,1);
- const packet=radioPacket(radioQueue(restored)[0],due);
+ const packet=await releaseRadioPayment(A.chain,radioQueue(restored)[0],due);assert.ok(A.chain.mempool.has(tx.txidHex));
  assert.equal((await radioImport({chain:B.chain},packet)).status,'aceita');
  assert.equal((await radioImport({chain:B.chain},packet)).status,'duplicada');
  assert.equal(B.wallet.balance(B.chain).incoming,value);

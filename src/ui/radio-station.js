@@ -2,7 +2,7 @@ import {h,toast,copyText,downloadBlob,pickFile} from './dom.js';
 import {materialIcon} from './material-icon.js';
 import {makeReceiver,makeTransmitter} from './channels.js';
 import {unlockSound} from '../transport/audio.js';
-import {radioRequest,radioReply,radioImport,radioQueue,queueRadioPayment,radioPacket,RADIO_QUEUE_MAX} from '../transport/radio.js';
+import {radioRequest,radioReply,radioImport,radioQueue,queueRadioPayment,radioPacket,releaseRadioPayment,RADIO_QUEUE_MAX} from '../transport/radio.js';
 import {packetToText,textToPacket} from '../transport/optical.js';
 import {addressFromText,addressToText} from '../core/address.js';
 import {decodePacket,encodeReceiveCode,PKT} from '../core/packets.js';
@@ -22,7 +22,7 @@ export function radioStation(ctx,cleanup,authorize){
   if(closed||emitting)return false;
   const token=epoch;emitting=true;tx?.destroy();
   tx=makeTransmitter(bytes,{filename:'lumen-radio',initialMode:'som',initialProfile:'robusto',guided:true,
-   onState:(event,v)=>{if(token!==epoch)return;if(event==='progress')say(label+' · '+Math.round(v*100)+'%');}});
+   onRequestSound:()=>{if(!emitting&&!closed)void emit(bytes,label);},onState:(event,v)=>{if(token!==epoch)return;if(event==='progress')say(label+' · '+Math.round(v*100)+'%');}});
   media.replaceChildren(tx.el,...(rx?[rx.el]:[]));say(label);
   try{const ok=await tx.startSound();if(token!==epoch||closed)return false;say(ok?'Sinal emitido · entrega não confirmada':'Emissão interrompida');return ok;}
   finally{if(token===epoch)emitting=false;}
@@ -70,8 +70,9 @@ export function radioStation(ctx,cleanup,authorize){
    if(!Number.isSafeInteger(value)||value<=0||!Number.isFinite(time))throw Error('Valor ou data inválida');
    if(!await authorize('Programar '+fmtLMN(value)+' LMN')||closed||wallet.locked)return;
    const plan=paymentFunding(chain,wallet,loc,value+fee);
-   const signed=await wallet.pay(chain,addr,value,fee,{eligibleKeys:plan?.keys||null});
-   const r=await chain.addTx(signed.bytes);if(!['aceita','duplicada','confirmada'].includes(r.status))throw Error(r.reason||r.status);
+   // Restrict delayed payments to confirmed mature inputs so no pending dependency is lost on reload.
+   const keys=plan?.keys||new Set(wallet.coins(chain).spendable.map(c=>c.key));
+   const signed=await wallet.pay(chain,addr,value,fee,{eligibleKeys:keys});
    queueRadioPayment(wallet,chain,signed,loc,time,value);formStatus.textContent='Assinado e guardado. A transmissão ainda não ocorreu.';paintQueue();
   }catch(e){formStatus.textContent=e.message;}finally{busy=false;prepare.disabled=false;}
  });
@@ -79,8 +80,8 @@ export function radioStation(ctx,cleanup,authorize){
   if(closed)return;
   queueBox.replaceChildren(...radioQueue(wallet).map(entry=>{
    const label=h('small',{},entry.due>Date.now()?'Programado · '+new Date(entry.due).toLocaleString('pt-BR'):chain.txLoc.has(entry.txid)?'Incluído na cadeia local · entrega não comprovada':'Pendente de entrega · '+entry.attempts+' emissão(ões)');
-   const send=action('Transmitir',async()=>{if(emitting)return;const packet=radioPacket(entry);void unlockSound();const ok=await emit(packet,'Transmitindo pagamento');if(ok){entry.attempts++;wallet.save();paintQueue();}});
-   const file=action('Exportar pacote',()=>downloadBlob(new Blob([radioPacket(entry)],{type:'application/octet-stream'}),'lumen-radio-'+entry.txid.slice(0,12)+'.lumen'));
+   const send=action('Transmitir',async()=>{if(emitting)return;void unlockSound();const packet=await releaseRadioPayment(chain,entry);const ok=await emit(packet,'Transmitindo pagamento');if(ok){entry.attempts++;wallet.save();paintQueue();}});
+   const file=action('Exportar pacote',async()=>downloadBlob(new Blob([await releaseRadioPayment(chain,entry)],{type:'application/octet-stream'}),'lumen-radio-'+entry.txid.slice(0,12)+'.lumen'));
    const remove=action('Retirar da fila',()=>{if(!confirm('Retirar apenas da fila de rádio? A assinatura e o registro não serão desfeitos.'))return;wallet.state.radioQueue=radioQueue(wallet).filter(x=>x.txid!==entry.txid);wallet.save();paintQueue();});
    return h('section',{class:'radio-queue-entry'},h('strong',{},fmtLMN(entry.amount)+' LMN'),label,h('code',{},entry.txid.slice(0,16)+'…'),h('div',{class:'radio-actions'},send,file,remove));
   }));
@@ -91,6 +92,6 @@ export function radioStation(ctx,cleanup,authorize){
  paintQueue();
  return h('section',{class:'screen radio-station'},h('h2',{},materialIcon('radio',32),' Estação LUMEN'),h('p',{class:'whisper'},'Rádio terrestre ou terminal satelital externo · ponte de áudio. O navegador não sintoniza RF. Rede de teste sem valor. Use somente equipamento e serviço autorizados.'),
   status,h('div',{class:'radio-actions'},find,listen,offer,action('Desligar estação',stop)),media,imp,copy,
-  h('details',{class:'radio-compose'},h('summary',{},'Programar pagamento à distância'),dest,h('div',{class:'radio-actions'},amount,h('span',{},'LMN')),h('label',{},'Não transmitir antes de',due),h('p',{class:'whisper'},'Data local de liberação da fila; a assinatura não tem timelock. A emissão exige o app aberto e sua ação.'),prepare,formStatus),
+  h('details',{class:'radio-compose'},h('summary',{},'Programar pagamento à distância'),dest,h('div',{class:'radio-actions'},amount,h('span',{},'LMN')),h('label',{},'Não transmitir antes de',due),h('p',{class:'whisper'},'Data local de liberação da fila; reserva saldo agora, mas não publica antes da sua ação. A assinatura não tem timelock de consenso.'),prepare,formStatus),
   h('h3',{},'Fila de pagamentos'),queueBox,h('p',{class:'whisper'},'Sinal emitido não é entrega confirmada. Sincronize a cadeia e valide no destinatário. Nenhum satélite conectado automaticamente.'));
 }

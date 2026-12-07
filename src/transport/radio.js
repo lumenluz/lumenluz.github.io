@@ -32,6 +32,14 @@ export function radioPacket(entry,now=Date.now()){
  const bytes=fromBase64(entry.packet);if(bytes.length>RADIO_PACKET_MAX)throw Error('Pacote fora do limite');
  const p=decodePacket(bytes);if(p.type!==PKT.PAYMENT&&p.type!==PKT.TX)throw Error('Pagamento inválido');return bytes;
 }
+// The queue is an outbound reservation. Validate/release only when locally due;
+// storing a signature is not permission to broadcast or mine it early.
+export async function releaseRadioPayment(chain,entry,now=Date.now()){
+ const bytes=radioPacket(entry,now),p=decodePacket(bytes);
+ const r=await chain.addTx(p.tx);
+ if(!['aceita','duplicada','confirmada'].includes(r.status)||r.txidHex!==entry.txid)throw Error(r.reason||'Pagamento não aceito na cadeia local');
+ return bytes;
+}
 export async function radioImport(ctx,bytes){
  const p=decodePacket(bytes);
  if(p.type!==PKT.BLOCKS&&p.type!==PKT.PAYMENT&&p.type!==PKT.TX)throw Error('Pacote de rádio não utilizado');
