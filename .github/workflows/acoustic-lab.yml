@@ -150,6 +150,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: node tests/bench-vectors.mjs
       - run: node tests/ofdm-link-recovery.mjs
       - run: node tests/ofdm-discovery-browser-codec.mjs
       - run: npm run build

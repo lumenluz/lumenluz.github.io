@@ -46,6 +46,7 @@ function load(path) {
 }
 
 load(ENTRY);
+const BENCH='src/ui/audio-bench.js';load(BENCH);
 
 const runtime = `(function () {
 'use strict';
@@ -56,7 +57,7 @@ function __require(p) {
   return __cache.get(p);
 }
 ${[...modules.values()].join('\n\n')}
-__require(${JSON.stringify(ENTRY)});
+if(new URLSearchParams(location.search).get('lab')==='audio'){void __require(${JSON.stringify(BENCH)}).audioBench();}else{__require(${JSON.stringify(ENTRY)});}
 })();`;
 
 const esc = (s) => s.replace(/<\/script/gi, '<\\/script');
