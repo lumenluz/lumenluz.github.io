@@ -24,7 +24,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const network=h('div',{class:'universe-network'},'Rede de teste · LMN sem valor');
   const balance=h('strong',{class:'universe-balance-value'},'—');
   const pending=h('small',{class:'universe-pending'}),backup=h('button',{class:'universe-backup',hidden:true,onclick:()=>onNavigate('cofre')},'Guardar minhas palavras');
-  const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},title,h('small',{class:'universe-eyebrow'},'SALDO DISPONÍVEL'),h('div',{class:'universe-balance'},balance,h('small',{},'LMN')),pending,backup),h('div',{class:'universe-top-right'},h('div',{class:'universe-tools'},productCommands(true),back),network));
+  const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},title,h('small',{class:'universe-eyebrow'},'SALDO DISPONÍVEL'),h('div',{class:'universe-balance'},balance,h('small',{},'LMN')),pending,backup),h('div',{class:'universe-top-right'},h('div',{class:'universe-tools'},h('button',{class:'home-radio material-command','aria-label':'Sincronizar rede por rádio',title:'Sincronizar rede por rádio',onclick:()=>onNavigate('radio')},materialIcon('radio',27)),productCommands(true),back),network));
   const height=h('strong',{},'—'),rate=h('strong',{},'—'),status=h('small',{},'');
   const details=h('div',{class:'universe-detail',role:'status','aria-live':'polite'});
   const markers=h('div',{class:'universe-markers'});

@@ -3,6 +3,7 @@ import {AcousticLink,readLink} from '../transport/link.js';
 import {ofdmEnabled,fullOfdmEnabled} from '../transport/ofdm-discovery.js';
 import {handlePacket,directProofStatus,paymentFunding,paymentEnvelope,paymentLocator} from '../transport/delivery.js';
 import {materialIcon} from './material-icon.js';
+import {radioStation} from './radio-station.js';
 // LUMEN v0.2 — as cinco telas sobre a Cadeia de Luz. Pouca palavra, dado preciso.
 import { h, svgIcon, toast, copyText, downloadBlob, pickFile, fmtTime, fmtDuration } from './dom.js';
 import { makeTransmitter, makeReceiver } from './channels.js';
@@ -697,3 +698,5 @@ export function chainTab(ctx, refresh, cleanup) {
     h('details',{class:'scan-option'},h('summary',{},'Compartilhar LUMEN'),passBox));
 }
 
+
+export function radioTab(ctx,refresh,cleanup){return radioStation(ctx,cleanup,title=>askPin(ctx.wallet,title,cleanup));}
