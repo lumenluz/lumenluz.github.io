@@ -120,9 +120,8 @@ self.addEventListener('fetch', (e) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   url.hash = '';
-  const page = url.href === SCOPE || url.href === INDEX;
-  if (request.mode === 'navigate' && page) e.respondWith(navigation(request));
-  if (ASSETS.includes(url.href)) e.respondWith(caches.open(CACHE).then(c => c.match(request)).then(r => r || fetch(request)));
+  if (url.href === INDEX || (request.mode === 'navigate' && url.href === SCOPE)) e.respondWith(navigation(request));
+  else if (ASSETS.includes(url.href)) e.respondWith(caches.open(CACHE).then(c => c.match(request)).then(r => r || fetch(request)));
 });
 `);
 writeFileSync(join(ROOT, 'dist', 'icon.svg'), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#07080a"/><circle cx="256" cy="256" r="120" fill="#ffb547" opacity=".35"/><circle cx="256" cy="256" r="70" fill="#ffb547"/><circle cx="256" cy="256" r="30" fill="#fff8e6"/><path d="M120 170a170 170 0 000 172M392 170a170 170 0 010 172" stroke="#ffb547" stroke-width="18" fill="none" stroke-linecap="round"/><path d="M256 40v50M256 422v50" stroke="#7ef0ff" stroke-width="18" stroke-linecap="round"/></svg>`);

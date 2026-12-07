@@ -145,6 +145,8 @@ async function cachedPublicFiles(browser) {
     await pinScreen(page).waitFor();
     assert.equal(await page.locator('meta[name=lumen-build]').getAttribute('content'), build);
     assert.equal(await page.locator('.radio-station').count(), 0);
+    const offlineDownload = await page.evaluate(async () => (await fetch('./index.html')).text());
+    assert.equal(offlineDownload, stored.html);
   } finally { await ctx.close(); }
 }
 
