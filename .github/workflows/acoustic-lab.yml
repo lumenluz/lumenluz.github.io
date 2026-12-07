@@ -182,3 +182,13 @@ jobs:
           name: direct-ofdm-comparison
           path: qa-acoustic/
           if-no-files-found: warn
+
+  orbital-shield-model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node tests/orbital-shield-lab.mjs
