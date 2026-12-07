@@ -33,11 +33,11 @@ export function microphoneError(e) {
 }
 
 /** Toca um pacote no alto-falante. Retorna { done: Promise, stop(), seconds }. */
-export async function playPacket(bytes, profileId, { volume = 0.7, repeat = 1, onProgress } = {}) {
+export async function playPacket(bytes, profileId, { volume = 0.7, repeat = 1, onProgress, onWave } = {}) {
   const ctx = audioContext();
   await runningContext(ctx);
   let samples;
-  if(profileId==='ofdm'){try{samples=encodeOfdmDiscovery(bytes,ctx.sampleRate,volume);}catch{samples=modulate(bytes,'normal',ctx.sampleRate,{volume,repeat});}}
+  if(profileId==='ofdm'||profileId==='ofdm-full'){try{samples=encodeOfdmDiscovery(bytes,ctx.sampleRate,volume,profileId==='ofdm-full');}catch{samples=modulate(bytes,'normal',ctx.sampleRate,{volume,repeat});}}
   else samples=modulate(bytes,profileId,ctx.sampleRate,{volume,repeat});
   const buffer = ctx.createBuffer(1, samples.length, ctx.sampleRate);
   buffer.copyToChannel(samples, 0);
@@ -46,13 +46,13 @@ export async function playPacket(bytes, profileId, { volume = 0.7, repeat = 1, o
   src.connect(ctx.destination);
   const seconds = samples.length / ctx.sampleRate;
   const t0 = ctx.currentTime;
-  let raf = 0;
-  const tick = () => { onProgress?.(Math.min(1, (ctx.currentTime - t0) / seconds)); raf = requestAnimationFrame(tick); };
-  let stopped=false;
-  const done = new Promise((resolve) => { src.onended = () => { cancelAnimationFrame(raf); if(!stopped)onProgress?.(1); try{src.disconnect();}catch{} resolve(!stopped); }; });
+  let raf = 0,lastWave=-Infinity,stopped=false;
+  const showWave=(pcm,rate)=>{try{onWave?.(pcm,rate);}catch{/* visuals never interrupt transport */}};
+  const tick = () => {if(stopped)return;const elapsed=Math.max(0,ctx.currentTime-t0);onProgress?.(Math.min(1,elapsed/seconds));if(onWave&&elapsed-lastWave>=1/30){lastWave=elapsed;const offset=Math.min(samples.length,Math.floor(elapsed*ctx.sampleRate));showWave(samples.subarray(offset,offset+1024),ctx.sampleRate);}raf=requestAnimationFrame(tick);};
+  const done = new Promise((resolve) => { src.onended = () => { cancelAnimationFrame(raf);showWave(null,ctx.sampleRate); if(!stopped)onProgress?.(1); try{src.disconnect();}catch{} resolve(!stopped); }; });
   src.start();
   tick();
-  return { done, seconds, stop: () => { stopped=true;cancelAnimationFrame(raf);try { src.stop(); } catch { /* já parou */ } } };
+  return { done, seconds, stop: () => { stopped=true;cancelAnimationFrame(raf);showWave(null,ctx.sampleRate);try { src.stop(); } catch { /* já parou */ } } };
 }
 
 /** Gera um WAV PCM 16-bit mono — para gravar em fita, mandar por rádio ou arquivar. */
@@ -139,7 +139,7 @@ export class MicReceiver {
       this.source = ctx.createMediaStreamSource(stream);
       const newDemod=()=>{const d=profileId==='auto'?new AutoDemodulator(ctx.sampleRate,this.h):new Demodulator(ctx.sampleRate,profileId,this.h);if(this.sensitivity)d.setSensitivity(this.sensitivity);return d;};
       this.demod=newDemod();
-      const resetOfdm=()=>{this.ofdm?.destroy();this.ofdm=null;if(this.h.discovery&&ofdmSupported(ctx.sampleRate)){try{this.ofdm=createOfdmDiscoveryDecoder(ctx.sampleRate,this.h.onPacket);}catch{}}};resetOfdm();
+      const resetOfdm=()=>{this.ofdm?.destroy();this.ofdm=null;if(this.h.discovery&&ofdmSupported(ctx.sampleRate)){try{this.ofdm=createOfdmDiscoveryDecoder(ctx.sampleRate,this.h.onPacket,{full:this.h.fullOfdm===true});}catch{}}};resetOfdm();
       const raw=stream.getAudioTracks()[0]?.getSettings?.()||{};
       const settings={echoCancellation:raw.echoCancellation,noiseSuppression:raw.noiseSuppression,autoGainControl:raw.autoGainControl,channelCount:raw.channelCount};
       let total=0,lastReport=0,energy=0,count=0,paused=false,first;

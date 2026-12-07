@@ -3,6 +3,13 @@ import {concatBytes,bytesEqual,randomBytes} from '../core/bytes.js';
 import {decodePacket,encodeReceiveCode,PKT} from '../core/packets.js';
 export const LINK={PROBE:1,REPLY:2,OFFER:3,ACCEPT:4,READY:5};
 export const LINK_GUARD=900;
+// A lost probe is not evidence of incompatible hardware. Stay in the negotiated
+// mode long enough to recover losses; use legacy modes only after bounded retries.
+function retryProfile(preferred,n,discovery=false){
+  if(preferred==='ofdm-full')return n<3?'ofdm-full':discovery&&n===3?'ofdm':'robusto';
+  if(preferred==='ofdm')return n<3?'ofdm':'robusto';
+  return n===0?preferred:'robusto';
+}
 export function linkFrame(kind,nonce,offer){
   if(!(nonce instanceof Uint8Array)||nonce.length!==8||!Object.values(LINK).includes(kind))throw Error('Sinal de descoberta inválido');
   if(kind===LINK.OFFER&&!(offer instanceof Uint8Array))throw Error('Endereço ausente');
@@ -22,7 +29,7 @@ export function readLink(bytes){
   return {kind,nonce};
 }
 export function linkProfile(received,quality){
-  if(received==='ofdm')return 'ofdm';
+  if(received==='ofdm'||received==='ofdm-full')return received;
   // Only use measured input / a successfully decoded profile. No device-model guesses.
   if(received==='robusto'||(quality?.rms>0&&quality.rms<.012)||(quality?.toneFraction>0&&quality.toneFraction<.53))return 'robusto';
   return 'normal';
@@ -42,7 +49,7 @@ export class AcousticLink {
   async talk(kind,phase,profile,after,guard=LINK_GUARD){
     if(this.closed||this.sending)return false;
     this.clear();const token=++this.token;this.sending=true;this.state(phase,{profile});
-    if(guard)await new Promise(resolve=>this.schedule(resolve,guard));
+    if(guard)await new Promise(resolve=>this.schedule(resolve,profile.startsWith('ofdm')?Math.max(guard,1400):guard));
     if(this.closed||token!==this.token)return false;
     let ok=false;try{ok=await this.emit(linkFrame(kind,this.nonce,kind===LINK.OFFER?this.offer:null),profile);}catch{}
     if(this.closed||token!==this.token)return false;
@@ -53,20 +60,20 @@ export class AcousticLink {
   probe(){
     if(this.closed||this.connected)return;
     if(this.attempt>=5){this.state('retry',{reason:'Nenhuma resposta ao sinal'});return;}
-    const n=this.attempt++;const profile=n===0||(n===1&&this.preferred==='ofdm')?this.preferred:'robusto';
+    const profile=retryProfile(this.preferred,this.attempt++,true);
     void this.talk(LINK.PROBE,'announce',profile,()=>{this.state('listen');this.after(6000,()=>this.probe());},0);
   }
   offerAgain(){
     if(this.closed||this.connected)return;
     if(this.attempt>=5){this.state('retry',{reason:'Endereço não confirmado'});return;}
-    const n=this.attempt++;const profile=n===0||(n===1&&this.profile==='ofdm')?this.profile:'robusto';
-    void this.talk(LINK.OFFER,'offer',profile,()=>{this.state('offer-listen');this.after(7000,()=>this.offerAgain());});
+    const profile=retryProfile(this.profile,this.attempt++);
+    void this.talk(LINK.OFFER,'offer',profile,()=>{this.state('offer-listen');this.after(profile.startsWith('ofdm')?8000:7000,()=>this.offerAgain());});
   }
   acceptAgain(){
     if(this.closed||this.connected)return;
     if(this.attempt>=5){this.state('retry',{reason:'Conexão não confirmada'});return;}
-    const n=this.attempt++;const profile=n===0||(n===1&&this.profile==='ofdm')?this.profile:'robusto';
-    void this.talk(LINK.ACCEPT,'accept',profile,()=>{this.state('ready-listen');this.after(this.profile==='ofdm'?12000:32000,()=>this.acceptAgain());});
+    const profile=retryProfile(this.profile,this.attempt++);
+    void this.talk(LINK.ACCEPT,'accept',profile,()=>{this.state('ready-listen');this.after(this.profile.startsWith('ofdm')?17000:32000,()=>this.acceptAgain());});
   }
   retry(){
     if(this.closed||this.sending)return;
@@ -88,7 +95,7 @@ export class AcousticLink {
         if(this.peerOffer&&!bytesEqual(this.peerOffer.addrs[0],msg.offer.addrs[0]))return true;
         const first=!this.peerOffer;this.peerOffer=msg.offer;this.profile=linkProfile(profile,this.quality());if(first)this.attempt=0;this.acceptAgain();
       }else if(this.nonce&&bytesEqual(msg.nonce,this.nonce)&&msg.kind===LINK.READY&&this.peerOffer&&!this.connected){
-        this.clear();this.connected=true;this.state('connected');this.onConnected(this.peerOffer);
+        this.clear();this.connected=true;this.state('connected');this.onConnected(this.peerOffer,profile==='ofdm-full'?'ofdm-full':profile);
       }
     }else if(this.nonce&&bytesEqual(msg.nonce,this.nonce)){
       if(msg.kind===LINK.REPLY&&!this.connected&&(this.phase==='listen'||this.phase==='offer-listen')){

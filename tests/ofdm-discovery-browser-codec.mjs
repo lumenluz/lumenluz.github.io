@@ -6,7 +6,9 @@ import '../src/vendor/ofdm-encoder-48000.js';
 import '../src/vendor/ofdm-decoder-48000.js';
 import {wrapDiscovery,unwrapDiscovery,encodeOfdmDiscovery,createOfdmDiscoveryDecoder,ofdmSupported} from '../src/transport/ofdm-discovery.js';
 import {linkFrame,LINK} from '../src/transport/link.js';
-import {encodeReceiveCode} from '../src/core/packets.js';
+import {encodeReceiveCode,encodeAck} from '../src/core/packets.js';
+import {fragmentPacket,FragmentReceiver} from '../src/transport/fragments.js';
+import {wrapFull,unwrapFull} from '../src/transport/ofdm-discovery.js';
 import {bytesEqual} from '../src/core/bytes.js';
 const pins={44100:{encoder:"f669ef5731c137f3b7c1e69cef87ec34ec33949a",decoder:"5207aa29aa893a4cddf2647b99014569aec25f5d"},48000:{encoder:"e75103a29c315454f6079e7c4554155085e13530",decoder:"80b8df2a1d967320f1bd757c678a2083880163d9"}};
 for(const rate of [44100,48000])for(const kind of ['encoder','decoder']){
@@ -25,4 +27,14 @@ for(const kind of Object.values(LINK)){
   assert.ok(got.some(x=>bytesEqual(x,frame)),'exact OFDM frame '+kind+' at '+rate);assert.ok(got.every(x=>bytesEqual(x,frame)));
   console.log('OFDM DISCOVERY',kind,rate,frame.length,wave.length/rate);
  }
+}
+
+const payload=Uint8Array.from({length:1100},(_,i)=>(i*73+5)%256),transfer=await fragmentPacket(payload);
+for(const rate of [44100,48000]){
+ const collector=new FragmentReceiver(),got=[];const rx=createOfdmDiscoveryDecoder(rate,b=>got.push(b),{full:true});
+ const frames=[...transfer.frames,encodeAck(new Uint8Array(32))];
+ for(const frame of frames){const bad=wrapFull(frame);bad[7]^=1;assert.equal(unwrapFull(bad),null);assert.equal(unwrapDiscovery(wrapFull(frame)),null);const wave=encodeOfdmDiscovery(frame,rate,.8,true);for(let i=0;i<wave.length;i+=1024)rx.push(wave.subarray(i,i+1024));rx.push(new Float32Array(rate));}
+ rx.destroy();assert.equal(got.length,frames.length);
+ let result;for(let i=0;i<transfer.frames.length;i++){assert.ok(bytesEqual(got[i],frames[i]));const r=await collector.push(got[i]);if(r.packet)result=r.packet;}
+ assert.ok(bytesEqual(result,payload));assert.ok(bytesEqual(got.at(-1),frames.at(-1)));console.log('FULL OFDM fragments and ACK',rate,'Hz',got.length);
 }

@@ -6,7 +6,8 @@ import { h, svgIcon, toast, copyText, downloadBlob, pickFile, fmtDuration } from
 import { PROFILES, estimateSeconds, bitrate } from '../transport/modem.js';
 import { playPacket, packetToWav, decodeAudioFile, MicReceiver, unlockSound } from '../transport/audio.js';
 import { animateQR, CameraReceiver, packetToText, textToPacket } from '../transport/optical.js';
-import { Spectrum } from './visual.js';
+import { Spectrum,emissionWave } from './visual.js';
+import {ofdmSupported} from '../transport/ofdm-discovery.js';
 import { encodeReceiveCode } from '../core/packets.js';
 import { addressFromText } from '../core/address.js';
 
@@ -43,15 +44,16 @@ function pills(options, value, onChange) {
 
 // ------------------------------------------------------------------ TRANSMISSOR
 
-export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, guided=false, initialProfile, maxRepairs=4, onRequestSound, initialMode='som' } = {}) {
+export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, guided=false, initialProfile, maxRepairs=4, onRequestSound, initialMode='som',fullTransport=false } = {}) {
   let mode = ['som','luz','texto'].includes(initialMode)?initialMode:'som';
   let profile = PROFILES[initialProfile]?initialProfile:PROFILES[prefs.profile] ? prefs.profile : 'normal';
-  let player = null, qr = null, epoch=0, playing=false, startSound=null, destroyed=false, transfer=null, repairRounds=0;
-  const segmented=()=>packet.length>360||estimateSeconds(packet.length,profile)>SOUND_MAX_SECONDS;
-  const duration=()=>segmented()?Array.from({length:Math.ceil(packet.length/FRAGMENT_BYTES)},(_,i)=>estimateSeconds(Math.min(FRAGMENT_BYTES,packet.length-i*FRAGMENT_BYTES)+42,profile)+.25).reduce((a,b)=>a+b,0):estimateSeconds(packet.length,profile)+.25;
+  let player = null, qr = null, wave=null, epoch=0, playing=false, startSound=null, destroyed=false, transfer=null, repairRounds=0;
+  let fast=fullTransport===true;
+  const segmented=()=>packet.length>360||(!fast&&estimateSeconds(packet.length,profile)>SOUND_MAX_SECONDS);
+  const duration=()=>fast?(segmented()?Math.ceil(packet.length/FRAGMENT_BYTES):1)*4:segmented()?Array.from({length:Math.ceil(packet.length/FRAGMENT_BYTES)},(_,i)=>estimateSeconds(Math.min(FRAGMENT_BYTES,packet.length-i*FRAGMENT_BYTES)+42,profile)+.25).reduce((a,b)=>a+b,0):estimateSeconds(packet.length,profile)+.25;
   const repair=async frame=>{if(destroyed||playing||!transfer||repairRounds>=maxRepairs)return false;const missing=decodeRepair(frame,transfer);if(!missing?.length)return false;repairRounds++;return startSound(missing);};
   const body = h('div', { class: 'tx-body' });
-  const stopAll = () => { epoch++;playing=false;player?.stop();player=null;qr?.stop();qr=null; };
+  const stopAll = () => { epoch++;playing=false;player?.stop();player=null;wave?.stop();qr?.stop();qr=null; };
 
   const renderSom = () => {
     const info = h('div', { class: 'meta' });
@@ -62,7 +64,8 @@ export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, g
       info.classList.toggle('warn', big);
     };
     upd();
-    const ring = h('button', { class: 'emit', title: 'Tocar' }, h('i', { class: 'emit-ring' }), h('i', { class: 'emit-core' }, svgIcon('play', 26)));
+    const emission=wave=emissionWave();
+    const ring = h('button', { class: 'emit', title: 'Tocar','aria-label':'Tocar' }, h('i', { class: 'emit-ring' }), h('i', { class: 'emit-core' }, svgIcon('play', 26)));
     const mark = () => ring.classList.toggle('off', packet.length>MAX_TRANSFER_BYTES);
     mark();
     startSound=async(indices=null)=>{
@@ -80,7 +83,7 @@ export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, g
         ring.classList.add('live');ring.querySelector('.emit-core').replaceChildren(svgIcon('stop',22));
         for(let i=0;i<frames.length;i++){
           if(token!==epoch||destroyed)return false;
-          const p=await playPacket(frames[i],profile,{volume:.8,onProgress:v=>{if(token===epoch){const progress=(i+v)/frames.length;ring.style.setProperty('--p',progress);info.textContent='Transmitindo · '+Math.round(progress*100)+'%';onState?.('progress',progress);}}});
+          const p=await playPacket(frames[i],fast?'ofdm-full':profile,{volume:.8,onWave:(pcm,sr)=>{if(token===epoch)emission.feed(pcm,sr);},onProgress:v=>{if(token===epoch){const progress=(i+v)/frames.length;ring.style.setProperty('--p',progress);info.textContent='Transmitindo · '+Math.round(progress*100)+'%';onState?.('progress',progress);}}});
           if(token!==epoch||destroyed){p.stop();return false;}
           player=p;const ok=await p.done;if(token!==epoch||!ok)return false;
           if(player===p)player=null;
@@ -88,12 +91,12 @@ export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, g
         info.textContent='Som transmitido · aguardando resposta';result=true;
         return true;
       }catch(e){if(token===epoch){info.textContent=e.message;toast(e.message,'err');}return false;}
-      finally{if(token===epoch){playing=false;player=null;ring.classList.remove('live');ring.querySelector('.emit-core').replaceChildren(svgIcon('play',26));onState?.(result?'sent':'interrupted');}}
+      finally{if(token===epoch){emission.stop();playing=false;player=null;ring.classList.remove('live');ring.querySelector('.emit-core').replaceChildren(svgIcon('play',26));onState?.(result?'sent':'interrupted');}}
     };
     ring.onclick=()=>{if(playing){stopAll();ring.classList.remove('live');ring.querySelector('.emit-core').replaceChildren(svgIcon('play',26));info.textContent='Transmissão interrompida';onState?.('interrupted');}else if(onRequestSound)onRequestSound();else void startSound();};
     return h('div', { class: 'tx-sound' },
-      ring,
-      profilesPanel(pills(Object.keys(PROFILES).map((id) => ({ value: id, label: PROFILE_NAMES[id] })), profile, (v) => { stopAll();profile = v; prefs.profile = v; savePrefs(); upd(); mark(); })),
+      h('div',{class:'spectrum-wrap emission-panel'},emission.canvas,ring),
+      profilesPanel(pills(Object.keys(PROFILES).map((id) => ({ value: id, label: PROFILE_NAMES[id] })), profile, (v) => { stopAll();fast=false;profile = v; prefs.profile = v; savePrefs(); upd(); mark(); })),
       h('div', { class: 'row center' }, info,
         h('button',{class:'icon-btn',title:'Baixar gravação WAV para rádio ou fita','aria-label':'Baixar gravação WAV',onclick:async e=>{
           if(playing||destroyed)return;
@@ -130,14 +133,14 @@ export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, g
     (v) => { mode = v; render();onMode?.(v); });
   const el = h('div', { class: 'tx'+(guided?' guided-channel':'') }, body, guided?h('details',{class:'channel-alternatives'},h('summary',{},'Outros meios'),picker):picker);
   render();
-  return { el, repair, destroy:()=>{destroyed=true;stopAll();}, startSound:()=>mode==='som'&&startSound?startSound():Promise.resolve(false), isPlaying:()=>playing, mode:()=>mode, duration, pause:stopAll, selectQR:()=>{if(!destroyed)picker.querySelector('[aria-label="QR"]')?.click();} };
+  return { el, repair, destroy:()=>{destroyed=true;stopAll();}, startSound:()=>mode==='som'&&startSound?startSound():Promise.resolve(false), isPlaying:()=>playing, mode:()=>mode, duration, pause:stopAll, useNative:()=>{fast=false;}, selectQR:()=>{if(!destroyed)picker.querySelector('[aria-label="QR"]')?.click();} };
 }
 
 // ------------------------------------------------------------------ RECEPTOR
 
-export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,onSignal,onMode,onState,guided=false,maxRepairs=4,discovery=false,initialMode='mic',hidePicker=false }) {
+export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,onSignal,onMode,onState,guided=false,maxRepairs=4,discovery=false,fullOfdm=false,initialMode='mic',hidePicker=false }) {
   let mode = ['mic','cam','file','text'].includes(initialMode)?initialMode:'mic';
-  let profile = PROFILES[prefs.profile] ? prefs.profile : 'normal';
+  let profile = PROFILES[prefs.profile] ? prefs.profile : 'normal',repairProfile=profile;
   const fragments=new FragmentReceiver();let repairTimer=null,repairPlayer=null,repairCount=0,destroyed=false,queue=Promise.resolve(),starting=null;
   let mic = null, cam = null, spectrum = null, startListening=null, generation=0;
   let measured={rms:0,toneFraction:0,samples:0,sampleRate:0},lastTone=0;
@@ -156,9 +159,9 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
       const request=fragments.repair(key);if(!request)return;
       if(ignoreSound?.()){scheduleRepair(key,3000);return;}
       repairCount++;
-      try{onState?.('repair');setStatus('Recuperando partes…','live');const p=await playPacket(request,profile,{volume:.8});
+      try{onState?.('repair');setStatus('Recuperando partes…','live');const p=await playPacket(request,repairProfile,{volume:.8});
         if(destroyed||token!==generation){p.stop();return;}repairPlayer=p;await p.done;if(repairPlayer===p)repairPlayer=null;
-        if(token===generation){onState?.('active');scheduleRepair(key,45000);}
+        if(token===generation){onState?.('active');scheduleRepair(key,repairProfile==='ofdm-full'?12000:45000);}
       }catch(e){if(token===generation)setStatus('Reenvie o pagamento','warn');}
     },delay);
   };
@@ -169,9 +172,10 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
       if(destroyed||token!==generation)return;
       if(isRepairFrame(bytes)){await onRepair?.(bytes,origin);return;}
       if(isFragmentFrame(bytes)){
+        repairProfile=receivedProfile==='ofdm-full'?'ofdm-full':profile;
         const r=await fragments.push(bytes);if(destroyed||token!==generation||r.duplicate)return;
         setProg(r.received/r.count);setStatus(r.received+' / '+r.count+' partes','live');onState?.('fragment',r.received/r.count);
-        if(!r.packet){if(origin==='som')scheduleRepair(r.key,r.last?1600:45000);return;}
+        if(!r.packet){if(origin==='som')scheduleRepair(r.key,r.last?1600:repairProfile==='ofdm-full'?9000:45000);return;}
         clearTimeout(repairTimer);repairCount=0;bytes=r.packet;
       }
       await onPacket(bytes,origin,receivedProfile);
@@ -187,7 +191,7 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
       const token=generation;
       setMicState('requesting');setStatus('Permita o microfone','live');
       const receiver=new MicReceiver({
-        discovery,
+        discovery,fullOfdm,
         suspendDecoding:()=>!!(ignoreSound?.()||repairPlayer),
         onCapture:({samples,sampleRate,rms,settings})=>{if(token===generation){measured={...measured,samples,sampleRate,rms,settings};body.dataset.samples=String(samples);body.dataset.sampleRate=String(sampleRate);body.dataset.rms=rms.toFixed(5);}},
         onFrame:(mag,rms,frac,best)=>{if(token===generation){if(best>=0&&frac>.35){measured.toneFraction=frac;measured.rms=rms;lastTone=performance.now();}spectrum?.feed(mag,rms,frac,best);}},
