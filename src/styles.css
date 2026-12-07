@@ -895,3 +895,12 @@ body.single-return .top .net{font-size:10px}
 
 /* Outbound PCM shares the receiver's quiet spectrum language. */
 .product-shell .emission-panel,.emission-panel{position:relative;width:100%;max-width:390px;display:grid;place-items:center;background:transparent;border:0;border-radius:0;box-shadow:none;animation:none;height:clamp(132px,26vh,224px);overflow:hidden}.emission-panel .emission-wave{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.emission-panel .emission-glyph,.emission-panel .emit{position:relative;z-index:1}.product-shell .emission-panel .emit{width:94px;height:94px}.product-shell .emission-panel .emit-core{width:66px;height:66px}.emission-glyph{display:grid;place-items:center;width:76px;height:76px;border-radius:50%;background:radial-gradient(circle at 35% 25%,#4b4b42,#161a1c 78%);box-shadow:inset 0 1px #c6bfa43b,0 5px 20px #0005}.conversation-flow[data-phase=choice] .tx-sound .emit{pointer-events:none;opacity:.45}
+
+.home-radio{width:48px;height:48px;min-height:44px;padding:7px;border-radius:17px;background:linear-gradient(145deg,#333638e8,#181b1fe8);border:1px solid #b6aa8629}
+.radio-station{width:min(100%,560px);margin:0 auto;padding:18px 14px 32px;display:grid;gap:14px;min-width:0}
+.radio-station h2{display:flex;align-items:center;gap:8px;font:400 23px var(--sans)}.radio-station h3{font:500 16px var(--sans)}
+.radio-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.radio-actions .cta{flex:1;min-width:120px;padding:10px;min-height:44px;font-size:12px}
+.radio-status,.radio-queue-entry,.radio-compose{padding:14px;border:1px solid #b6aa8629;border-radius:13px;background:#191c20c9;overflow-wrap:anywhere}
+.radio-compose[open],.radio-queue-entry,.radio-queue{display:grid;gap:10px}.radio-compose label{display:grid;gap:6px;font-size:12px}.radio-compose input{max-width:100%;color:inherit;background:#15181b;border:1px solid #b6aa8640;border-radius:8px;padding:10px}
+.radio-media{display:grid;gap:10px;min-width:0}.radio-queue-entry code{font-size:11px}.radio-queue-entry small{color:#a5aca4}
+@media(max-width:359px){.home-radio{width:44px;height:44px}.universe-tools{gap:4px}}
