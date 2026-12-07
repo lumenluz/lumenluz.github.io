@@ -1,6 +1,6 @@
 import {shouldLock,transferDeadline,HIDDEN_LIMIT} from './ui/session-lock.js';
 // LUMEN v0.2 — ponto de entrada (Cadeia de Luz, rede de teste).
-import { h, svgIcon } from './ui/dom.js';
+import { h, svgIcon, toast } from './ui/dom.js';
 import { logoSVG, Cosmos, celebrate } from './ui/visual.js';
 import { universeView } from './ui/universe.js';
 import {installProductArt,confirmationsTab,transactionRecordTab} from './ui/product-shell.js';
@@ -19,7 +19,7 @@ let current=['enviar','receber','cadeia','confirmacoes'].includes(fromHash)?from
 let homeIntent=HOME_ALIASES.has(fromHash)?fromHash:'universo';
 const TABS=[
   {id:'luz',view:walletTab},
-  {id:'universo',view:(ctx,refresh,cleanup)=>universeView(ctx,getMiner(ctx),show,cleanup,local=>activeTransfer?h('p',{class:'whisper'},'Encerre a transferência antes de alterar as chaves da carteira.'):vaultTab(ctx,refresh,local))},
+  {id:'universo',view:(ctx,refresh,cleanup)=>universeView(ctx,getMiner(ctx),show,cleanup,local=>hasTransfers()?h('p',{class:'whisper'},'Encerre a transferência antes de alterar as chaves da carteira.'):vaultTab(ctx,refresh,local))},
   {id:'enviar',view:sendTab},{id:'receber',view:receiveTab},{id:'transacao',view:transactionRecordTab},
   {id:'cadeia',view:(ctx,refresh,cleanup)=>{
     const scan=chainTab(ctx,refresh,cleanup);
@@ -28,10 +28,22 @@ const TABS=[
   }}
 ];
 const cleanup = new Set();
-let activeTransfer=null;
+let activeTransfer=null;const parkedTransfers=new Map();const hasTransfers=()=>!!activeTransfer||parkedTransfers.size>0;
 const transferHost=h('div',{class:'transfer-background',hidden:true,inert:true,'aria-hidden':'true'});
-function endTransfer(){if(!activeTransfer)return;const old=activeTransfer;activeTransfer=null;for(const fn of old.cleanup){try{fn();}catch{}}old.view?.remove();transferHost.replaceChildren();}
-function transferNotice(){const t=activeTransfer;if(!t)return null;const status=h('span',{});const update=()=>{status.textContent=t.view.querySelector('.conversation-title')?.textContent||'Transferência aberta';};update();const observer=new MutationObserver(update);observer.observe(t.view,{childList:true,subtree:true,characterData:true});cleanup.add(()=>observer.disconnect());return h('aside',{class:'transfer-notice'},h('span',{role:'status','aria-live':'polite'},status),h('button',{class:'link',onclick:()=>show(t.id)},'Retomar'),h('button',{class:'link',onclick:()=>{if(window.confirm('Encerrar a comunicação? Uma transação já assinada continua no histórico.')){endTransfer();deadline=0;render();}}},'Encerrar'));}
+function disposeTransfer(t){if(!t)return;for(const fn of t.cleanup){try{fn();}catch{}}t.view?.remove();}
+function endTransfer(){const old=activeTransfer;activeTransfer=null;disposeTransfer(old);}
+function endAllTransfers(){endTransfer();for(const t of parkedTransfers.values())disposeTransfer(t);parkedTransfers.clear();transferHost.replaceChildren();}
+function parkTransfer(){
+ const t=activeTransfer;if(!t)return true;
+ if(t.view.dataset.phase==='channel'){endTransfer();return true;}
+ if(t.view.lumenPause?.()===false){toast('Aguarde a conclusão desta etapa segura.','info');return false;}
+ t.view.dataset.paused='true';parkedTransfers.set(t.id,t);activeTransfer=null;transferHost.append(t.view);return true;
+}
+function transferNotice(){
+ if(!parkedTransfers.size)return null;
+ return h('aside',{class:'transfer-notice','aria-label':'Operações pausadas'},...Array.from(parkedTransfers.values(),t=>
+  h('div',{class:'transfer-notice-row'},h('span',{role:'status'},(t.id==='enviar'?'Envio':'Recebimento')+' pausado · '+(t.view.querySelector('.conversation-title')?.textContent||'Pendente')),h('button',{class:'link',onclick:()=>show(t.id)},'Retomar'),h('button',{class:'link',onclick:()=>{if(window.confirm('Encerrar esta comunicação? Uma transação assinada permanece no histórico.')){parkedTransfers.delete(t.id);disposeTransfer(t);render();}}},'Encerrar'))));
+}
 const sky = h('canvas', { class: 'cosmos', 'aria-hidden': 'true' });
 const cosmos = new Cosmos(sky);
 const navHost = h('div',{class:'product-nav-host',hidden:true});
@@ -70,7 +82,7 @@ function render(animate = false) {
   navHost.hidden=true;navHost.replaceChildren();
   const w = ctx.wallet;
   const authorized=w.ready&&w.protected&&!w.locked;
-  if(!authorized)endTransfer();
+  if(!authorized)endAllTransfers();
   brandBtn.disabled=!authorized;
   brandBtn.classList.toggle('away',authorized&&current!=='universo');
   if(!authorized)document.body.classList.add('product-shell','auth-shell');
@@ -81,13 +93,15 @@ function render(animate = false) {
   if(w.ready&&authorized&&HOME_ALIASES.has(current)){homeIntent=current==='universo'?homeIntent:current;current='universo';}
   const tab = TABS.find((t) => t.id === (current==='confirmacoes'?'cadeia':current));
   if(current==='universo')document.body.classList.add('universe-open');
-  let view;
+  let view,resume=false;
   if(current==='enviar'||current==='receber'){
     if(activeTransfer?.id===current)view=activeTransfer.view;
-    else{endTransfer();const own=new Set();view=tab.view(ctx,render,own);activeTransfer={id:current,view,cleanup:own};}
-  }else{if(activeTransfer)transferHost.append(activeTransfer.view);view=tab.view(ctx,render,cleanup);}
+    else if(parkedTransfers.has(current)){activeTransfer=parkedTransfers.get(current);parkedTransfers.delete(current);view=activeTransfer.view;resume=true;}
+    else{const own=new Set();view=tab.view(ctx,render,own);activeTransfer={id:current,view,cleanup:own};}
+  }else view=tab.view(ctx,render,cleanup);
   if(current==='universo'){const notice=transferNotice();if(notice)view.append(notice);}
   main.replaceChildren(h('div',{class:animate&&current!=='universo'?'enter':''},view));
+  if(resume){delete view.dataset.paused;view.lumenResume?.();}
   if(current==='universo'){view.lumenOpen?.(homeIntent);homeIntent='universo';}
   else if(w.ready&&w.protected)document.body.classList.add('product-shell','single-return');
   updateHeader();
@@ -95,7 +109,7 @@ function render(animate = false) {
 
 async function lockNow() {
   if (!ctx?.wallet.protected) return;
-  deadline=0;endTransfer();ctx.transferRecord=null;await ctx.wallet.lock();
+  deadline=0;endAllTransfers();ctx.transferRecord=null;await ctx.wallet.lock();
   current = 'luz';homeIntent='universo';
   render(true);
 }
@@ -118,8 +132,7 @@ function show(id) {
   if(id==='trancar'){deadline=0;void lockNow();return;}
   if(activeTransfer&&id!==activeTransfer.id){
     if(id==='transacao'&&ctx.transferRecord?.receipt!=='history')endTransfer();
-    else if(!activeTransfer.view.dataset.keepTransfer)endTransfer();
-    else if(!HOME_ALIASES.has(id)){show(activeTransfer.id);return;}
+    else if(!parkTransfer())return;
   }
   if(id!==current&&!activeTransfer)deadline=transferDeadline(id,Date.now(),!!navigator.userActivation?.isActive&&!document.hidden);
   if(ctx?.wallet.ready&&ctx.wallet.protected&&!ctx.wallet.locked&&HOME_ALIASES.has(id)){

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {chromium} from 'playwright';
 import {createServer} from 'node:http';
 import {readFile,mkdir,writeFile} from 'node:fs/promises';
@@ -40,7 +41,7 @@ try{
    const n=++from.frames,key=frame.phase==='send'?'payment':frame.linkPhase;
    const target=direct?from.name==='A'&&key==='payment':from.name==='B'&&['announce','ready'].includes(key)||from.name==='A'&&['accept','payment'].includes(key);
    const drop=target&&!lost.has(key);if(drop)lost.add(key);
-   traces.push({from:from.name,n,seconds:frame.seconds,phase:frame.phase,linkPhase:frame.linkPhase,drop,key});console.log('WIRE',JSON.stringify(traces.at(-1)));
+   traces.push({from:from.name,n,seconds:frame.seconds,phase:frame.phase,linkPhase:frame.linkPhase,drop,key,waveHash:createHash('sha256').update(frame.pcm).digest('hex')});console.log('WIRE',JSON.stringify(traces.at(-1)));
    if(!drop)await to.p.evaluate(f=>window.qaReceiveWave(f),frame);
  });
  for(const d of [a,b]){
@@ -79,7 +80,9 @@ try{
  await a.p.locator('.transfer-notice').getByRole('button',{name:'Retomar'}).click();
  assert.equal(await a.p.locator('input.amount').inputValue(),'5','connected form survives navigation');
  await b.p.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
+ assert.ok(await b.p.evaluate(()=>window.qaCaptureTracks.every(t=>t.readyState==='ended')),'paused receive must release microphone');
  await b.p.locator('.transfer-notice').getByRole('button',{name:'Retomar'}).click();
+ await b.p.waitForFunction(()=>document.querySelector('.rx-body')?.dataset.micState==='active');
  assert.equal(await b.p.locator('.product-receive').getAttribute('data-phase'),'payment');await a.p.getByRole('button',{name:'assinar',exact:true}).click();
  await a.p.locator('.pin-sheet').waitFor();for(const digit of '123456')await a.p.locator('.pin-sheet').getByRole('button',{name:digit,exact:true}).click();
  await a.p.waitForFunction(()=>['send','choice'].includes(document.querySelector('.product-send')?.dataset.phase),{},{timeout:20000});
@@ -90,12 +93,11 @@ try{
  await a.p.waitForFunction(()=>document.querySelector('.tx .emission-wave')?.dataset.emitting==='true',{},{timeout:8000});
  await a.p.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
  await a.p.locator('.transfer-notice').waitFor();
+ assert.ok(await a.p.evaluate(()=>window.qaCaptureTracks.every(t=>t.readyState==='ended')),'paused send must release microphone');
  await a.p.locator('.transfer-notice').getByRole('button',{name:'Retomar'}).click();
  await a.p.waitForFunction(()=>document.querySelector('.product-send')?.dataset.phase==='listen',{},{timeout:480000});
  assert.equal(await a.p.locator('.conversation-content>.tx:visible').count(),0);
  assert.equal(await a.p.locator('.conversation-content>.rx:visible').count(),1);
- await b.p.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
- await b.p.locator('.transfer-notice').waitFor();
  await b.p.locator('.transaction-record[data-kind="recebido"]').waitFor({timeout:180000});
  await a.p.locator('.transaction-record[data-kind="enviado"]').waitFor({timeout:35000});
  assert.match(await b.p.locator('.record-value').innerText(),/\+5/);
@@ -103,13 +105,18 @@ try{
  assert.equal(await a.p.locator('.transaction-record').getAttribute('data-txid'),await b.p.locator('.transaction-record').getAttribute('data-txid'));
  assert.match(await a.p.locator('.transaction-record-state').innerText(),/não autenticado/);
  const framesAtEnd=traces.length;await new Promise(r=>setTimeout(r,8000));
+ for(const d of [a,b])await d.p.locator('.universe-wallet:visible').waitFor();
  assert.equal(traces.length,framesAtEnd,'no sound after terminal records');
  for(const d of [a,b]){assert.equal(await d.p.locator('.conversation-flow,.rx,.tx').count(),0,'no communication UI remains');assert.ok(await d.p.evaluate(()=>window.qaCaptureTracks.length>0&&window.qaCaptureTracks.every(t=>t.readyState==='ended')),'all captured microphone tracks must end');}
  assert.equal(traces.filter(x=>x.phase==='ack').length,1,'exactly one receipt');
  if(direct){assert.equal(traces.filter(x=>x.phase==='announce').length,1,'one destination announcement');assert.equal(traces.filter(x=>x.phase==='pairing').length,0,'no handshake');if(directFull){assert.equal(traces.find(x=>x.phase==='announce').seconds,traces.find(x=>x.phase==='ack').seconds,'same short waveform for address and receipt');}}else assert.ok(lost.has('announce')&&lost.has('accept')&&lost.has('ready'),'lost initial probe, acceptance and readiness must recover');
  assert.ok(lost.has('payment'),'payment fragment lost');
  if(full){const payment=traces.filter(x=>x.phase==='send'),ack=traces.filter(x=>x.phase==='ack');assert.ok(payment.length>0&&payment.every(x=>x.seconds<4),'payment must actually use short OFDM frames');assert.ok(ack.length===1&&ack[0].seconds<4,'receipt must use OFDM');}
- assert.ok(traces.filter(x=>x.from==='B'&&!x.drop).length>=3,'discovery, repair, ACK');
+ const lostPayment=traces.find(x=>x.drop&&x.key==='payment');
+ const replayed=traces.some(x=>!x.drop&&x.from===lostPayment?.from&&x.key==='payment'&&x.waveHash===lostPayment.waveHash);
+ const repaired=traces.some(x=>x.from==='B'&&x.phase==='repair'&&!x.drop);
+ assert.ok(replayed||repaired,'the dropped payment waveform must be replayed or requested through selective repair');
+ assert.ok(traces.filter(x=>x.from==='B'&&!x.drop).length>=2,'discovery and ACK required');
  await a.p.screenshot({path:out+'/browser-sent-receipt.png',fullPage:true});
  await b.p.screenshot({path:out+'/browser-payment-received.png',fullPage:true});
  assert.deepEqual(errors,[]);

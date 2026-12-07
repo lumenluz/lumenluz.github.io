@@ -1,6 +1,6 @@
 import {blockTexture as texture} from './block-material.js';
 import { h, svgIcon } from './dom.js';
-import {productCommands} from './product-shell.js';
+import {productCommands,networkControl,shareLumenApp} from './product-shell.js';
 import {materialIcon} from './material-icon.js';
 import { NEBULA } from './universe-art.js';
 import {CORE_ART} from './core-art.js';
@@ -24,7 +24,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const network=h('div',{class:'universe-network'},'Rede de teste · LMN sem valor');
   const balance=h('strong',{class:'universe-balance-value'},'—');
   const pending=h('small',{class:'universe-pending'}),backup=h('button',{class:'universe-backup',hidden:true,onclick:()=>onNavigate('cofre')},'Guardar minhas palavras');
-  const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},title,h('small',{class:'universe-eyebrow'},'SALDO DISPONÍVEL'),h('div',{class:'universe-balance'},balance,h('small',{},'LMN')),pending,backup),h('div',{class:'universe-top-right'},h('div',{class:'universe-tools'},productCommands(true),back),network));
+  const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},title,h('small',{class:'universe-eyebrow'},'SALDO DISPONÍVEL'),h('div',{class:'universe-balance'},balance,h('small',{},'LMN')),pending,backup),h('div',{class:'universe-top-right'},h('div',{class:'universe-tools'},productCommands(true),back),network,h('div',{class:'universe-access'},networkControl(ctx,cleanup),h('button',{class:'home-share-control','aria-label':'Enviar o aplicativo LUMEN',title:'Compartilhar o arquivo LUMEN, não moedas',onclick:()=>void shareLumenApp()},materialIcon('shareapp',25),h('span',{},'Enviar LUMEN')))));
   const height=h('strong',{},'—'),rate=h('strong',{},'—'),status=h('small',{},'');
   const details=h('div',{class:'universe-detail',role:'status','aria-live':'polite'});
   const markers=h('div',{class:'universe-markers'});
