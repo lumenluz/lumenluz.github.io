@@ -66,6 +66,7 @@ export class Chain {
     this._rebuild();
     const stored = await this.store.loadBlocks();
     for (const bytes of stored) await this.addBlock(bytes, { trusted: true, save: false, quiet: true });
+    for(const bytes of await (this.store.loadPending?.()||[])) await this.addTx(bytes,{quiet:true});
     this._emit({ type: 'init' });
     return this;
   }
@@ -368,7 +369,7 @@ export class Chain {
    * Recebe uma transação avulsa (pagamento por som/luz/texto).
    * status: 'aceita' | 'duplicada' | 'confirmada' | 'pendente' | 'conflito' | 'inválida'
    */
-  async addTx(bytes, opts = {}) { return this._serial(() => this._addTx(bytes, opts)); }
+  async addTx(bytes, opts = {}) { return this._serial(async()=>{const r=await this._addTx(bytes,opts);if(r.status==='pendente'&&this.store.savePending)await this.store.savePending(r.txidHex,bytes);if(r.status==='confirmada'&&this.store.deletePending)await this.store.deletePending(r.txidHex);return r;}); }
 
   async _addTx(bytes, { quiet = false, noRetry = false } = {}) {
     let tx;
@@ -390,6 +391,7 @@ export class Chain {
       if (!u) {
         const previous=toHex(inp.prevTxid);
         if(this.txLoc.has(previous))return {status:'conflito',txidHex,reason:'saída já gasta ou inexistente na cadeia local'};
+        if(!this.pendingTx.has(txidHex)&&this.pendingTx.size>=256)return {status:'inválida',txidHex,reason:'Fila de validação cheia'};
         this.pendingTx.set(txidHex, bytes);
         if (!quiet) this._emit({ type: 'tx', txidHex });
         return { status: 'pendente', txidHex, reason: 'este aparelho ainda não conhece as moedas gastas — sincronize a cadeia com quem pagou' };
