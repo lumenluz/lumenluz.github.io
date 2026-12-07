@@ -39,7 +39,7 @@ code, .mono { font-family: var(--mono); }
 .top-r { display: flex; gap: 18px; align-items: center; font: 12px var(--mono); color: var(--amber2); letter-spacing: 0.06em; }
 .net { display: inline-flex; align-items: center; gap: 7px; color: var(--faint); text-transform: uppercase; font-size: 10px; letter-spacing: 0.18em; }
 .net i { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
-.net.off { color: var(--ok); } .net.off i { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+.net.off { color: var(--amber2); } .net.off i { background: var(--amber2); }
 
 /* ---------------- dock ---------------- */
 .dock { position: fixed; z-index: 10; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; gap: 4px; padding: 6px;

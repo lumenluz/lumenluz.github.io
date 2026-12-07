@@ -121,6 +121,7 @@ try {
       else assert.ok(['received', 'included'].includes(status));
       assert.equal(await record.locator('.record-value').innerText(), channel === 'Rádio' ? '1,00000001 LMN' : '+1,00000001 LMN');
       assert.equal(await record.locator('.transaction-record-state').isVisible(), false);
+      assert.equal(await p.locator('.top .net').isVisible(), false);
       assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await record.getByText('Detalhes da transação',{exact:true}).click();
       assert.equal(await record.locator('code').innerText(), txidHex);

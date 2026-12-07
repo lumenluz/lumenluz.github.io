@@ -55,12 +55,11 @@ function updateHeader() {
   if (!ctx || pageLeaving || locking) return;
   const { chain, wallet } = ctx;
   menuBtn.classList.add('hidden');
-  heightEl.classList.toggle('hidden', !(wallet.ready && wallet.protected));
   const ns = ctx.netStatus;
   const on = ns?.running;
   heightEl.replaceChildren(h('i'), h('span', { class: 'net-id' }, `${NET.id} · `), `#${chain.height.toLocaleString('pt-BR')}`, h('span', {}, on ? ` · internet ${ns.connected}/${ns.relays.length}` : ' · offline'), getMiner(ctx).auto && getMiner(ctx).running ? h('span', { class: 'confirming' }, ' · confirmando') : '');
   heightEl.className = `net ${on && ns.connected ? 'live' : on ? '' : 'off'}`;
-  heightEl.classList.toggle('hidden',!(wallet.ready&&wallet.protected));
+  heightEl.classList.toggle('hidden',current==='transacao'||!(wallet.ready&&wallet.protected));
   heightEl.title = on ? 'Sincronizando pela internet (relays Nostr). Tudo o que chega é validado neste aparelho.' : 'Internet desligada no LUMEN — sincronize por som, luz, texto ou arquivo';
 }
 
