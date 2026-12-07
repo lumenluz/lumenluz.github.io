@@ -15,7 +15,10 @@ Leia antes de propor alterações. Identificadores são permanentes; novas evid�
 | AC-005 | Redundância GF(256) | tests/erasure-wire-lab.mjs; run 47729268594 job 146334635767: 114 recuperações de uma perda, 158 de duas, 272 corrupções rejeitadas, 27 cenários insuficientes; protótipo apenas, 50% de redundância por grupo completo |
 | UX-002 | Ondas reais de emissão | PR 22 incorporada via PR 23; testes de PCM virtual, publicação e28fae9 |
 | FIELD-001 | Falhas físicas recorrentes | relato do operador em 2026-12-06: celular/celular, celular/notebook, offline/online, pagamentos não concluídos. Sem logs anexados; causa e versão exata de cada tentativa não confirmadas. Bloqueador prioritário |
-| FIELD-002 | Diagnóstico local exportável | PR 24 head e1800153; QA 47732211986 aprovada, P2P 47732211928 em execução na última consulta; não publicado; não é correção de pagamento |
+| FIELD-002 | Diagnóstico local exportável | PR 24 head e1800153; QA 47732211986 e P2P 47732211928 aprovados; publicado via 66d34fc, Pages 47733043524; não é correção de pagamento |
+| FIELD-003 | Bancada acústica web | PR 26, publicação c986c17 / Pages 47734200398; 40/40 quadros digitais em quatro combinações de sample rate; ver FIELD-005 para evidência física |
+| FIELD-004 | Variante direta FSK | PR 27, CI 47734137861 e 47734137820 aprovados; não publicada; comparação virtual com padrões de perda diferentes |
+| FIELD-005 | Primeiros logs físicos cruzados | [FIELD-005.md](FIELD-005.md); OFDM decodificado nos dois sentidos, 202 B exatos, sequência incompleta; reinícios de escuta confundem medição, pagamento físico ainda não comprovado |
 | RES-001 | Pesquisa científica e mudança de metodologia | [FIELD-RESEARCH.md](FIELD-RESEARCH.md); pendente de execução física |
 
 ## Registro de pesquisa: não confundir referência com adoção
