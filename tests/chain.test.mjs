@@ -377,5 +377,12 @@ await test('localizador esparso encontra ancestral depois de mineração indepen
  await P.chain.addTx(tx.bytes);const env=paymentEnvelope(P.chain,loc,tx.txidHex,tx.bytes);
  assert.equal(env.compact,true);assert.equal((await handlePacket({chain:Q.chain},env.packet,'luz')).status,'aceita');
 });
+await test('localizador compacto conserva pontos úteis para 25 vs 740 blocos',async()=>{
+ const best=Array.from({length:741},(_,i)=>i.toString(16).padStart(16,'0')+'0'.repeat(48));
+ const receiver={height:740,best},sender={height:25,best:best.slice(0,26)};
+ const loc=paymentLocator(receiver);assert.ok(loc.length<=11);
+ const common=sharedHeight(sender,loc);assert.ok(common>=10&&common<=25,'must not fall back to genesis');
+ assert.equal(sharedHeight(receiver,loc),740);
+});
 console.log(`\n${passed} testes passaram.`);
 

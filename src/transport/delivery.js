@@ -1,7 +1,7 @@
 // Shared decoded packet dispatch: used by UI and the acoustic integration laboratory.
 import {decodePacket,encodePayment,PKT} from '../core/packets.js';
 import {decodeTx,outKey} from '../core/tx.js';
-import {toHex} from '../core/bytes.js';
+import {toHex,fromHex} from '../core/bytes.js';
 // Conservative preflight for the experimental direct flow only: no signing when
 // the receiver's advertised tip is not on our active chain, or proof is incomplete.
 export function directProofStatus(chain,locator){
@@ -37,8 +37,13 @@ export function sharedCoinKeys(chain,wallet,locator,needed){
 // Exponential locator, bounded to 11 hashes so the announcement fits 128 B
 // including OFDM wrapper. These hashes are hints, not trust anchors.
 export function paymentLocator(chain){
- const loc=chain.locator(3);
- return loc.length<=11?loc:[...loc.slice(0,10),loc.at(-1)];
+ const h=chain.height;
+ if(h<=10)return chain.best.slice().reverse().map(x=>fromHex(x).slice(0,8));
+ // Recent tips plus geometrically spaced absolute heights: unlike truncating
+ // a tip-relative exponential list, this retains points near a much shorter peer.
+ const heights=new Set([h,h-1,h-2,0]);
+ for(let i=1;i<=7;i++)heights.add(Math.floor(Math.pow(h,(8-i)/8)));
+ return [...heights].filter(x=>x>=0&&x<=h).sort((a,b)=>b-a).map(x=>fromHex(chain.best[x]).slice(0,8));
 }
 function tipHeight(chain,locator){
  if(!locator?.length||locator[0].length!==8)return -1;
