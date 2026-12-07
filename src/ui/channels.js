@@ -135,7 +135,7 @@ export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, g
 
 // ------------------------------------------------------------------ RECEPTOR
 
-export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,onSignal,onMode,onState,guided=false,maxRepairs=4 }) {
+export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,onSignal,onMode,onState,guided=false,maxRepairs=4,discovery=false }) {
   let mode = 'mic';
   let profile = PROFILES[prefs.profile] ? prefs.profile : 'normal';
   const fragments=new FragmentReceiver();let repairTimer=null,repairPlayer=null,repairCount=0,destroyed=false,queue=Promise.resolve(),starting=null;
@@ -187,6 +187,7 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
       const token=generation;
       setMicState('requesting');setStatus('Permita o microfone','live');
       const receiver=new MicReceiver({
+        discovery,
         suspendDecoding:()=>!!(ignoreSound?.()||repairPlayer),
         onCapture:({samples,sampleRate,rms,settings})=>{if(token===generation){measured={...measured,samples,sampleRate,rms,settings};body.dataset.samples=String(samples);body.dataset.sampleRate=String(sampleRate);body.dataset.rms=rms.toFixed(5);}},
         onFrame:(mag,rms,frac,best)=>{if(token===generation){if(best>=0&&frac>.35){measured.toneFraction=frac;measured.rms=rms;lastTone=performance.now();}spectrum?.feed(mag,rms,frac,best);}},
