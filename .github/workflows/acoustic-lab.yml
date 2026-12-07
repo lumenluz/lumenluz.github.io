@@ -113,6 +113,10 @@ jobs:
             shared: '1'
             loss: '0'
             late: '1'
+          - scenario: dropped-offers
+            shared: '1'
+            loss: '0'
+            dropOffers: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -127,6 +131,7 @@ jobs:
           LUMEN_QUICK_SHARED: ${{ matrix.shared }}
           LUMEN_QUICK_LOSS: ${{ matrix.loss }}
           LUMEN_QUICK_LATE: ${{ matrix.late }}
+          LUMEN_QUICK_DROP_OFFERS: ${{ matrix.dropOffers }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

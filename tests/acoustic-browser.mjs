@@ -7,6 +7,7 @@ const dist=resolve('dist'),out=resolve(process.env.LUMEN_QA_OUTPUT||'qa-acoustic
 const server=createServer(async(req,res)=>{try{const p=new URL(req.url,'http://localhost').pathname,file=resolve(dist,'.'+(p==='/'?'/index.html':p));if(!file.startsWith(dist+'/'))throw Error('path');res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.webmanifest':'application/manifest+json','.svg':'image/svg+xml'})[extname(file)]||'application/octet-stream');res.end(await readFile(file));}catch{res.writeHead(404);res.end();}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://localhost:'+server.address().port;const codec=process.env.LUMEN_DISCOVERY_CODEC,directFull=codec==='direct-ofdm',direct=codec==='direct'||directFull,full=codec==='ofdm-full'||directFull,ofdm=codec==='ofdm'||full;
 const quick=codec==='quick',quickLoss=process.env.LUMEN_QUICK_LOSS,quickShared=process.env.LUMEN_QUICK_SHARED==='1',quickLate=process.env.LUMEN_QUICK_LATE==='1';
+const dropOffers=quick&&process.env.LUMEN_QUICK_DROP_OFFERS==='1';
 const browser=await chromium.launch({headless:true,args:['--autoplay-policy=no-user-gesture-required','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
 const deadline=setTimeout(()=>{console.error('acoustic browser deadline');process.exit(1);},840000);
 const traces=[],errors=[];let a,b;
@@ -37,11 +38,13 @@ try{
    return{ctx,p,name,frames:0};
  };
  a=await setup('A');b=await setup('B');
- const lost=new Set();
+ const lost=new Set();let discardedOffers=0;
  for(const [from,to] of [[a,b],[b,a]])await from.p.exposeFunction('qaForwardWave',async frame=>{
    const n=++from.frames,key=frame.phase==='send'?'payment':frame.linkPhase;
    const target=quick?['1','auto'].includes(quickLoss)&&from.name==='A'&&key==='payment':direct?from.name==='A'&&key==='payment':from.name==='B'&&['announce','ready'].includes(key)||from.name==='A'&&['accept','payment'].includes(key);
-   const drop=target&&!lost.has(key);if(drop)lost.add(key);
+   const lostOffer=dropOffers&&from.name==='B'&&frame.phase==='announce'&&discardedOffers<2;
+   if(lostOffer)discardedOffers++;
+   const drop=lostOffer||target&&!lost.has(key);if(drop)lost.add(key);
    const discardFirstCopy=quick&&quickLoss==='1'&&from.name==='B'&&frame.phase==='ack';
    traces.push({from:from.name,n,seconds:frame.seconds,phase:frame.phase,linkPhase:frame.linkPhase,drop,key,discardFirstCopy,at:performance.now()});console.log('WIRE',JSON.stringify(traces.at(-1)));
    if(!drop)await to.p.evaluate(f=>window.qaReceiveWave(f),{...frame,discardFirstCopy});
@@ -101,11 +104,13 @@ try{
    await a.p.locator('.universe-dock').getByRole('button',{name:'Transferir',exact:true}).click();
    let started=performance.now();
    await a.p.locator('.channel-choice').getByRole('button',{name:'Som',exact:true}).click();
-   if(quickLate){
+   if(quickLate||dropOffers){
      await a.p.getByText('Som sem resposta',{exact:true}).waitFor({timeout:20000});
-     assert.equal(traces.length,2,'a missed pairing uses only two short probes');
-     assert.ok(traces.every(frame=>frame.seconds<2));
-     await listen();
+     const probes=traces.filter(frame=>frame.from==='A');
+     assert.equal(probes.length,2,'a missed pairing uses only two short probes');
+     assert.ok(probes.every(frame=>frame.seconds<2));
+     if(quickLate)await listen();
+     else assert.ok(discardedOffers>0,'the receiver must stay on the session after losing its response');
      started=performance.now();
      await a.p.getByRole('button',{name:'Tentar novamente',exact:true}).click();
    }
@@ -161,8 +166,8 @@ try{
    }
    assert.deepEqual(errors,[]);
    const firstSignalDelay=(firstProbe.at-started)/1000;
-   console.log('QUICK PAYMENT',JSON.stringify({elapsed,emitted,firstExchange,firstSignalDelay,quickLoss,quickShared,quickLate,frames:traces.length,renderer}));
-   await writeFile(out+'/browser-quick.json',JSON.stringify({passed:true,elapsed,emitted,firstExchange,firstSignalDelay,quickLoss,quickShared,quickLate,renderer,traces},null,2));
+   console.log('QUICK PAYMENT',JSON.stringify({elapsed,emitted,firstExchange,firstSignalDelay,quickLoss,quickShared,quickLate,discardedOffers,frames:traces.length,renderer}));
+   await writeFile(out+'/browser-quick.json',JSON.stringify({passed:true,elapsed,emitted,firstExchange,firstSignalDelay,quickLoss,quickShared,quickLate,discardedOffers,renderer,traces},null,2));
  } else {
  await a.p.locator('.universe-dock').getByRole('button',{name:'Transferir',exact:true}).click();
  await a.p.locator('.channel-choice').getByRole('button',{name:'Som',exact:true}).click();

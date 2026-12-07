@@ -277,12 +277,13 @@ export function sendTab(ctx, refresh, cleanup) {
   const labels = ['Destino', 'Valor', 'Entrega'];
 
   const chooseDest=()=>{epoch++;stopDiscovery?.();discoveryRx?.destroy();pairPlayer?.stop();delete root.dataset.keepTransfer;delete root.dataset.linkPhase;const stage=conversationStage(root),panel=channelChoice(stepDest);stage.mount(panel);stage.show('channel','Conectar carteira','',panel);const pending=pendingSends();if(pending)stage.extra.append(h('details',{class:'conversation-pending'},h('summary',{},'Pagamentos anteriores'),pending));};
-  const stepDest=(channel='mic')=>{
+  const stepDest=(channel='mic', retryNonce=null)=>{
     const startAt = performance.now() + SOUND_START_DELAY;
     destFast=false;receiptSession=null;
     if(channel==='mic')void unlockSound();
     delete root.dataset.keepTransfer;const token=++epoch;let paired=false,link,player=null,playing=false,discoveryTimer=null,probeTimer=null;stopDiscovery?.();discoveryRx?.destroy();pairPlayer?.stop();pairPlayer=null;pairReady=Promise.resolve();
-    const quick = channel === 'mic' && quickAudio(), nonce = quick ? randomBytes(8) : null;
+    // Uma nova tentativa pode recuperar a resposta já preparada pelo destinatário.
+    const quick = channel === 'mic' && quickAudio(), nonce = quick ? retryNonce ?? randomBytes(8) : null;
     const stage=conversationStage(root),wave=outgoingSignal(),signal=wave.el,retry=quick?retrySound():h('button',{class:'cta',hidden:true},'Tentar novamente');
     const live=()=>!closed&&token===epoch&&!paired;
     const finish=(p,origin)=>{if(!live())return;paired=true;root.dataset.keepTransfer='true';clearTimeout(discoveryTimer);clearTimeout(probeTimer);dest=p.addrs[0];destLoc=p.locator?.length?p.locator:null;destOrigin=origin;link.stop();rx.destroy();void stepValue();};
@@ -338,7 +339,7 @@ export function sendTab(ctx, refresh, cleanup) {
       probeTimer = setTimeout(() => void probe(attempt + 1).catch(discoveryFailed), 4000);
     };
     const discoveryFailed = () => { if (live()) { rx.pause(); retry.hidden = false; stage.show('retry', 'Som interrompido', '', rx.el); } };
-    retry.onclick=()=>{if(!quick&&live()&&!link.closed){void rx.startListening().then(ok=>{if(ok&&live()){retry.hidden=true;link.retry();}});}else stepDest(channel);};
+    retry.onclick=()=>{if(!quick&&live()&&!link.closed){void rx.startListening().then(ok=>{if(ok&&live()){retry.hidden=true;link.retry();}});}else stepDest(channel,nonce);};
     discoveryRx=rx;stopDiscovery=()=>{clearTimeout(discoveryTimer);clearTimeout(probeTimer);link.stop();player?.stop();wave.stop();rx.destroy();};cleanup.add(stopDiscovery);stage.mount(rx.el,signal);stage.show(channel==='mic'?'discover':'manual',channel==='mic'?'Procurando carteira':'Ler destino',channel==='mic'&&!quick?'Aproxime o aparelho que vai receber.':'',rx.el);stage.extra.append(retry,changeChannel(chooseDest));
     const pending=pendingSends();if(pending)stage.extra.append(h('details',{class:'conversation-pending'},h('summary',{},'Pagamentos anteriores'),pending));
     if(channel!=='mic')return;

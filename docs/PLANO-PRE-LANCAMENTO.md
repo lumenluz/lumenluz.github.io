@@ -24,6 +24,8 @@ Este roteiro complementa os [critérios de lançamento comercial](RELEASE-GATES.
 
 A luz do Universo indica evidência recente de uma ponta coincidente. Por internet, ela usa um bloco idêntico ao da ponta validada e um evento recente assinado por outra identidade Nostr, recebido de um relay ainda conectado. Por rádio, ela usa uma ponta verificada por escuta recente. O indicador amarelo significa que falta evidência atual. Desligar a internet do LUMEN fecha as conexões de relay e preserva a operação offline.
 
+Se o aparelho que envia ficar sem resposta por som, o ícone de repetir reutiliza o pedido da mesma sessão. O destinatário pode responder de novo se já estava escutando e a primeira resposta se perdeu. Os testes de navegador incluem destinatário que começa depois e respostas que se perdem antes do pareamento.
+
 ## Próxima entrega de interface e privacidade
 
 | Requisito | Evidência necessária |
