@@ -460,13 +460,13 @@ export function receiveTab(ctx, refresh, cleanup) {
     announceAddress=addrs[0].slice();
     codeTx=makeTransmitter(encodeReceiveCode(addrs,chain.locator(4)),{filename:'lumen-endereco',guided:true});
     link=new AcousticLink({role:'receive',preferred:fullOfdmEnabled()?'ofdm-full':ofdmEnabled()?'ofdm':'normal',address:addrs[0],locator:chain.locator(4),quality:()=>rx.quality(),
-      emit:async(bytes,profile)=>{if(!live())return false;linkPlaying=true;try{const p=await playPacket(bytes,profile,{volume:.85,onWave:(pcm,sr)=>{if(live())wave.feed(pcm,sr);}});if(!live()){p.stop();return false;}linkPlayer=p;return await p.done;}finally{wave.stop();linkPlaying=false;linkPlayer=null;}},
+      emit:async(bytes,profile)=>{if(!live())return false;linkPlaying=true;try{const p=await playPacket(bytes,profile,{volume:.85,onWave:(pcm,sr)=>{if(live())wave.feed(pcm,sr);}});if(!live()){p.stop();return false;}linkPlayer=p;return await p.done;}finally{wave.stop();if(token===generation){linkPlaying=false;linkPlayer=null;}}},
       onState:(phase,detail)=>{if(!live())return;diag('link',{role:root.classList.contains('product-send')?'send':'receive',link:phase,codec:detail?.profile});root.dataset.linkPhase=phase;retry.hidden=phase!=='retry';root.dataset.peerDetected=String(phase==='connected');const talk=['announce','offer','ready'].includes(phase);stage.show(phase==='retry'?'retry':talk?'announce':phase==='connected'?'payment':'listen',phase==='retry'?'Não conectou':phase==='connected'?'Conectado':talk?'Emitindo sinal':'Ouvindo resposta',phase==='retry'?(detail?.reason||'Aproxime os aparelhos.'):phase==='connected'?'Aguardando pagamento':'',talk?signal:rx.el);},
       onConnected:()=>{paired=true;root.dataset.keepTransfer='true';root.dataset.peerDetected='true';arm(120000);}});
     stage.mount(signal,rx.el,codeTx.el);stage.show('prepare','Preparando recebimento','',rx.el);
     retry.onclick=()=>{if(live()&&!link.closed&&!paired){void rx.startListening().then(ok=>{if(ok&&live()){retry.hidden=true;arm(120000);link.retry();}});}else void stepWait();};
     stage.extra.append(retry,changeChannel(chooseReceive));
-    root.lumenPause=()=>{if(processing||done||linkPlaying)return false;clearTimeout(receiveTimer);clearTimeout(receiveAbsolute);if(paired){rx.pause();}else{generation++;stopAll();}return true;};
+    root.lumenPause=()=>{if(processing||done)return false;clearTimeout(receiveTimer);clearTimeout(receiveAbsolute);if(paired){link?.stop();linkPlayer?.stop();linkPlayer=null;linkPlaying=false;rx.pause();}else{generation++;stopAll();}wave.stop();return true;};
     root.lumenResume=()=>{if(paired){void rx.startListening().then(ok=>{if(ok&&live()){arm(120000);receiveAbsolute=setTimeout(expire,600000);}});}else void stepWait();};
     const ready=await listening;if(live()){if(ready){arm(120000);receiveAbsolute=setTimeout(expire,600000);link.start();}else{stage.show('prepare','Ative o microfone','',rx.el);retry.hidden=false;}}
   };
@@ -480,9 +480,9 @@ export function receiveTab(ctx, refresh, cleanup) {
     const wave=outgoingSignal(),signal=wave.el;
     const announce=h('button',{class:'cta',hidden:true},'Emitir endereço');
     const retryListen=h('button',{class:'link',hidden:true},'Ativar escuta');
-    let addressPacket=null,busy=false;
-    const listen=async()=>{if(!live())return false;stage.show('prepare','Preparando recebimento','',rx.el);
-      const ok=rx.isListening()||await rx.startListening();if(!live())return false;
+    let addressPacket=null,busy=false,paused=false,emissionAttempt=0;
+    const listen=async()=>{if(!live()||paused)return false;stage.show('prepare','Preparando recebimento','',rx.el);
+      const ok=rx.isListening()||await rx.startListening();if(!live()||paused)return false;
       retryListen.hidden=ok;announce.hidden=!addressPacket;
       stage.show(ok?'payment':'retry',ok?'Aguardando pagamento':'Ative o microfone','',rx.el);return ok;};
     rx=makeReceiver({guided:true,hidePicker:true,discovery:directFull(),fullOfdm:directFull(),onPacket:accept,autoRepair:true,maxRepairs:2,
@@ -490,14 +490,14 @@ export function receiveTab(ctx, refresh, cleanup) {
     stage.mount(signal,rx.el);stage.show('prepare','Preparando recebimento','',rx.el);
     stage.extra.append(announce,retryListen,changeChannel(chooseReceive));
     cleanup.add(()=>wave.stop());retryListen.onclick=()=>void listen();
-    announce.onclick=async()=>{if(!live()||busy||!addressPacket)return;
-      busy=true;announce.hidden=true;retryListen.hidden=true;if(!directFull())rx.pause();stage.show('announce','Emitindo endereço','',signal);
+    announce.onclick=async()=>{if(!live()||busy||paused||!addressPacket)return;
+      const attempt=++emissionAttempt;busy=true;announce.hidden=true;retryListen.hidden=true;if(!directFull())rx.pause();stage.show('announce','Emitindo endereço','',signal);
       try{const p=await playPacket(addressPacket,directFull()?'ofdm-full':'normal',{volume:.8,onWave:(pcm,sr)=>{if(live())wave.feed(pcm,sr);}});
-        if(!live()){p.stop();return;}linkPlayer=p;await p.done;
-      }catch{if(live())toast('Não foi possível emitir o endereço','err');}
-      finally{wave.stop();if(live()){busy=false;linkPlayer=null;await listen();}}
+        if(!live()||paused||attempt!==emissionAttempt){p.stop();return;}linkPlayer=p;await p.done;
+      }catch{if(live()&&!paused&&attempt===emissionAttempt)toast('Não foi possível emitir o endereço','err');}
+      finally{if(attempt===emissionAttempt){wave.stop();if(live()&&!paused){busy=false;linkPlayer=null;await listen();}}}
     };
-    root.lumenPause=()=>{if(busy||processing||done||!addressPacket)return false;rx.pause();return true;};root.lumenResume=()=>void listen();
+    root.lumenPause=()=>{if(processing||done||!addressPacket)return false;paused=true;emissionAttempt++;linkPlayer?.stop();linkPlayer=null;busy=false;wave.stop();rx.pause();return true;};root.lumenResume=()=>{paused=false;void listen();};
     const listening=rx.startListening(),addrs=await wallet.receiveAddresses(chain,1);
     if(!live())return;announceAddress=addrs[0].slice();addressPacket=encodeReceiveCode(addrs,directFull()?chain.locator(4).slice(0,1):chain.locator(4));
     const ready=await listening;if(!live())return;
