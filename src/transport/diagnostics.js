@@ -36,10 +36,10 @@ export function createDiagnosticJournal(store,{clock=Date.now,build='dev'}={}){
  return {record(name,data){const e=cleanDiagnostic(name,data);if(!e)return;rows.push({...e,t:clock(),build:safeBuild});if(rows.length>LIMIT){rows.shift();dropped++;}save();},snapshot,clear(){rows=[];dropped=0;try{store?.removeItem(KEY);}catch{}}};
 }
 let journal;
-function current(){if(!journal){let store;try{store=globalThis.localStorage;}catch{}journal=createDiagnosticJournal(store,{build:globalThis.document?.querySelector('meta[name="lumen-build"]')?.content||'dev'});}return journal;}
+function current(){if(!journal)journal=createDiagnosticJournal(null,{build:globalThis.document?.querySelector('meta[name="lumen-build"]')?.content||'dev'});return journal;}
 export function diag(name,data){try{current().record(name,data);}catch{}}
 export function diagnosticSnapshot(){return current().snapshot();}
-export function clearDiagnostic(){current().clear();}
+export function clearDiagnostic(){current().clear();try{globalThis.localStorage?.removeItem(KEY);}catch{}}
 export function packetKind(bytes) {
   if (bytes?.[0] !== 76) return 'other';
   if (bytes[1] === 68) return 'link';

@@ -6,12 +6,13 @@ import { bytesEqual } from './bytes.js';
 export const MAX_STORED_PAYMENTS = 256;
 export const MAX_STORED_PAYMENT_BYTES = 8 * 1024 * 1024;
 
-export function indexedDbChainStore(name) {
+export function indexedDbChainStore(name, { onBlocked } = {}) {
   let dbp = null;
   const open = () => {
     if (!dbp) {
       dbp = new Promise((resolve, reject) => {
         const req = indexedDB.open(name, 3);
+        req.onblocked = () => onBlocked?.();
         req.onupgradeneeded = () => {
           if (!req.result.objectStoreNames.contains('blocks')) {
             req.result.createObjectStore('blocks', { keyPath: 'hex' });
@@ -33,6 +34,7 @@ export function indexedDbChainStore(name) {
         req.onsuccess = () => {
           const db = req.result;
           db.onversionchange = () => { db.close(); dbp = null; };
+          db.onclose = () => { dbp = null; };
           resolve(db);
         };
         req.onerror = () => reject(req.error);

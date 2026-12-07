@@ -86,11 +86,13 @@ export class KeyWallet {
   /** Tranca: tira a chave-mestra da memória. Deixa chaves prontas para a mineração continuar. */
   async lock() {
     if (!this.protected || !this.master) return;
-    this.state.minerPool = this.state.minerPool || [];
-    while (this.state.minerPool.length < 40) this.state.minerPool.push(toHex(await this.newAddress('minerar')));
-    this.save();
-    this.master = null; this.secret = null;
+    try {
+      this.state.minerPool = this.state.minerPool || [];
+      while (this.master && this.state.minerPool.length < 40) this.state.minerPool.push(toHex(await this.newAddress('minerar')));
+      this.save();
+    } finally { this.closeSession(); }
   }
+  closeSession() { this.master = null; this.secret = null; }
   save() { this.store.save(this.state); }
 
   async createNew() {

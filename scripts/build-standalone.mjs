@@ -79,28 +79,50 @@ writeFileSync(OUT + '.sha256', `${sha}  lumen.html\n`);
 writeFileSync(join(ROOT, 'dist', 'index.html'), html);
 writeFileSync(join(ROOT, 'dist', 'sw.js'), `// LUMEN service worker — guarda o app no aparelho para uso offline.
 const CACHE = 'lumen-${sha.slice(0, 12)}';
-const FILES = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
-// cache: 'reload' — buscar do servidor, nunca do cache HTTP do navegador (o GitHub Pages manda
-// guardar por 10 min; sem isso a versão nova guardava a página VELHA).
-self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' }))))); });
-self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
-// A página: com internet, sempre a mais nova (e guarda); sem internet (ou rede lenta), a guardada.
-// O resto: guardado primeiro.
+const BUILD = '${buildId}';
+const SCOPE = self.registration.scope;
+const INDEX = new URL('index.html', SCOPE).href;
+const ASSETS = ['manifest.webmanifest', 'icon.svg'].map(name => new URL(name, SCOPE).href);
+self.addEventListener('install', (e) => e.waitUntil((async () => {
+  const files = await Promise.all([INDEX, ...ASSETS].map(async url => {
+    const source = new URL(url);
+    source.searchParams.set('lumen-build', BUILD);
+    const response = await fetch(source, { cache: 'no-store' });
+    if (!response.ok || response.url !== source.href) throw Error('Arquivo público indisponível');
+    return [url, response];
+  }));
+  const html = await files[0][1].clone().text();
+  if (!html.includes('<meta name="lumen-build" content="' + BUILD + '" />')) throw Error('Versões da PWA divergentes');
+  const cache = await caches.open(CACHE);
+  await Promise.all(files.map(([url, response]) => cache.put(url, response)));
+  await self.skipWaiting();
+})()));
+self.addEventListener('activate', (e) => e.waitUntil((async () => {
+  const keys = await caches.keys();
+  await Promise.all(keys.filter(k => k !== CACHE && /^lumen-[a-f0-9]{12}$/.test(k)).map(k => caches.delete(k)));
+  await self.clients.claim();
+})()));
+async function navigation(request) {
+  const cache = await caches.open(CACHE);
+  const cached = await cache.match(INDEX);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), cached ? 3500 : 15000);
+  try {
+    const response = await fetch(request, { cache: 'no-store', signal: controller.signal });
+    if (response.status < 500 || !cached) return response;
+  } catch (error) {
+    if (!cached) throw error;
+  } finally { clearTimeout(timeout); }
+  return cached;
+}
 self.addEventListener('fetch', (e) => {
-  const req = e.request;
-  const path = new URL(req.url).pathname;
-  if (req.mode === 'navigate' || path.endsWith('/') || path.endsWith('/index.html')) {
-    e.respondWith((async () => {
-      const cached = await caches.match('./index.html');
-      try {
-        const net = await Promise.race([fetch(req.url, { cache: 'no-store' }), new Promise((_, no) => setTimeout(() => no(new Error('lento')), cached ? 3500 : 15000))]);
-        if (net.ok) { const c = await caches.open(CACHE); await c.put('./index.html', net.clone()); return net; }
-      } catch { /* offline: usa a guardada */ }
-      return cached || fetch(req);
-    })());
-    return;
-  }
-  e.respondWith(caches.match(req, { ignoreSearch: true }).then((r) => r || fetch(req)));
+  const request = e.request;
+  if (request.method !== 'GET') return;
+  const url = new URL(request.url);
+  url.hash = '';
+  const page = url.href === SCOPE || url.href === INDEX;
+  if (request.mode === 'navigate' && page) e.respondWith(navigation(request));
+  if (ASSETS.includes(url.href)) e.respondWith(caches.open(CACHE).then(c => c.match(request)).then(r => r || fetch(request)));
 });
 `);
 writeFileSync(join(ROOT, 'dist', 'icon.svg'), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#07080a"/><circle cx="256" cy="256" r="120" fill="#ffb547" opacity=".35"/><circle cx="256" cy="256" r="70" fill="#ffb547"/><circle cx="256" cy="256" r="30" fill="#fff8e6"/><path d="M120 170a170 170 0 000 172M392 170a170 170 0 010 172" stroke="#ffb547" stroke-width="18" fill="none" stroke-linecap="round"/><path d="M256 40v50M256 422v50" stroke="#7ef0ff" stroke-width="18" stroke-linecap="round"/></svg>`);

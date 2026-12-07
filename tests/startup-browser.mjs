@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { chromium, firefox, webkit } from 'playwright';
+import { Chain } from '../src/core/chain.js';
+import { KeyWallet, memoryKeyStore } from '../src/core/keys.js';
+
+const served = new Map([
+  ['/', ['index.html', 'text/html']],
+  ['/index.html', ['index.html', 'text/html']],
+  ['/sw.js', ['sw.js', 'text/javascript']],
+  ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json']],
+  ['/icon.svg', ['icon.svg', 'image/svg+xml']],
+]);
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  if (url.pathname === '/fixture' || url.searchParams.has('variant')) {
+    res.setHeader('Content-Type', 'text/html');
+    res.end('<title>Variante de teste</title>');
+    return;
+  }
+  const entry = served.get(url.pathname);
+  if (!entry) { res.writeHead(404).end(); return; }
+  try {
+    const [file, type] = entry;
+    res.setHeader('Content-Type', type);
+    res.end(await readFile(new URL(`../dist/${file}`, import.meta.url)));
+  } catch { res.writeHead(500).end(); }
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const url = `http://127.0.0.1:${server.address().port}/`;
+const wallet = new KeyWallet(memoryKeyStore());
+await wallet.createNew();
+await wallet.setPin('123456');
+const walletRecord = JSON.stringify(wallet.state);
+const walletKey = 'lumen.keys.teste-1';
+const diagnosticKey = 'lumen.diagnostic.v1';
+const genesis = await new Chain().init();
+const initialBlock = { hex: genesis.genesisHex, bytes: [...genesis.tip.bytes], height: 0 };
+const pinScreen = page => page.getByText('digite sua senha', { exact: true });
+
+async function migrate(browser, version) {
+  const ctx = await browser.newContext();
+  try {
+    const legacy = await ctx.newPage();
+    await legacy.goto(`${url}fixture`);
+    await legacy.evaluate(({ version, initialBlock, walletRecord, walletKey }) => new Promise((resolve, reject) => {
+      localStorage.setItem(walletKey, walletRecord);
+      const req = indexedDB.open('lumen-teste-1', version);
+      req.onupgradeneeded = () => {
+        req.result.createObjectStore('blocks', { keyPath: 'hex' }).put(initialBlock);
+        if (version === 2) req.result.createObjectStore('pending', { keyPath: 'hex' });
+      };
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => { window.legacy = req.result; resolve(); };
+    }), { version, initialBlock, walletRecord, walletKey });
+
+    const page = await ctx.newPage();
+    await page.goto(url);
+    await page.getByRole('status').filter({ hasText: 'Feche as outras abas ou janelas do LUMEN' }).waitFor();
+    assert.ok(await page.getByRole('button', { name: 'Voltar ao universo' }).isDisabled());
+    await legacy.close();
+    await pinScreen(page).waitFor();
+    assert.equal(await page.evaluate(key => localStorage.getItem(key), walletKey), walletRecord);
+    const records = await page.evaluate(() => new Promise((resolve, reject) => {
+      const open = indexedDB.open('lumen-teste-1');
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result;
+        const rows = db.transaction('blocks').objectStore('blocks').getAll();
+        rows.onsuccess = () => { resolve({ version: db.version, tables: [...db.objectStoreNames], blocks: rows.result }); db.close(); };
+        rows.onerror = () => reject(rows.error);
+      };
+    }));
+    assert.deepEqual(records, { version: 3, tables: ['blocks', 'payments'], blocks: [initialBlock] });
+    for (const digit of '123456') await page.getByRole('button', { name: digit, exact: true }).click();
+    await page.locator('.universe-live').waitFor();
+    await page.evaluate(key => {
+      localStorage.setItem(key, 'diagnóstico antigo');
+      dispatchEvent(new CustomEvent('lumen:go', { detail: 'radio' }));
+    }, diagnosticKey);
+    await page.locator('.radio-station').waitFor();
+    await page.evaluate(() => dispatchEvent(new CustomEvent('lumen:go', { detail: 'trancar' })));
+    await pinScreen(page).waitFor();
+    assert.equal(new URL(page.url()).hash, '');
+    assert.equal(await page.evaluate(key => localStorage.getItem(key), diagnosticKey), null);
+    assert.equal(await page.locator('.radio-station').count(), 0);
+    await page.reload();
+    await pinScreen(page).waitFor();
+    for (const digit of '123456') await page.getByRole('button', { name: digit, exact: true }).click();
+    await page.locator('.universe-live').waitFor();
+    await page.goto(`${url}fixture`);
+    await page.goBack();
+    await pinScreen(page).waitFor();
+  } finally { await ctx.close(); }
+}
+
+async function retryStorage(browser) {
+  const ctx = await browser.newContext();
+  try {
+    await ctx.addInitScript(() => {
+      if (!sessionStorage.getItem('qa-startup-retry')) {
+        sessionStorage.setItem('qa-startup-retry', 'once');
+        indexedDB.open = () => { throw new DOMException('QA storage denied', 'SecurityError'); };
+      }
+    });
+    const page = await ctx.newPage();
+    await page.goto(url);
+    await page.getByText('Não foi possível abrir os dados locais do LUMEN.', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Tentar novamente' }).click();
+    await page.getByRole('button', { name: 'acender', exact: true }).waitFor();
+  } finally { await ctx.close(); }
+}
+
+async function cachedPublicFiles(browser) {
+  const ctx = await browser.newContext();
+  try {
+    const page = await ctx.newPage();
+    await page.goto(`${url}fixture`);
+    await page.evaluate(async ({ walletKey, walletRecord }) => {
+      localStorage.setItem(walletKey, walletRecord);
+      await caches.open('another-app');
+      await caches.open('lumen-000000000000');
+    }, { walletKey, walletRecord });
+    await page.goto(url);
+    await pinScreen(page).waitFor();
+    await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+    const build = await page.locator('meta[name=lumen-build]').getAttribute('content');
+    await page.goto(`${url}?variant=uncached`);
+    assert.equal(await page.title(), 'Variante de teste');
+    const stored = await page.evaluate(async () => {
+      const names = (await caches.keys()).sort();
+      const cache = await caches.open(names.find(name => name.startsWith('lumen-')));
+      const requests = (await cache.keys()).map(req => req.url).sort();
+      const html = await (await cache.match('index.html')).text();
+      return { names, requests, html };
+    });
+    assert.equal(stored.names.length, 2);
+    assert.equal(stored.names[0], 'another-app');
+    assert.match(stored.names[1], /^lumen-(?!0{12})[a-f0-9]{12}$/);
+    assert.deepEqual(stored.requests, ['icon.svg', 'index.html', 'manifest.webmanifest'].map(file => url + file));
+    assert.ok(stored.html.includes(`content="${build}"`));
+    await ctx.setOffline(true);
+    await page.goto(`${url}#radio`);
+    await pinScreen(page).waitFor();
+    assert.equal(await page.locator('meta[name=lumen-build]').getAttribute('content'), build);
+    assert.equal(await page.locator('.radio-station').count(), 0);
+  } finally { await ctx.close(); }
+}
+
+try {
+  const engines = { chromium, firefox, webkit };
+  for (const name of (process.env.LUMEN_STARTUP_BROWSERS || 'chromium').split(',')) {
+    const browser = await engines[name].launch();
+    try {
+      for (const version of [1, 2]) await migrate(browser, version);
+      await retryStorage(browser);
+      await cachedPublicFiles(browser);
+      console.log(`✓ ${name} abriu carteiras antigas, recuperou falha de armazenamento e exigiu PIN na PWA offline.`);
+    } finally { await browser.close(); }
+  }
+} finally { server.close(); }
