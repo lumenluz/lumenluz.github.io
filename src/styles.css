@@ -223,6 +223,12 @@ textarea.code { font: 12px/1.6 var(--mono); word-break: break-all; resize: verti
 .issuance .stats b { max-width:100%; overflow-wrap:anywhere; font-size: clamp(14px, 3vw, 27px); font-weight: 350; text-align: center; }
 .issuance .stats span { text-align: center; }
 .issuance code { overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .issuance .stats { grid-template-columns: 1fr; }
+  .issuance .stats > div { grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: center; padding: 12px; }
+  .issuance .stats b { grid-area: 1 / 2; justify-self: end; font-size: clamp(12px, 4vw, 20px); white-space: nowrap; }
+  .issuance .stats span { grid-area: 1 / 1; justify-self: start; text-align: left; letter-spacing: .08em; }
+}
 .rows { display: grid; gap: 2px; }
 .nrow { display: grid; grid-template-columns: 14px 1fr auto 70px; gap: 14px; align-items: center; padding: 12px 10px; border: 0; border-radius: 12px; background: none; text-align: left; font: 12px var(--mono); color: var(--dim); transition: 0.2s; }
 .nrow:hover { background: var(--glass2); color: var(--ink); }
