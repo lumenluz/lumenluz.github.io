@@ -121,3 +121,6 @@ A revisão de UI não integra o protocolo experimental de pagamento; confirmaç�
 
 ### Channel selection / combined testnet candidate
 Four accessible symbols before media activation. Receiver shows receive code before scan/import. OFDM first on supported rates, native fallback; ?codec=fsk preserves original path. Bluetooth/IR not shipped. Camera cancellation invalidates pending permission results. Includes autonomy v3. Full regressions and physical validation required; no mainnet authorization.
+
+### Reference arrows and central mining gesture
+Independent rounded diagonal arrow keys with matte dark finish and warm thin rim, no inner button. Mining removed from bottom dock: central scene target revealed on canvas contact, desktop hover or keyboard focus, otherwise transparent. Pointer gestures stay on canvas; only a stationary central tap toggles mining; drag/pinch/cancel never toggles. Keyboard button is accessible. Tests use real pointer coordinates and verify drag does not start mining. Wait for actual Minerando status during worker startup rather than sampling a transient inter-block state. No consensus changes.

@@ -66,11 +66,12 @@ try{
  assert.match(await p.locator('.universe-eyebrow').innerText(),/SALDO DISPONÍVEL/);
  const assertIconHome=async()=>{
    const order=await p.locator('.universe-dock button').evaluateAll(es=>es.map(e=>({label:e.getAttribute('aria-label'),text:e.innerText,rect:e.getBoundingClientRect().toJSON()})));
-   assert.deepEqual(order.map(e=>e.label),['Mineração','Transferir','Receber']);
+   assert.deepEqual(order.map(e=>e.label),['Transferir','Receber']);
    assert.ok(order.every(e=>!e.text.trim()&&e.rect.width>=44&&e.rect.height>=44),'large icon-only primary actions');
-   assert.ok(order[1].rect.x<order[2].rect.x&&Math.abs(order[1].rect.y-order[2].rect.y)<2&&Math.abs(order[1].rect.x+order[1].rect.width-order[2].rect.x)<15,'adjacent bare transfer arrows');
+   assert.ok(order[0].rect.x<order[1].rect.x&&Math.abs(order[0].rect.y-order[1].rect.y)<2&&order[1].rect.x-order[0].rect.x-order[0].rect.width>=14,'separate matte arrow keys');
    assert.equal(await p.locator('.analog-key .analog-cap').count(),0,'no enclosing key cap');
-   assert.ok(order[0].rect.y<order[1].rect.y,'mining separate above transfer pair');
+   const center=await p.locator('.main-mine').boundingBox();assert.ok(center.width>=44&&center.height>=44&&center.y+center.height<order[0].rect.y,'mining target in scene center, outside dock');
+   assert.equal(await p.locator('.universe-dock .main-mine').count(),0);
    const wallet=await p.locator('.universe-top .universe-back').boundingBox();
    assert.ok(wallet.x>await p.evaluate(()=>innerWidth/2)&&wallet.y<100&&wallet.width>=44,'wallet at top right');
    assert.equal(await p.locator('.universe-stat-panel:visible,.universe-controls:visible').count(),0,'diagnostics collapsed');
@@ -136,10 +137,13 @@ try{
  await explore();await p.getByRole('button',{name:'Blocos',exact:true}).click();
  assert.match(await p.locator('.universe-list').innerText(),/#0/);
  await p.getByRole('button',{name:'Blocos',exact:true}).click();await hideExplore();
- await p.locator('.main-mine').click();
+ const minePoint=async()=>{const r=await p.locator('.main-mine').boundingBox();return {x:r.x+r.width/2,y:r.y+r.height/2};};
+ let center=await minePoint();await p.mouse.move(center.x,center.y);await p.mouse.down();await p.mouse.move(center.x+44,center.y+12,{steps:6});await p.mouse.up();
+ assert.equal(await p.locator('.main-mine').getAttribute('aria-pressed'),'false','drag across center must not mine');
+ await p.mouse.move(center.x,center.y);await p.mouse.down();await p.waitForFunction(()=>document.querySelector('.universe-live')?.classList.contains('mining-contact'));await p.mouse.up();
  await p.waitForFunction(()=>document.querySelector('.main-mine')?.getAttribute('aria-pressed')==='true');
  await p.waitForFunction(()=>document.querySelector('.universe-live')?.classList.contains('mining-active'),{},{timeout:20000});
- assert.match(await p.locator('.universe-mine-state').innerText(),/Minerando/);
+ await p.waitForFunction(()=>document.querySelector('.universe-mine-state')?.textContent.includes('Minerando'),{},{timeout:20000});
  await p.screenshot({path:out+'/candidate-forming.png'});
  await p.waitForFunction(()=>{const el=document.querySelector('.universe-footer');return !!el&&Array.from(el.querySelectorAll('strong')).some(e=>/^#([3-9]|[1-9][0-9]+)$/.test(e.textContent.replace(/\./g,'')));},{},{timeout:90000});
  assert.ok(await p.evaluate(()=>window.qaCanvas===document.querySelector('.universe-canvas')),'mining must not remount the universe');
@@ -148,8 +152,9 @@ try{
  await p.getByRole('button',{name:'Blocos',exact:true}).click();await hideExplore();
  await p.setViewportSize({width:1440,height:900});await assertScene('live-mining-desktop');
  await p.setViewportSize({width:390,height:844});await assertScene('live-mining-mobile');
- await p.locator('.main-mine').click();
+ center=await minePoint();await p.mouse.click(center.x,center.y);
  await p.waitForFunction(()=>document.querySelector('.main-mine')?.getAttribute('aria-pressed')==='false');
+ await p.mouse.move(5,Math.round((await p.viewportSize()).height/2));await p.waitForFunction(()=>Number(getComputedStyle(document.querySelector('.main-mine')).opacity)<.01);
  assert.equal(await p.locator('.universe-live.mining-active').count(),0);
  assert.equal(await p.locator('.screen.mine,.screen.home,.product-dock:visible').count(),0,'duplicate screens absent');
  const openCommand=async label=>{

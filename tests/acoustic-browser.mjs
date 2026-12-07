@@ -49,9 +49,9 @@ try{
    await d.p.locator('.universe-live').waitFor();
  }
  // Independent real wallet states. No balance injected, no direct decoder call.
- await a.p.locator('.main-mine').click();
+ {const r=await a.p.locator('.main-mine').boundingBox();await a.p.mouse.click(r.x+r.width/2,r.y+r.height/2);}
  await a.p.waitForFunction(()=>{const e=document.querySelector('.universe-footer');return e&&Array.from(e.querySelectorAll('strong')).some(x=>/^#(1[1-9]|[2-9][0-9]|[1-9][0-9]{2,})$/.test(x.textContent.replace(/\./g,'')));},{},{timeout:150000});
- await a.p.locator('.main-mine').click();
+ {const r=await a.p.locator('.main-mine').boundingBox();await a.p.mouse.click(r.x+r.width/2,r.y+r.height/2);}
  await a.p.waitForFunction(()=>document.querySelector('.main-mine')?.getAttribute('aria-pressed')==='false');
  await a.p.locator('.universe-dock').getByRole('button',{name:'Transferir',exact:true}).click();
  await a.p.locator('.channel-choice').getByRole('button',{name:'Som',exact:true}).click();

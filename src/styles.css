@@ -875,3 +875,20 @@ body.single-return .top .net{font-size:10px}
 .universe-live .transfer-notice{z-index:30;pointer-events:auto}
 
 .channel-choice{display:grid;grid-template-columns:repeat(2,minmax(70px,110px));gap:clamp(18px,5vw,32px);justify-content:center;align-items:center;width:100%;padding:clamp(20px,8vh,65px) 0}.product-shell .channel-choice-symbol.material-command{width:100%;aspect-ratio:1;min-height:70px;border-radius:30%;padding:14px;background:linear-gradient(145deg,#2c302f,#171b1c 75%);box-shadow:inset 0 1px 0 #bdb8a326,0 10px 24px #0004;color:#d7d0bf}.manual-channel-panel{width:100%;max-width:390px;min-width:0;display:grid;justify-items:center;gap:16px}.manual-channel-panel>.tx,.manual-channel-panel>.rx{width:100%;min-width:0;margin:0;background:none;border:0;padding:0}.conversation-flow[data-phase=channel]{align-content:center;min-height:min(64vh,510px)}@media(max-height:480px) and (orientation:landscape){.channel-choice{grid-template-columns:repeat(4,minmax(56px,88px));gap:14px;padding:12px 0}.conversation-flow[data-phase=channel]{min-height:0}}
+/* Reference: two independent matte keys, thin warm rim, rounded diagonal arrows.
+   The mining target is centered on the scene; canvas retains drag/pinch ownership. */
+.universe-live .universe-dock.unified-keys{min-width:0;bottom:max(22px,calc(env(safe-area-inset-bottom) + 16px))}
+.universe-live .universe-dock .analog-pair{gap:clamp(24px,10vw,44px)}
+.universe-live .analog-pair .analog-key{width:clamp(68px,18vw,92px);height:clamp(68px,18vw,92px);min-height:0;min-width:0;border-radius:24%;border:1px solid #a99d8580;background:linear-gradient(145deg,#343739ed,#202326f5 53%,#171b1eea);box-shadow:inset 1px 1px 0 #e0d1b43b,inset -1px -1px 0 #080a0ca0,0 7px 18px #0006;filter:none}
+.universe-live .analog-pair .analog-key::before,.universe-live .analog-pair .analog-key::after{content:none}
+.universe-live .analog-pair .analog-key .material-glyph{filter:drop-shadow(0 2px 2px #0008)}
+.universe-live .analog-pair .analog-key:active{transform:scale(.96);background:#292c2d}
+.universe-live .main-mine{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2;width:64px;height:64px;min-width:64px;min-height:64px;border-radius:50%;border:1px solid #b4a78950;background:radial-gradient(circle,#b5a17b26,#151818a0 66%,transparent 72%);box-shadow:none;opacity:0;pointer-events:none;transition:opacity .16s ease}
+.universe-live.mining-contact .main-mine,.universe-live.mining-hover .main-mine,.universe-live .main-mine:focus-visible,.universe-live.no-canvas .main-mine{opacity:1}
+.universe-live.no-canvas .main-mine{pointer-events:auto}
+.universe-live .main-mine:active{transform:translate(-50%,-50%)}
+.universe-live .main-mine[aria-pressed=true]{background:radial-gradient(circle,#d1be8a35,#181916b0 66%,transparent 72%)}
+.universe-live.wallet-open .main-mine{opacity:0}
+.universe-live .universe-mine-state{bottom:max(122px,calc(env(safe-area-inset-bottom) + 118px))}
+@media(max-height:480px) and (orientation:landscape){.universe-live .universe-dock.unified-keys{right:14px;left:auto;bottom:14px;min-width:0}.universe-live .universe-dock .analog-pair{gap:16px}.universe-live .analog-pair .analog-key{width:64px;height:64px}.universe-live .analog-pair .analog-key svg{width:42px;height:42px}.universe-live .universe-mine-state{right:16px;bottom:94px}}
+@media(prefers-reduced-motion:reduce){.universe-live .main-mine{transition:none}}
