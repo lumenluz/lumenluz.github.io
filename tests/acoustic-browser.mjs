@@ -5,7 +5,7 @@ import {readFile,mkdir,writeFile} from 'node:fs/promises';
 import {resolve,extname} from 'node:path';
 const dist=resolve('dist'),out=resolve('qa-acoustic');await mkdir(out,{recursive:true});
 const server=createServer(async(req,res)=>{try{const p=new URL(req.url,'http://localhost').pathname,file=resolve(dist,'.'+(p==='/'?'/index.html':p));if(!file.startsWith(dist+'/'))throw Error('path');res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.webmanifest':'application/manifest+json','.svg':'image/svg+xml'})[extname(file)]||'application/octet-stream');res.end(await readFile(file));}catch{res.writeHead(404);res.end();}});
-await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port;const codec=process.env.LUMEN_DISCOVERY_CODEC,full=codec==='ofdm-full',ofdm=codec==='ofdm'||full;
+await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port;const codec=process.env.LUMEN_DISCOVERY_CODEC,direct=codec==='direct',full=codec==='ofdm-full',ofdm=codec==='ofdm'||full;
 const browser=await chromium.launch({headless:true,args:['--autoplay-policy=no-user-gesture-required','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
 const deadline=setTimeout(()=>{console.error('acoustic browser deadline');process.exit(1);},840000);
 const traces=[],errors=[];let a,b;
@@ -38,13 +38,13 @@ try{
  const lost=new Set();
  for(const [from,to] of [[a,b],[b,a]])await from.p.exposeFunction('qaForwardWave',async frame=>{
    const n=++from.frames,key=frame.phase==='send'?'payment':frame.linkPhase;
-   const target=from.name==='B'&&['announce','ready'].includes(key)||from.name==='A'&&['accept','payment'].includes(key);
+   const target=direct?from.name==='A'&&key==='payment':from.name==='B'&&['announce','ready'].includes(key)||from.name==='A'&&['accept','payment'].includes(key);
    const drop=target&&!lost.has(key);if(drop)lost.add(key);
    traces.push({from:from.name,n,seconds:frame.seconds,phase:frame.phase,linkPhase:frame.linkPhase,drop,key});console.log('WIRE',JSON.stringify(traces.at(-1)));
    if(!drop)await to.p.evaluate(f=>window.qaReceiveWave(f),frame);
  });
  for(const d of [a,b]){
-   await d.p.goto(url+(full?'/?codec=ofdm-full':ofdm?'/?codec=ofdm':'/?codec=fsk'));await d.p.getByRole('button',{name:'acender',exact:true}).click();
+   await d.p.goto(url+(direct?'/?codec=fsk&flow=direct':full?'/?codec=ofdm-full':ofdm?'/?codec=ofdm':'/?codec=fsk'));await d.p.getByRole('button',{name:'acender',exact:true}).click();
    for(let i=0;i<2;i++){await d.p.getByText(i?'repita a senha':'crie uma senha de 6 números',{exact:true}).waitFor();for(const digit of '123456')await d.p.getByRole('button',{name:digit,exact:true}).click();}
    await d.p.locator('.universe-live').waitFor();
  }
@@ -59,12 +59,13 @@ try{
  await b.p.locator('.universe-dock').getByRole('button',{name:'Receber',exact:true}).click();
  await b.p.locator('.channel-choice').getByRole('button',{name:'Som',exact:true}).click();
  await b.p.waitForFunction(()=>document.querySelector('.rx-body')?.dataset.micState==='active');
+ if(direct)await b.p.getByRole('button',{name:'Emitir endereço',exact:true}).click();
  await b.p.waitForFunction(()=>document.querySelector('.product-receive')?.dataset.phase==='announce',{},{timeout:15000});
  assert.equal(await b.p.locator('.conversation-content>.link-pulse:visible').count(),1);
  assert.equal(await b.p.locator('.conversation-content>.rx:visible').count(),0,'announce must not show the microphone at the same time');
  await b.p.waitForFunction(()=>document.querySelector('.link-pulse:not([hidden]) .emission-wave')?.dataset.emitting==='true',{},{timeout:8000});
  await a.p.locator('input.amount').waitFor({timeout:150000});
- await b.p.waitForFunction(()=>{const e=document.querySelector('.product-receive');return e?.dataset.peerDetected==='true'&&e.dataset.phase==='payment'&&e.dataset.linkPhase==='connected';},{},{timeout:25000});
+ await b.p.waitForFunction(direct=>{const e=document.querySelector('.product-receive');return direct?e?.dataset.phase==='payment'&&e.dataset.linkPhase==='direct':e?.dataset.peerDetected==='true'&&e.dataset.phase==='payment'&&e.dataset.linkPhase==='connected';},direct,{timeout:25000});
  if(ofdm)for(const d of [a,b])assert.equal(await d.p.locator('.conversation-flow').getAttribute('data-ofdm-received'),'true','both peers must actually decode OFDM');
  assert.equal(await a.p.locator('.product-send').getAttribute('data-phase'),'amount');
  if(full)assert.equal(await a.p.locator('.product-send').getAttribute('data-payment-codec'),'ofdm-full','single lost probe must not silently downgrade full OFDM');
@@ -105,10 +106,10 @@ try{
  assert.equal(traces.length,framesAtEnd,'no sound after terminal records');
  for(const d of [a,b]){assert.equal(await d.p.locator('.conversation-flow,.rx,.tx').count(),0,'no communication UI remains');assert.ok(await d.p.evaluate(()=>window.qaCaptureTracks.length>0&&window.qaCaptureTracks.every(t=>t.readyState==='ended')),'all captured microphone tracks must end');}
  assert.equal(traces.filter(x=>x.phase==='ack').length,1,'exactly one receipt');
- assert.ok(lost.has('announce')&&lost.has('accept')&&lost.has('ready'),'lost initial probe, acceptance and readiness must recover');
+ if(direct){assert.equal(traces.filter(x=>x.phase==='announce').length,1,'one destination announcement');assert.equal(traces.filter(x=>x.phase==='pairing').length,0,'no handshake');}else assert.ok(lost.has('announce')&&lost.has('accept')&&lost.has('ready'),'lost initial probe, acceptance and readiness must recover');
  assert.ok(lost.has('payment'),'payment fragment lost');
  if(full){const payment=traces.filter(x=>x.phase==='send'),ack=traces.filter(x=>x.phase==='ack');assert.ok(payment.length>0&&payment.every(x=>x.seconds<4),'payment must actually use short OFDM frames');assert.ok(ack.length===1&&ack[0].seconds<4,'receipt must use OFDM');}
- assert.ok(traces.filter(x=>x.from==='B'&&!x.drop).length>=3,'repeat discovery, repair, ACK');
+ assert.ok(traces.filter(x=>x.from==='B'&&!x.drop).length>=3,'discovery, repair, ACK');
  await a.p.screenshot({path:out+'/browser-sent-receipt.png',fullPage:true});
  await b.p.screenshot({path:out+'/browser-payment-received.png',fullPage:true});
  assert.deepEqual(errors,[]);
