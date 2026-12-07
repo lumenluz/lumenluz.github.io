@@ -2,6 +2,8 @@
 
 **Status: NÃO APROVADO.** Rede teste-1, LMN de teste sem valor monetário. Publicar uma PWA de testes não equivale a lançar um ativo. Não anunciar segurança absoluta, invulnerabilidade futura, funcionamento universal ou confirmação global offline.
 
+Os requisitos adicionais de soberania do fundador, distribuição autocontida e atualização voluntária estão em [AUTONOMY-CHARTER.md](AUTONOMY-CHARTER.md). São bloqueadores de lançamento, não certificação de segurança.
+
 ## Arquitetura alvo
 
 A mesma transação assinada é transportável por áudio, luz, arquivo, texto, rádio ou rede IP. Os meios de transporte são substituíveis, não são autoridades de consenso. Atualmente existe uma cadeia própria de maior trabalho acumulado e sincronização opcional via relays Nostr; não é integração já implementada com cadeias externas. Interoperabilidade externa exige especificação, auditoria de pontes e análise da segurança da outra cadeia. Não depender de uma corretora, relay ou URL para restaurar uma carteira.
