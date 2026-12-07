@@ -33,6 +33,10 @@ A [carta técnica de autonomia](docs/AUTONOMY-CHARTER.md) define requisitos de l
 
 **Portão da Fase 1** — *"3 aparelhos separados voltam a concordar na mesma cadeia"*: aprovado em `tests/chain.test.mjs` (partição com 3 aparelhos minerando sozinhos, reencontro em ordem qualquer, mesma ponta e mesmo conjunto de moedas nos três).
 
+## Diagnóstico em aparelhos físicos
+
+Em Operações → Exportar histórico de diagnóstico, salve o JSON de ambos os aparelhos após uma falha. O histórico local tem limite de 600 eventos e não contém áudio, PIN, chaves, endereços, IDs de transação nem dados brutos dos pacotes. Nenhum envio automático. Limpar diagnóstico não apaga carteira. Compare a identificação do build e os eventos de emissão/recepção. A aprovação de CI não substitui testes físicos.
+
 ## Testar agora
 
 **No navegador:** abra **https://lumenluz.github.io/** (no celular, *Adicionar à tela de início* para usar em modo avião), ou dê duplo clique em `dist/lumen.html`.

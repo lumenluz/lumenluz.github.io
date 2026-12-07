@@ -1,5 +1,6 @@
 // LUMEN — ponte entre o modem (puro) e a Web Audio API do navegador.
 import { modulate, AutoDemodulator, Demodulator } from './modem.js';
+import {diag,packetKind,errorKind} from './diagnostics.js';
 import {ofdmSupported,encodeOfdmDiscovery,createOfdmDiscoveryDecoder} from './ofdm-discovery.js';
 
 let sharedCtx = null;
@@ -36,8 +37,8 @@ export function microphoneError(e) {
 export async function playPacket(bytes, profileId, { volume = 0.7, repeat = 1, onProgress, onWave } = {}) {
   const ctx = audioContext();
   await runningContext(ctx);
-  let samples;
-  if(profileId==='ofdm'||profileId==='ofdm-full'){try{samples=encodeOfdmDiscovery(bytes,ctx.sampleRate,volume,profileId==='ofdm-full');}catch{samples=modulate(bytes,'normal',ctx.sampleRate,{volume,repeat});}}
+  let samples,actual=profileId;
+  if(profileId==='ofdm'||profileId==='ofdm-full'){try{samples=encodeOfdmDiscovery(bytes,ctx.sampleRate,volume,profileId==='ofdm-full');}catch{actual='normal';diag('fallback',{codec:profileId,actual,reason:'encode',sampleRate:ctx.sampleRate,bytes:bytes.length,kind:packetKind(bytes)});samples=modulate(bytes,'normal',ctx.sampleRate,{volume,repeat});}}
   else samples=modulate(bytes,profileId,ctx.sampleRate,{volume,repeat});
   const buffer = ctx.createBuffer(1, samples.length, ctx.sampleRate);
   buffer.copyToChannel(samples, 0);
@@ -46,10 +47,11 @@ export async function playPacket(bytes, profileId, { volume = 0.7, repeat = 1, o
   src.connect(ctx.destination);
   const seconds = samples.length / ctx.sampleRate;
   const t0 = ctx.currentTime;
+  diag('emit-start',{codec:profileId,actual,kind:packetKind(bytes),bytes:bytes.length,sampleRate:ctx.sampleRate,seconds});
   let raf = 0,lastWave=-Infinity,stopped=false;
   const showWave=(pcm,rate)=>{try{onWave?.(pcm,rate);}catch{/* visuals never interrupt transport */}};
   const tick = () => {if(stopped)return;const elapsed=Math.max(0,ctx.currentTime-t0);onProgress?.(Math.min(1,elapsed/seconds));if(onWave&&elapsed-lastWave>=1/30){lastWave=elapsed;const offset=Math.min(samples.length,Math.floor(elapsed*ctx.sampleRate));showWave(samples.subarray(offset,offset+1024),ctx.sampleRate);}raf=requestAnimationFrame(tick);};
-  const done = new Promise((resolve) => { src.onended = () => { cancelAnimationFrame(raf);showWave(null,ctx.sampleRate); if(!stopped)onProgress?.(1); try{src.disconnect();}catch{} resolve(!stopped); }; });
+  const done = new Promise((resolve) => { src.onended = () => { cancelAnimationFrame(raf);showWave(null,ctx.sampleRate); if(!stopped)onProgress?.(1); try{src.disconnect();}catch{} diag('emit-end',{actual,kind:packetKind(bytes),ok:!stopped,seconds});resolve(!stopped); }; });
   src.start();
   tick();
   return { done, seconds, stop: () => { stopped=true;cancelAnimationFrame(raf);showWave(null,ctx.sampleRate);try { src.stop(); } catch { /* já parou */ } } };
@@ -139,28 +141,28 @@ export class MicReceiver {
       this.source = ctx.createMediaStreamSource(stream);
       const newDemod=()=>{const d=profileId==='auto'?new AutoDemodulator(ctx.sampleRate,this.h):new Demodulator(ctx.sampleRate,profileId,this.h);if(this.sensitivity)d.setSensitivity(this.sensitivity);return d;};
       this.demod=newDemod();
-      const resetOfdm=()=>{this.ofdm?.destroy();this.ofdm=null;if(this.h.discovery&&ofdmSupported(ctx.sampleRate)){try{this.ofdm=createOfdmDiscoveryDecoder(ctx.sampleRate,this.h.onPacket,{full:this.h.fullOfdm===true});}catch{}}};resetOfdm();
+      const resetOfdm=()=>{this.ofdm?.destroy();this.ofdm=null;if(this.h.discovery){if(ofdmSupported(ctx.sampleRate)){try{this.ofdm=createOfdmDiscoveryDecoder(ctx.sampleRate,this.h.onPacket,{full:this.h.fullOfdm===true});diag('decoder',{state:'ready',codec:this.h.fullOfdm?'ofdm-full':'ofdm',sampleRate:ctx.sampleRate});}catch{diag('decoder',{state:'failed',reason:'decoder',sampleRate:ctx.sampleRate});}}else diag('decoder',{state:'unsupported',sampleRate:ctx.sampleRate});}};resetOfdm();
       const raw=stream.getAudioTracks()[0]?.getSettings?.()||{};
       const settings={echoCancellation:raw.echoCancellation,noiseSuppression:raw.noiseSuppression,autoGainControl:raw.autoGainControl,channelCount:raw.channelCount};
-      let total=0,lastReport=0,energy=0,count=0,paused=false,first;
+      let total=0,lastReport=0,lastLog=-Infinity,energy=0,count=0,paused=false,first;
       const captured=new Promise(resolve=>{first=resolve;});
       const feed=samples=>{
         if(!this.running||token!==this.generation||!samples.length)return;
         first();total+=samples.length;for(const x of samples){energy+=x*x;count++;}
-        if(total-lastReport>=ctx.sampleRate/4){this.h.onCapture?.({samples:total,sampleRate:ctx.sampleRate,rms:Math.sqrt(energy/Math.max(1,count)),settings});lastReport=total;energy=count=0;}
-        if(this.h.suspendDecoding?.()){paused=true;return;}
-        if(paused){paused=false;this.demod=newDemod();resetOfdm();}
-        this.demod.push(samples);try{this.ofdm?.push(samples);}catch{this.ofdm?.destroy();this.ofdm=null;}
+        if(total-lastReport>=ctx.sampleRate/4){const rms=Math.sqrt(energy/Math.max(1,count));this.h.onCapture?.({samples:total,sampleRate:ctx.sampleRate,rms,settings});if(total-lastLog>=ctx.sampleRate*3){lastLog=total;diag('capture',{samples:total,sampleRate:ctx.sampleRate,rms,...settings});}lastReport=total;energy=count=0;}
+        if(this.h.suspendDecoding?.()){if(!paused)diag('decoder',{state:'paused'});paused=true;return;}
+        if(paused){paused=false;diag('decoder',{state:'resumed'});this.demod=newDemod();resetOfdm();}
+        this.demod.push(samples);try{this.ofdm?.push(samples);}catch{diag('decoder',{state:'failed',reason:'decoder'});this.ofdm?.destroy();this.ofdm=null;}
       };
       try {
         if (!ctx.audioWorklet) throw new Error('sem AudioWorklet');
         await prepareWorklet(ctx); check();
         this.node = new AudioWorkletNode(ctx, 'lumen-tap');
-        this.node.port.onmessage = e => feed(e.data);
+        this.node.port.onmessage = e => feed(e.data);diag('mic',{state:'worklet',sampleRate:ctx.sampleRate});
       } catch {
         check();
         this.node = ctx.createScriptProcessor(2048, 1, 1);
-        this.node.onaudioprocess = e => feed(e.inputBuffer.getChannelData(0).slice(0));
+        this.node.onaudioprocess = e => feed(e.inputBuffer.getChannelData(0).slice(0));diag('mic',{state:'processor',sampleRate:ctx.sampleRate});
       }
       check();
       this.source.connect(this.node);
@@ -172,7 +174,7 @@ export class MicReceiver {
     } catch (e) {
       if (token === this.generation) this.stop();
       else stream?.getTracks().forEach(t => t.stop());
-      throw new Error(microphoneError(e));
+      diag('mic',{state:'error',reason:errorKind(microphoneError(e))});throw new Error(microphoneError(e));
     }
   }
 

@@ -1,4 +1,5 @@
-import {h,svgIcon} from './dom.js';
+import {h,svgIcon,downloadBlob} from './dom.js';
+import {diagnosticSnapshot,clearDiagnostic} from '../transport/diagnostics.js';
 import {materialIcon} from './material-icon.js';
 import {fmtLMN} from '../core/params.js';
 import {NEBULA} from './universe-art.js';
@@ -19,6 +20,7 @@ export function productCommands(compact=false){
   const commands=[['cadeia','Scan · cadeia e confirmações','audit'],['trancar','Trancar','shield']];
   const summary=h('summary',{class:'dock-btn product-trigger material-command','aria-label':'Operações',title:'Operações'},materialIcon('menu',compact?24:27));
   const panel=h('div',{class:'product-command-panel'},...commands.map(([id,label,icon])=>h('button',{class:'product-command',onclick:()=>{details.open=false;go(id);}},svgIcon(icon,22),h('span',{},label))));
+  panel.append(h('button',{class:'product-command',onclick:()=>{details.open=false;const data=diagnosticSnapshot();downloadBlob(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),'lumen-historico-diagnostico.json');}},svgIcon('download',22),h('span',{},'Exportar histórico de diagnóstico')),h('button',{class:'product-command',onclick:()=>{if(window.confirm('Apagar apenas os registros locais de diagnóstico? A carteira não será alterada.'))clearDiagnostic();details.open=false;}},svgIcon('close',22),h('span',{},'Limpar diagnóstico')));
   const details=h('details',{class:'product-command-menu',onkeydown:e=>{if(e.key==='Escape'){e.stopPropagation();details.open=false;summary.focus();}}},summary,panel);
   return details;
 }

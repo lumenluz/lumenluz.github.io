@@ -67,6 +67,9 @@ html = html.replace(/<script src="(src\/vendor\/[^"]+)"><\/script>/g, (_, p) => 
 html = html.replace(/<script type="module" src="src\/main.js"><\/script>/, () => `<script>\n${esc(runtime)}\n</script>`);
 if (/src="src\/|href="src\//.test(html)) throw new Error('Sobrou referência a arquivo externo no HTML');
 
+// Deterministic source/build fingerprint; not the final self-referential file hash.
+const buildId=createHash('sha256').update(html).digest('hex').slice(0,16);
+html=html.replace('</head>', '<meta name="lumen-build" content="'+buildId+'" />\n</head>');
 mkdirSync(dirname(OUT), { recursive: true });
 writeFileSync(OUT, html);
 const sha = createHash('sha256').update(html).digest('hex');
