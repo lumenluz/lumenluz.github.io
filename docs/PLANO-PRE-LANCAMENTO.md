@@ -15,7 +15,9 @@ Este roteiro complementa os [critérios de lançamento comercial](RELEASE-GATES.
 | Globo e idiomas | Definir a lista de idiomas de maior alcance e de uso regional com dados versionados. Separar traduções, manter revisão humana de termos financeiros e testar árabe e urdu em RTL, plural, número, decimal, teclado, leitor de tela, zoom e fallback. A escolha funciona offline. |
 | LUMEN Scan público | Exibir LMN minerados e LMN restantes com altura, rede e fórmula verificáveis. Comparar soma efetivamente emitida e teto do consenso em vetores de gênese, redução de recompensa, reorganização e bloco que não usa toda a recompensa permitida. Reproduzir o total por verificador independente. |
 
-**Reprodução preliminar da tela presa.** Em Chromium, uma aba de teste com o IndexedDB v1 aberto bloqueou a abertura da versão atual em outra aba. A tela mostrou “Acendendo a cadeia…” até que a conexão antiga fosse fechada. Esse ensaio identifica um caso reproduzível de bloqueio na migração. A causa nos aparelhos do relato ainda precisa de diagnóstico.
+**Migração e reabertura da carteira.** Uma aba antiga pode manter o IndexedDB aberto durante a migração. O LUMEN exibe instruções e continua quando a conexão antiga fecha. Em caso de erro de acesso no navegador, a tela permite repetir a abertura. O teste `node tests/startup-browser.mjs` cobre bases antigas v1 e v2, preservação de registros, PIN após recarga e retorno pelo navegador, limpeza de diagnóstico e reabertura offline. A causa nos aparelhos do relato ainda precisa de diagnóstico.
+
+**Cache offline.** O service worker guarda três arquivos públicos de uma versão validada e usa o cache dessa versão se a abertura online falhar. Respostas de navegação e endereços com parâmetros ficam fora do cache do app. O diagnóstico passa a durar apenas pela sessão e é limpo ao trancar. Endereços compartilhados, arquivos exportados e histórico geral dependem do navegador e do sistema operacional.
 
 ## Canais de envio e recebimento
 
