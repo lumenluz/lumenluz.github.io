@@ -62,6 +62,8 @@ try{
  }
  await p.setViewportSize({width:1902,height:857});
  await assertScene('first-entry-desktop-no-resize');
+ assert.equal(await p.locator('.universe-canvas').getAttribute('data-visual-blocks'),'0','idle scene must contain no blocks');
+ assert.equal(await p.locator('.universe-marker:visible').count(),0);
  assert.equal(await p.locator('.universe-live .product-command-menu').evaluate(e=>e.open),false);
  assert.match(await p.locator('.universe-eyebrow').innerText(),/SALDO DISPONÍVEL/);
  const assertIconHome=async()=>{
@@ -144,6 +146,7 @@ try{
  await p.waitForFunction(()=>document.querySelector('.main-mine')?.getAttribute('aria-pressed')==='true');
  await p.waitForFunction(()=>document.querySelector('.universe-live')?.classList.contains('mining-active'),{},{timeout:20000});
  await p.waitForFunction(()=>document.querySelector('.universe-mine-state')?.textContent.includes('Minerando'),{},{timeout:20000});
+ await p.waitForFunction(()=>Number(document.querySelector('.universe-canvas')?.dataset.visualBlocks)>0,{},{timeout:20000});
  await p.screenshot({path:out+'/candidate-forming.png'});
  await p.waitForFunction(()=>{const el=document.querySelector('.universe-footer');return !!el&&Array.from(el.querySelectorAll('strong')).some(e=>/^#([3-9]|[1-9][0-9]+)$/.test(e.textContent.replace(/\./g,'')));},{},{timeout:90000});
  assert.ok(await p.evaluate(()=>window.qaCanvas===document.querySelector('.universe-canvas')),'mining must not remount the universe');
@@ -156,6 +159,9 @@ try{
  await p.waitForFunction(()=>document.querySelector('.main-mine')?.getAttribute('aria-pressed')==='false');
  await p.mouse.move(5,Math.round((await p.viewportSize()).height/2));await p.waitForFunction(()=>Number(getComputedStyle(document.querySelector('.main-mine')).opacity)<.01);
  assert.equal(await p.locator('.universe-live.mining-active').count(),0);
+ await p.waitForFunction(()=>document.querySelector('.universe-canvas')?.dataset.visualBlocks==='0');
+ assert.equal(await p.locator('.universe-marker:visible').count(),0);
+ await p.screenshot({path:out+'/universe-after-mining-no-blocks.png'});
  assert.equal(await p.locator('.screen.mine,.screen.home,.product-dock:visible').count(),0,'duplicate screens absent');
  const openCommand=async label=>{
   const menu=p.locator('.product-command-menu');

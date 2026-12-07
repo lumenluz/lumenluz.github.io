@@ -106,7 +106,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const held=bal.immature+bal.incoming;pending.textContent=[bal.incoming?number(bal.incoming/100000000)+' LMN pendentes':'',bal.immature?number(bal.immature/100000000)+' LMN em maturação':''].filter(Boolean).join(' · ');backup.hidden=!(val+held>0&&!wallet.state.backedUp);
     if(sig!==signature){blocks=next;signature=sig;
       if(selected){const b=blocks.find(x=>x.id===selected);if(b)show(b);else{selected=null;details.replaceChildren();}}
-      markers.replaceChildren();markerNodes=blocks.slice(0,3).map(b=>{const el=h('button',{class:'universe-marker'+(b.candidate?' candidate':''),'aria-label':'Bloco #'+number(b.height),title:'Bloco #'+number(b.height),onclick:()=>show(b)},'#'+number(b.height));markers.append(el);return el;});
+      markers.replaceChildren();markerNodes=blocks.slice(0,3).map(b=>{const el=h('button',{class:'universe-marker'+(b.candidate?' candidate':''),hidden:true,'aria-label':'Bloco #'+number(b.height),title:'Bloco #'+number(b.height),onclick:()=>show(b)},'#'+number(b.height));markers.append(el);return el;});
       list.replaceChildren(...blocks.map(b=>h('button',{onclick:()=>show(b)},'#'+number(b.height),h('span',{},b.candidate?'Candidato local':'Validado'))));
       invalidate();
     }
@@ -114,7 +114,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const s=chain.height+'|'+currentRate+'|'+active+'|'+!!miner.running+'|'+miningBusy+'|'+miningError;
     const pressed=!!(miner.running||miningBusy);mine.setAttribute('aria-pressed',String(pressed));mine.title=pressed?'Pausar mineração':'Iniciar mineração';root.classList.toggle('mining-active',active);
     const indication=miningError||(active?'Minerando · '+number(currentRate)+' H/s':miningBusy?'Preparando…':miner.running?'Preparando bloco…':'');if(mineState.textContent!==indication)mineState.textContent=indication;
-    if(s!==lastStats){lastStats=s;height.textContent='#'+number(chain.height);rate.textContent=number(currentRate)+' H/s';status.textContent=active?'Em atividade neste aparelho':miner.running?'Preparando bloco local':'Mineração parada';}
+    if(s!==lastStats){lastStats=s;invalidate();height.textContent='#'+number(chain.height);rate.textContent=number(currentRate)+' H/s';status.textContent=active?'Em atividade neste aparelho':miner.running?'Preparando bloco local':'Mineração parada';}
   }
   function resize(){
     if(disposed)return;
@@ -156,7 +156,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const ox=cx+wrap(px*.22+w/2,w)-w/2,oy=cy+wrap(py*.22+hh/2,hh)-hh/2;
     g.save();drawHole(ox,oy,extent*(.85+.24*Math.sin(f*Math.PI)),-.32+Math.sin(index*.7)*.22);g.restore();
     const local=.82+.55*Math.sin(f*Math.PI),ax=wrap(px*.34+w/2,w)-w/2,ay=wrap(py*.34+hh/2,hh)-hh/2;
-    let n=0;positions=blocks.slice(0,10).map(b=>{
+    let n=0,drawnBlocks=0;positions=(active?blocks.slice(0,10):[]).map(b=>{
       const i=n,z=b.candidate?0:i*.21;if(!b.candidate)n++;
       const orbit=extent*.79*local/(1+z*.65);
       let x=cx+Math.cos(i*1.27+.6+phase*.12)*(.45+i*.055)*orbit+ax,y=cy+Math.sin(i*1.27+.6+phase*.12)*(.25+i*.018)*orbit+ay;
@@ -173,7 +173,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       if(p.x<-200||p.x>w+200||p.y<-200||p.y>hh+200)continue;
       if(p.block.candidate)continue;
       const image=cached(tiles,p.block.id,k=>texture(k,false),24),size=p.size*2.65;
-      g.save();g.globalAlpha=p.alpha??1;g.drawImage(image,p.x-size/2,p.y-size/2,size,size);g.restore();
+      g.save();g.globalAlpha=p.alpha??1;g.drawImage(image,p.x-size/2,p.y-size/2,size,size);g.restore();drawnBlocks++;
     }
     // Visual work only: full-sized textured blocks appear even on a genesis-only chain.
     // These are not new mined blocks; real blocks remain inspectable through the list.
@@ -182,13 +182,15 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
         const path=accretionPath(now,j,extent,6900+j%3*700,.92);
         const x=ox+path.x,y=oy+path.y,size=Math.max(24,Math.min(70,extent*.17))*path.scale;
         const image=cached(tiles,'visual-work-'+j,k=>texture(k,false),24);
-        g.save();g.globalAlpha=path.alpha;g.translate(x,y);g.rotate(path.angle*.20);g.drawImage(image,-size/2,-size/2,size,size);g.restore();
+        g.save();g.globalAlpha=path.alpha;g.translate(x,y);g.rotate(path.angle*.20);g.drawImage(image,-size/2,-size/2,size,size);g.restore();drawnBlocks++;
       }
     }
+    // The resting universe contains no decorative or historical block geometry.
+    canvas.dataset.visualBlocks=String(drawnBlocks);
     if(foundAt&&now-foundAt>=1800){foundAt=0;foundId=null;}
     if(foundHeight!==null&&now-Number(rewardState.dataset.at||0)>3600){rewardState.replaceChildren();foundHeight=null;}
     for(let i=0;i<markerNodes.length;i++){
-      const p=positions[i],el=markerNodes[i],x=p.x,y=p.y+p.size*.83;
+      const p=positions[i],el=markerNodes[i];if(!p){el.hidden=true;continue;}const x=p.x,y=p.y+p.size*.83;
       el.hidden=active||p.block.candidate||x<66||x>w-66||y<100||y>hh-110||(x>w-100&&y<250);
       el.style.left=x+'px';el.style.top=y+'px';
     }
