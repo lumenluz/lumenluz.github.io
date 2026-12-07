@@ -211,7 +211,7 @@ try{
    localStorage.setItem('lumen.net.v','2');localStorage.setItem('lumen.net.on','0');
    window.qaMedia={requests:0,tracks:[],played:0,errors:[]};
    const real=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-   navigator.mediaDevices.getUserMedia=opts=>{window.qaMedia.requests++;return real(opts).then(s=>{window.qaMedia.tracks.push(...s.getAudioTracks());return s;},e=>{window.qaMedia.errors.push({name:e.name,message:e.message,constraint:e.constraint});throw e;});};
+   navigator.mediaDevices.getUserMedia=opts=>{window.qaMedia.requests++;return real(opts).then(s=>{window.qaMedia.tracks.push(...s.getTracks());return s;},e=>{window.qaMedia.errors.push({name:e.name,message:e.message,constraint:e.constraint});throw e;});};
    const play=AudioBufferSourceNode.prototype.start;
    AudioBufferSourceNode.prototype.start=function(...args){window.qaMedia.played++;return play.apply(this,args);};
  });
@@ -258,7 +258,7 @@ try{
  assert.equal(Buffer.from(frame.data.slice(3),'base64')[1],1,'receiving address fits one QR frame');
  assert.equal(frame.redraws,0,'single QR stays stable');
  await ap.getByRole('button',{name:'Ler pagamento por QR',exact:true}).click();
- await ap.waitForFunction(()=>window.qaMedia.tracks.some(t=>t.kind==='video'&&t.readyState==='live'));
+ await mediaCheck('camera-live',()=>window.qaMedia.tracks.some(t=>t.kind==='video'&&t.readyState==='live'));
  await ap.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
  await ap.waitForFunction(()=>window.qaMedia.tracks.every(t=>t.readyState==='ended'));
  assert.deepEqual(ae,[]);
