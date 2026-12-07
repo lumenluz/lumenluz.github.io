@@ -105,6 +105,7 @@ self.addEventListener('activate', (e) => e.waitUntil((async () => {
 async function navigation(request) {
   const cache = await caches.open(CACHE);
   const cached = await cache.match(INDEX);
+  if (cached && self.navigator.onLine === false) return localDocument(cached);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), cached ? 3500 : 15000);
   try {
@@ -113,7 +114,14 @@ async function navigation(request) {
   } catch (error) {
     if (!cached) throw error;
   } finally { clearTimeout(timeout); }
-  return cached;
+  return localDocument(cached);
+}
+function localDocument(response) {
+  // A navegação é para a URL pedida. A cópia foi armazenada a partir de uma URL com versão.
+  const headers = new Headers(response.headers);
+  headers.delete('content-encoding');
+  headers.delete('content-length');
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 self.addEventListener('fetch', (e) => {
   const request = e.request;

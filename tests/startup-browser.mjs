@@ -12,7 +12,9 @@ const served = new Map([
   ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json']],
   ['/icon.svg', ['icon.svg', 'image/svg+xml']],
 ]);
+let serverUnavailable = false;
 const server = createServer(async (req, res) => {
+  if (serverUnavailable) { req.socket.destroy(); return; }
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/fixture' || url.searchParams.has('variant')) {
     res.setHeader('Content-Type', 'text/html');
@@ -146,12 +148,20 @@ async function cachedPublicFiles(browser) {
     assert.match(stored.names[1], /^lumen-(?!0{12})[a-f0-9]{12}$/);
     assert.deepEqual(stored.requests, ['icon.svg', 'index.html', 'manifest.webmanifest'].map(file => url + file));
     assert.ok(stored.html.includes(`content="${build}"`));
+    serverUnavailable = true;
+    try {
+      await page.goto(url);
+      await pinScreen(page).waitFor();
+      assert.equal(await page.locator('meta[name=lumen-build]').getAttribute('content'), build);
+      console.log('✓ PWA reabriu com o servidor fora do ar.');
+    } finally { serverUnavailable = false; }
     await ctx.setOffline(true);
-    await page.goto(`${url}#radio`);
-    await pinScreen(page).waitFor();
-    assert.equal(await page.locator('meta[name=lumen-build]').getAttribute('content'), build);
-    assert.equal(await page.locator('.radio-station').count(), 0);
-    const offlineDownload = await page.evaluate(async () => (await fetch('./index.html')).text());
+    const offline = await ctx.newPage();
+    await offline.goto(`${url}#radio`);
+    await pinScreen(offline).waitFor();
+    assert.equal(await offline.locator('meta[name=lumen-build]').getAttribute('content'), build);
+    assert.equal(await offline.locator('.radio-station').count(), 0);
+    const offlineDownload = await offline.evaluate(async () => (await fetch('./index.html')).text());
     assert.equal(offlineDownload, stored.html);
   } finally { await ctx.close(); }
 }
