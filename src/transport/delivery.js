@@ -82,13 +82,14 @@ export function paymentFunding(chain,wallet,locator,needed){
 // All carriers share this planner. Only omit blocks when every input of the
 // single signed transaction is already mature in the advertised shared prefix.
 // Otherwise preserve existing dependencies and proof, including on retransmit.
-export function paymentEnvelope(chain,locator,txidHex,bytes){
+export function paymentEnvelope(chain,locator,txidHex,bytes,{deferProof=false}={}){
  const pkg=chain.packageFor(txidHex),txs=pkg.length?pkg:[bytes];
  const height=sharedHeight(chain,locator);
  const compact=height>=0&&txs.length===1&&decodeTx(txs[0]).tx.inputs.every(i=>
    knownMatureCoin(chain,chain.utxo.get(outKey(toHex(i.prevTxid),i.prevIndex)),height));
  const fork=tipHeight(chain,locator);
  const target=txs.length===1?Math.max(fork,...decodeTx(txs[0]).tx.inputs.map(i=>maturityHeight(chain,chain.utxo.get(outKey(toHex(i.prevTxid),i.prevIndex))))):Infinity;
+ if(deferProof&&!compact)return {packet:encodePayment(txs,[]),proof:{blocks:[],complete:false},compact:false};
  const minimal=compact?null:prefixProof(chain,fork,target);
  const proof=compact?{blocks:[],complete:true,sharedHeight:height}:minimal||
    (locator?chain.blocksAfterLocator(locator,24000):{blocks:[],complete:true});
