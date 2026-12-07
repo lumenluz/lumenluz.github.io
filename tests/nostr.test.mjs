@@ -10,6 +10,7 @@ import { encodeBlock, hashMeetsTarget } from '../src/core/block.js';
 import { NostrSync, makeEvent, KIND_BLOCK } from '../src/transport/nostr.js';
 import { sha256 } from '../src/core/hash.js';
 import { toHex, fromHex, textEncoder } from '../src/core/bytes.js';
+import { freshTipMatches, INTERNET_EVIDENCE_MS, RADIO_EVIDENCE_MS } from '../src/transport/sync-evidence.js';
 
 globalThis.nobleSchnorr = new Function(`${readFileSync(new URL('../src/vendor/noble-schnorr.js', import.meta.url), 'utf8')}; return nobleSchnorr;`)();
 const NET = { ...NETWORKS.teste, powLimitBits: 8, coinbaseMaturity: 3 };
@@ -111,6 +112,44 @@ await test('evento assinado conforme NIP-01 / BIP-340 e aceito pelo relay', asyn
   const ev = await makeEvent(sk, KIND_BLOCK, [['t', 'x']], 'abc', 1700000000);
   assert.equal(ev.pubkey, 'f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9');
   assert.ok(globalThis.nobleSchnorr.schnorr.verify(fromHex(ev.sig), fromHex(ev.id), fromHex(ev.pubkey)));
+});
+
+await test('estado de sincronização exige evidência recente da ponta exata e cai ao desligar', async () => {
+  const relay = new FakeRelay();
+  const d = await device('evidência', relay);
+  const tip = d.chain.tip;
+  const signedAt = Math.floor(Date.now() / 1000);
+  const expires = signedAt * 1000 + INTERNET_EVIDENCE_MS;
+  const bytes = Buffer.from(tip.bytes).toString('base64');
+  const tags = [['t', d.sync.tag], ['x', tip.hex]];
+  const peer = new Uint8Array(32).fill(7);
+  for (const limit of [RADIO_EVIDENCE_MS, INTERNET_EVIDENCE_MS]) {
+    const evidence = { hex: tip.hex, height: tip.height, expires: signedAt * 1000 + limit };
+    assert.ok(freshTipMatches(d.chain, evidence, evidence.expires - 1));
+    assert.equal(freshTipMatches(d.chain, evidence, evidence.expires), false);
+    assert.equal(freshTipMatches(d.chain, { ...evidence, height: tip.height + 1 }, evidence.expires - 1), false);
+    assert.equal(freshTipMatches(d.chain, { ...evidence, hex: 'f'.repeat(64) }, evidence.expires - 1), false);
+  }
+  d.sync.start();
+  try {
+    assert.ok(await waitFor(() => d.sync.synced)); // EOSE sozinho não comprova sincronização.
+    assert.equal(d.sync.verifiedTip, null);
+    const conn = [...d.sync.conns.values()][0];
+    const deliver = event => d.sync._onMessage(conn, JSON.stringify(['EVENT', 'lumen', event]));
+    const signed = await makeEvent(peer, KIND_BLOCK, tags, bytes, signedAt);
+    const stale = await makeEvent(peer, KIND_BLOCK, tags, bytes, signedAt - INTERNET_EVIDENCE_MS / 1000 - 1);
+    const own = await makeEvent(d.sync.sk, KIND_BLOCK, tags, bytes, signedAt);
+    const otherBytes = await makeEvent(peer, KIND_BLOCK, tags, 'AA==', signedAt);
+    for (const ignored of [stale, own, otherBytes, { ...signed, sig: '0'.repeat(128) }]) await deliver(ignored);
+    assert.equal(d.sync.verifiedTip, null);
+    await deliver(signed);
+    assert.deepEqual(d.sync.verifiedTip, { hex: tip.hex, height: tip.height, expires });
+    d.sync.stop();
+    await deliver(signed);
+    assert.equal(relay.clients.size, 0);
+    assert.equal(d.sync.connected, 0);
+    assert.equal(d.sync.verifiedTip, null);
+  } finally { d.sync.destroy(); }
 });
 
 const relay = new FakeRelay();

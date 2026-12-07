@@ -9,6 +9,7 @@ import { packetToText, textToPacket } from '../transport/optical.js';
 import { acousticPayment, paymentEnvelope, paymentFunding, paymentLocator } from '../transport/delivery.js';
 import { radioRequest, radioReply, radioImport, radioTipMatches, RADIO_FILE_BYTES } from '../transport/radio.js';
 import { ARCHIVE_MAX_BYTES } from '../transport/archive.js';
+import { RADIO_EVIDENCE_MS } from '../transport/sync-evidence.js';
 
 export function radioStation(ctx, cleanup, { authorize, fee }) {
   const { chain, wallet } = ctx;
@@ -99,6 +100,9 @@ export function radioStation(ctx, cleanup, { authorize, fee }) {
     }
     if (received.kind === 'station-blocks') {
       ctx.radioTip = received.valid ? received.tip : null;
+      const cursor = received.cursor;
+      if (cursor && (ctx.radioCursor?.target !== cursor.target || ctx.radioCursor.height < cursor.height)) ctx.radioCursor = cursor;
+      if (origin === 'som' && listening) ctx.radioEvidence = received.valid ? { ...received.tip, expires: Date.now() + RADIO_EVIDENCE_MS } : null;
       updateSync();
       result.textContent = !received.valid ? 'O lote contém blocos inválidos ou faltam blocos anteriores.'
         : radioTipMatches(chain, received.tip) ? 'Ponta da estação verificada'
@@ -125,6 +129,7 @@ export function radioStation(ctx, cleanup, { authorize, fee }) {
       if (event === 'requesting') state('listening', 'Abrindo entrada de áudio');
       if (event === 'error' || event === 'off') {
         listening = false;
+        if (!closed) ctx.radioEvidence = null;
         clearTimeout(signalTimer);
         state('off', event === 'error' ? 'Entrada de áudio indisponível' : 'Escuta desligada');
       }
@@ -194,7 +199,7 @@ export function radioStation(ctx, cleanup, { authorize, fee }) {
   return h('section', { class: 'screen radio-station' }, h('h2', { class: 'product-heading' }, 'Estação de rádio'),
     h('p', { class: 'whisper' }, 'Use a entrada e a saída de áudio de um rádio externo.'), radioStatus,
     h('div', { class: 'radio-actions' }, action('Pedir blocos', () => {
-      prepare(radioRequest(chain), 'lumen-pedido-radio', 'Pedido de sincronização pronto');
+      prepare(radioRequest(chain, ctx.radioCursor), 'lumen-pedido-radio', 'Pedido de sincronização pronto');
     }), respond), rx.el,
     h('details', { class: 'scan-option' }, h('summary', {}, 'Receber pagamento por rádio'),
       action('Preparar meu código de recebimento', showAddress), addressCode,

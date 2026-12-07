@@ -504,5 +504,34 @@ await test('estação de rádio verifica a ponta em lotes e recupera pagamento p
   assert.equal(receiver.wallet.balance(receiver.chain).incoming, COIN);
   assert.equal((await radioImport(receiver, payment, 'som')).status, 'duplicada');
 });
+
+await test('estação retoma lotes de um ramo divergente antes de trocar a ponta local', async () => {
+  const station = await device('origem-rádio'), receiver = await device('retomada-rádio', 7);
+  await mine(station, 12);
+  await mine(receiver, 8);
+  receiver.now = station.now;
+  const oldTip = receiver.chain.tipHex;
+  const first = radioReply(station.chain, decodePacket(radioRequest(receiver.chain)).hashes, 475).packet;
+  const imported = await radioImport(receiver, first, 'som');
+  assert.ok(imported.valid && imported.cursor);
+  assert.equal(receiver.chain.tipHex, oldTip);
+  assert.equal(radioTipMatches(receiver.chain, imported.tip), false);
+
+  const sameRequest = decodePacket(radioRequest(receiver.chain)).hashes;
+  assert.deepEqual(radioReply(station.chain, sameRequest, 475).packet, first, 'a cadeia ativa ainda oferece o mesmo ponto');
+  let cursor = imported.cursor;
+  for (let round = 0; round < 12 && receiver.chain.tipHex !== station.chain.tipHex; round++) {
+    const request = decodePacket(radioRequest(receiver.chain, cursor));
+    assert.ok(request.hashes.length <= 11);
+    assert.equal(toHex(request.hashes.at(-1)), receiver.chain.genesisHex.slice(0, 16));
+    const reply = radioReply(station.chain, request.hashes, 475).packet;
+    const next = await radioImport(receiver, reply, 'som');
+    assert.ok(next.valid && next.cursor?.height > cursor.height);
+    assert.equal((await radioImport(receiver, first, 'arquivo')).counts.aceito ?? 0, 0);
+    cursor = next.cursor;
+  }
+  assert.equal(receiver.chain.tipHex, station.chain.tipHex);
+  assert.deepEqual(receiver.chain.issuance(), station.chain.issuance());
+});
 console.log(`\n${passed} testes passaram.`);
 

@@ -2,6 +2,28 @@
 
 Este roteiro complementa os [critérios de lançamento comercial](RELEASE-GATES.md) e a [carta de autonomia](AUTONOMY-CHARTER.md). A operação atual é a rede `teste-1`, com evidências de cada build e ambiente. Cada condição abaixo precisa de um responsável, artefato reproduzível e resultado antes de liberar a rede principal.
 
+## Conferência da lista do projeto
+
+| Pedido | Situação e evidência |
+| --- | --- |
+| Corrigir a primeira tela antiga que ficava em “Acendendo a cadeia…” | Publicado. O Chromium reproduziu o bloqueio do IndexedDB, orientou a fechar a aba antiga e retomou a abertura. Ainda falta conferir os navegadores e aparelhos do relato. |
+| Exigir login e limpar a sessão ao sair | Publicado. A reabertura exige PIN. O app remove dados temporários e guarda só arquivos públicos no cache offline. A carteira cifrada e a cadeia são persistentes. O histórico geral pertence ao navegador. |
+| Endereço, segredo, envio e recebimento na carteira | O fluxo de carteira exige desbloqueio e as ações sensíveis exigem PIN. A cobertura exata de todos os canais ainda depende de Bluetooth e da entrega por endereço via internet. |
+| Rádio interestadual, QR e som no envio e recebimento | QR, som e estação de rádio com equipamento externo estão publicados. Rádio foi validado por WAV e áudio virtual. Distância, cobertura, latência e retransmissão física ainda precisam de bancada e campo. |
+| Bluetooth no envio e recebimento | Pendente. O compartilhamento de um arquivo pelo sistema operacional pode oferecer Bluetooth. O pagamento bidirecional pela PWA ainda precisa de protocolo e testes com aparelhos compatíveis. |
+| Envio e recebimento pela internet por endereço de carteira | Parcial. A sincronização opt-in propaga dados assinados por relays. O fluxo dedicado de entrega e confirmação por endereço ainda precisa de implementação e testes. |
+| Antena amarela sem sincronização e botão para desligar internet | A entrega de conectividade adiciona o interruptor no Universo e o indicador de ponta verificada. Uma conexão aberta ou um WAV importado não deixam verde o indicador geral. Os cenários de conexão e desligamento são exercitados com relays simulados. |
+| Sucesso minimalista e intuitivo | Parcial. Há avisos curtos e estados distintos de entrega, pendência e confirmação. Falta unificar a apresentação em todos os canais e testar a compreensão desses símbolos com pessoas. |
+| Pagamento em modo avião, com meta de cerca de dez segundos | Parcial. A referência em microfones virtuais registrou 11,76 s na primeira tentativa com cadeia compartilhada. Medir em dois celulares físicos e sob perdas continua obrigatório. [Evidências de pagamento offline](OFFLINE-PAYMENT.md) |
+| Tradução e globo no topo | Pendente. Falta catálogo multilíngue, seleção persistente, revisão de termos financeiros e testes de idiomas com leitura da direita para a esquerda. |
+| Mineração democrática para celulares básicos e avançados | A mineração local e o ajuste de dificuldade estão implementados. Faltam medições de participação, desempenho, consumo, temperatura e concentração de recompensas em aparelhos de diferentes capacidades. |
+| Quantidade minerada e quanto resta no Scan público | Publicado. A consulta identifica rede, altura e hash. Teste com um bloco que criou 17 LMN confirmou a emissão efetiva. A consulta reflete os blocos verificados localmente ou por arquivo. |
+| Revisão do projeto, milhares de cenários e segurança contra IA e computação quântica | Parcial. Há milhares de cenários reproduzíveis de comunicação e testes defensivos de transações e armazenamento. A revisão integral, a análise criptográfica independente e a verificação das hipóteses pós-quânticas ainda são condições de lançamento. |
+| Bilhões minerando e milhões de carteiras ressincronizando | Parcial. O ensaio de reconexão em memória fez 256 nós de três ramos convergirem com perda e repetição de respostas. Faltam o simulador calibrado de escala e as medições com conexões reais em homologação distribuída. |
+| Ambientes adversos, apagões e requisitos rigorosos de lançamento | O roteiro e os critérios de aceitação existem. Faltam exercícios de recuperação com equipamentos e operadores independentes, inclusive sob perda parcial de comunicação, energia e reconexões em rajada. |
+
+A luz do Universo indica evidência recente de uma ponta coincidente. Por internet, ela usa um bloco idêntico ao da ponta validada e um evento recente assinado por outra identidade Nostr, recebido de um relay ainda conectado. Por rádio, ela usa uma ponta verificada por escuta recente. O indicador amarelo significa que falta evidência atual. Desligar a internet do LUMEN fecha as conexões de relay e preserva a operação offline.
+
 ## Próxima entrega de interface e privacidade
 
 | Requisito | Evidência necessária |
@@ -48,6 +70,8 @@ O Scan em `/#scan` abre a consulta pública da emissão sem desbloquear a cartei
 2. Fazer testes reproduzíveis com nós e carteiras reais em laboratório, depois expandir em infraestrutura distribuída. Medir throughput validado, fila, p50/p95/p99, orçamento por dispositivo, forks, tempo de convergência e custo do pico de sincronização.
 3. Para milhões de reconexões e até bilhões de mineradores, usar simulador de eventos com agregação por classes de dispositivo, potência, latência, geografia e partição. Calibrar com nós reais, publicar denominadores e medir sensibilidade às hipóteses. Separar resultados do modelo de execuções com conexões reais.
 4. Rodar cenários de apagão, internet parcial, estações desligadas, relógios incorretos, reconexões em rajada, entregas duplicadas e filas persistentes. Verificar segurança sob partição e quais operações voltam a avançar quando energia e comunicação retornam.
+
+O ensaio `node tests/radio-reconnect-lab.mjs` usa os pacotes e a validação de blocos do aplicativo. Com a semente `3119020147`, os 256 nós partiram de três ramos divergentes. Todos convergiram na mesma ponta e no mesmo total emitido após 1.936 pedidos, com 400 respostas descartadas e 295 respostas antigas repetidas. Esse ensaio executa em um único processo, com dificuldade reduzida e dados em memória. As medições de rede, energia e rádio físico fazem parte das fases seguintes.
 
 ## Evidências de liberação
 

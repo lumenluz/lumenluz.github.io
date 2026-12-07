@@ -5,7 +5,7 @@ import {materialIcon} from './material-icon.js';
 import { NEBULA } from './universe-art.js';
 import {CORE_ART} from './core-art.js';
 import { sceneBlocks, sceneSignature, randomFor, wrap, accretionPath } from './universe-model.js';
-import { radioTipMatches } from '../transport/radio.js';
+import { freshTipMatches } from '../transport/sync-evidence.js';
 
 const TAU=Math.PI*2;
 const number=v=>Number(v).toLocaleString('pt-BR');
@@ -23,10 +23,15 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const brand=document.createElementNS('http://www.w3.org/2000/svg','svg');brand.setAttribute('viewBox','0 0 40 40');brand.setAttribute('aria-hidden','true');brand.innerHTML='<path d="M20 2 23 11 20 8 17 11Z M38 20 29 23 32 20 29 17Z M20 38 17 29 20 32 23 29Z M2 20 11 17 8 20 11 23Z" fill="#c6b79a"/><circle cx="20" cy="20" r="13" fill="none" stroke="#c6b79a" stroke-opacity=".65" stroke-width=".7"/><path d="M20 11 22 18 29 20 22 22 20 29 18 22 11 20 18 18Z" fill="#d4c7ac"/>';
   const title=h('div',{class:'universe-wordmark'},brand,h('span',{},'LUMEN'));
   const network=h('div',{class:'universe-network'},'Rede de teste · LMN sem valor');
+  const internetState = h('small');
+  const internet = h('button', { class: 'universe-internet', type: 'button', role: 'switch', 'aria-label': 'Internet do LUMEN',
+    onclick: () => ctx.setInternet(!ctx.net.running) }, 'Internet', internetState);
+  const verification = h('span', { class: 'universe-verification', role: 'status' });
+  const connectivity = h('div', { class: 'universe-connectivity' }, verification, internet);
   const balance=h('strong',{class:'universe-balance-value'},'—');
   const pending=h('small',{class:'universe-pending'}),backup=h('button',{class:'universe-backup',hidden:true,onclick:()=>onNavigate('cofre')},'Guardar minhas palavras');
   const radio = h('button', { class: 'universe-radio material-command', 'aria-label': 'Estação de rádio', onclick: () => onNavigate('radio') }, materialIcon('radio', 27));
-  const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},title,h('small',{class:'universe-eyebrow'},'SALDO DISPONÍVEL'),h('div',{class:'universe-balance'},balance,h('small',{},'LMN')),pending,backup),h('div',{class:'universe-top-right'},h('div',{class:'universe-tools'},radio,productCommands(true),back),network));
+  const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},title,h('small',{class:'universe-eyebrow'},'SALDO DISPONÍVEL'),h('div',{class:'universe-balance'},balance,h('small',{},'LMN')),pending,network,backup),h('div',{class:'universe-top-right'},h('div',{class:'universe-tools'},radio,productCommands(true),back),connectivity));
   const height=h('strong',{},'—'),rate=h('strong',{},'—'),status=h('small',{},'');
   const details=h('div',{class:'universe-detail',role:'status','aria-live':'polite'});
   const markers=h('div',{class:'universe-markers'});
@@ -90,6 +95,25 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   root.lumenOpen=id=>{if(id==='luz'||id==='cofre')toggleWallet(true);else closeWallet();};
   root.append(canvas,mine,top,markers,exploration,details,list,foot,mineState,rewardState,dock,walletPanel);
   cleanup.add(()=>{miningIntent++;closeWallet();});
+  function refreshConnection() {
+    const overRadio = freshTipMatches(chain, ctx.radioEvidence);
+    radio.dataset.synchronized = String(overRadio);
+    radio.title = overRadio ? 'Estação de rádio · ponta verificada por escuta recente' : 'Estação de rádio · sincronização pendente';
+    const overInternet = navigator.onLine && !!ctx.net.verifiedTip;
+    const message = overInternet ? 'Verificado via internet' : overRadio ? 'Verificado via rádio' : 'Sincronização pendente';
+    if (verification.textContent !== message) verification.textContent = message;
+    verification.dataset.verified = String(overRadio || overInternet);
+    const enabled = ctx.net.running;
+    internet.setAttribute('aria-checked', String(enabled));
+    const label = enabled ? 'ligada' : 'desligada';
+    if (internetState.textContent !== label) internetState.textContent = label;
+    internet.title = enabled ? 'Desligar a internet do LUMEN' : 'Ligar a internet do LUMEN';
+  }
+  refreshConnection();
+  for (const event of ['online', 'offline', 'lumen:net']) {
+    addEventListener(event, refreshConnection);
+    cleanup.add(() => removeEventListener(event, refreshConnection));
+  }
   if(!g){root.classList.add('no-canvas');details.textContent='Visualização indisponível. Use Carteira ou Operações.';return root;}
   const tiles=new Map(),tex=new Image(),ring=new Image();
   tex.onload=ring.onload=()=>invalidate();tex.onerror=ring.onerror=()=>{details.textContent='Textura cósmica indisponível. A carteira e os blocos continuam acessíveis.';invalidate();};
@@ -103,9 +127,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   };
   function refresh(){
     if(disposed||document.hidden)return;
-    const matched = radioTipMatches(chain, ctx.radioTip);
-    radio.dataset.synchronized = String(matched);
-    radio.title = matched ? 'Estação de rádio · ponta local coincide com a última anunciada' : 'Estação de rádio · sincronização pendente';
+    refreshConnection();
     const next=sceneBlocks(chain,miner),sig=sceneSignature(next);
     const bal=wallet.balance(chain);const val=bal.spendable;const text=(val/100000000).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:4});if(balance.textContent!==text)balance.textContent=text;
     const held=bal.immature+bal.incoming;pending.textContent=[bal.incoming?number(bal.incoming/100000000)+' LMN pendentes':'',bal.immature?number(bal.immature/100000000)+' LMN em maturação':''].filter(Boolean).join(' · ');backup.hidden=!(val+held>0&&!wallet.state.backedUp);

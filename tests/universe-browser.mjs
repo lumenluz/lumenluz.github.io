@@ -7,6 +7,7 @@ import {Chain} from '../src/core/chain.js';
 import {radioReply,radioRequest} from '../src/transport/radio.js';
 import {decodePacket} from '../src/core/packets.js';
 import {packetArchive} from '../src/transport/archive.js';
+import {makeEvent,KIND_BLOCK} from '../src/transport/nostr.js';
 const dist=resolve('dist'),out=resolve('qa-universe');await mkdir(out,{recursive:true});
 const server=createServer(async(req,res)=>{try{
   const path=new URL(req.url,'http://localhost').pathname;
@@ -20,9 +21,16 @@ const browser=await chromium.launch({headless:true,args:['--use-fake-device-for-
 const deadline=setTimeout(()=>{console.error('universe browser timeout');process.exit(1);},360000);
 try{
  const ctx=await browser.newContext({viewport:{width:1902,height:857},deviceScaleFactor:1,hasTouch:true,isMobile:false,reducedMotion:'no-preference'});
- const external=[],sockets=[];
+ const external=[],sockets=[],relays=[],closed=[];
  await ctx.route('**/*',r=>{if(r.request().url().startsWith(url))return r.continue();external.push(r.request().url());return r.abort();});
- await ctx.routeWebSocket(/.*/,ws=>{sockets.push(ws.url());ws.close();});
+ await ctx.routeWebSocket(/.*/,ws=>{
+   sockets.push(ws.url());relays.push(ws);
+   ws.onClose(()=>closed.push(ws.url()));
+   ws.onMessage(raw=>{
+     const [type,id]=JSON.parse(raw);
+     if(type==='REQ')ws.send(JSON.stringify(['EOSE',id]));
+   });
+ });
  const p=await ctx.newPage();const errors=[];p.on('pageerror',e=>errors.push(e.message));
  await p.goto(url,{timeout:15000});
  try{await p.getByRole('button',{name:'acender',exact:true}).waitFor({timeout:15000});}catch(e){console.error('STARTUP ERRORS',errors);await p.screenshot({path:out+'/FAILED-startup.png'});throw e;}
@@ -44,6 +52,26 @@ try{
  await p.getByText('Rede de teste · LMN sem valor',{exact:true}).waitFor();
  assert.deepEqual(await p.evaluate(()=>[localStorage.getItem('lumen.net.v'),localStorage.getItem('lumen.net.on')]),['3','0']);
  assert.deepEqual(sockets,[],'fresh wallet must not contact external relays');assert.deepEqual(external,[],'fresh wallet must not request external resources');
+ const networkSwitch=p.getByRole('switch',{name:'Internet do LUMEN'});
+ const syncBadge=p.locator('.universe-verification');
+ assert.equal(await networkSwitch.getAttribute('aria-checked'),'false');
+ await p.getByText('Sincronização pendente',{exact:true}).waitFor();
+ const code=await readFile(new URL('../src/vendor/noble-schnorr.js',import.meta.url),'utf8');
+ globalThis.nobleSchnorr=new Function(`${code}; return nobleSchnorr;`)();
+ const origin=await new Chain().init();
+ const tip=origin.tip;
+ const event=await makeEvent(new Uint8Array(32).fill(7),KIND_BLOCK,[['t','lumen-teste-1'],['x',tip.hex]],Buffer.from(tip.bytes).toString('base64'));
+ await networkSwitch.click();
+ await p.waitForFunction(()=>document.querySelector('.top .net').textContent.includes('3/3'));
+ assert.equal(await syncBadge.getAttribute('data-verified'),'false');
+ for(const ws of relays)ws.send(JSON.stringify(['EVENT','lumen',event]));
+ await p.getByText('Verificado via internet',{exact:true}).waitFor();
+ await networkSwitch.click();
+ await p.getByText('Sincronização pendente',{exact:true}).waitFor();
+ assert.equal(await networkSwitch.getAttribute('aria-checked'),'false');
+ assert.equal(await p.evaluate(()=>localStorage.getItem('lumen.net.on')),'0');
+ assert.equal(closed.length,3);
+ console.log('✓ Universe internet switch closed all simulated relays; only signed matching evidence turned the status green.');
  // Regression: check the FIRST entry at the user's desktop size, before any resize.
  // Inspect the backing buffer and rendered pixels, not just the CSS rectangle.
  async function assertScene(name){
@@ -308,7 +336,8 @@ try{
  await radioFile.setFiles({name:'estacao.wav',mimeType:'audio/wav',buffer:Buffer.from(await wav.blob.arrayBuffer())});
  await ap.getByText('Sincronizado com a ponta anunciada · #0',{exact:true}).waitFor();
  await ap.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
- await ap.waitForFunction(()=>document.querySelector('.universe-radio')?.dataset.synchronized==='true');
+ assert.equal(await ap.locator('.universe-radio').getAttribute('data-synchronized'),'false','the antenna requires a fresh audio input');
+ assert.equal(await ap.locator('.universe-verification').getAttribute('data-verified'),'false','a WAV import is not live radio evidence');
  assert.deepEqual(ae,[]);
  await audio.close();
  console.log('✓ Browser media: decoded stable QR, legacy audio, and microphone and camera release.');
