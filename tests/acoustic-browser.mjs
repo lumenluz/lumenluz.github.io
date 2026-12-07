@@ -22,7 +22,8 @@ try{
       // This is a deliberately virtual microphone, not a native device test. PCM goes through
       // a real MediaStream, createMediaStreamSource, AudioWorklet/ScriptProcessor and demodulator.
       navigator.mediaDevices.getUserMedia=async opts=>{if(!opts.audio)throw Error('camera not wired');const o=await init();const tracks=o.stream.getAudioTracks().map(t=>t.clone());window.qaCaptureTracks.push(...tracks);return new MediaStream(tracks);};
-      window.qaReceiveWave=async({rate,pcm})=>{const o=await init();const bin=atob(pcm),samples=new Float32Array(bin.length/2);for(let i=0;i<samples.length;i++){let v=bin.charCodeAt(i*2)|(bin.charCodeAt(i*2+1)<<8);if(v&32768)v-=65536;samples[i]=v/32768*.65;}
+      window.qaReceiveWave=async({rate,pcm,discardFirstCopy})=>{const o=await init();const bin=atob(pcm),samples=new Float32Array(bin.length/2);for(let i=0;i<samples.length;i++){let v=bin.charCodeAt(i*2)|(bin.charCodeAt(i*2+1)<<8);if(v&32768)v-=65536;samples[i]=v/32768*.65;}
+        if(discardFirstCopy)samples.fill(0,0,samples.length/2);
         const buffer=wire.createBuffer(1,samples.length,rate);buffer.copyToChannel(samples,0);const node=wire.createBufferSource();node.buffer=buffer;node.connect(o);original.call(node);node.onended=()=>node.disconnect();};
       AudioBufferSourceNode.prototype.start=function(...args){
         const buf=this.buffer;if(this.context!==wire&&buf&&buf.duration>1&&buf.numberOfChannels){
@@ -41,8 +42,9 @@ try{
    const n=++from.frames,key=frame.phase==='send'?'payment':frame.linkPhase;
    const target=quick?['1','auto'].includes(quickLoss)&&from.name==='A'&&key==='payment':direct?from.name==='A'&&key==='payment':from.name==='B'&&['announce','ready'].includes(key)||from.name==='A'&&['accept','payment'].includes(key);
    const drop=target&&!lost.has(key);if(drop)lost.add(key);
-   traces.push({from:from.name,n,seconds:frame.seconds,phase:frame.phase,linkPhase:frame.linkPhase,drop,key,at:performance.now()});console.log('WIRE',JSON.stringify(traces.at(-1)));
-   if(!drop)await to.p.evaluate(f=>window.qaReceiveWave(f),frame);
+   const discardFirstCopy=quick&&quickLoss==='1'&&from.name==='B'&&frame.phase==='ack';
+   traces.push({from:from.name,n,seconds:frame.seconds,phase:frame.phase,linkPhase:frame.linkPhase,drop,key,discardFirstCopy,at:performance.now()});console.log('WIRE',JSON.stringify(traces.at(-1)));
+   if(!drop)await to.p.evaluate(f=>window.qaReceiveWave(f),{...frame,discardFirstCopy});
  });
  for(const d of [a,b]){
    await d.p.goto(url+(quick?'/':directFull?'/?codec=ofdm-full&flow=direct':direct?'/?codec=fsk&flow=direct':full?'/?codec=ofdm-full':ofdm?'/?codec=ofdm':'/?codec=fsk'));await d.p.getByRole('button',{name:'acender',exact:true}).click();
@@ -122,6 +124,7 @@ try{
    assert.ok(payment.length >= minimumFrames && payment.length <= 10, 'bounded payment frames and recovery');
    assert.ok(payment.every(x=>x.seconds<4));
    assert.equal(traces.filter(x=>x.phase==='ack').length,1);
+   if(quickLoss==='1')assert.ok(traces.some(x=>x.discardFirstCopy&&x.seconds>3),'second acoustic copy recovers the missing receipt');
    const emitted=traces.filter(x=>!x.drop).reduce((sum,x)=>sum+x.seconds,0);
    const firstExchange=traces.find(x=>x.from==='A'&&x.phase==='pairing').seconds+
      traces.find(x=>x.from==='B'&&x.phase==='announce').seconds+payment[0].seconds+traces.find(x=>x.phase==='ack').seconds;

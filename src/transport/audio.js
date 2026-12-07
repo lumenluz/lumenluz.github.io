@@ -38,8 +38,20 @@ export async function playPacket(bytes, profileId, { volume = 0.7, repeat = 1, o
   const ctx = audioContext();
   await runningContext(ctx);
   let samples,actual=profileId;
-  if(profileId==='ofdm'||profileId==='ofdm-full'){try{samples=encodeOfdmDiscovery(bytes,ctx.sampleRate,volume,profileId==='ofdm-full');}catch{actual='normal';diag('fallback',{codec:profileId,actual,reason:'encode',sampleRate:ctx.sampleRate,bytes:bytes.length,kind:packetKind(bytes)});samples=modulate(bytes,'normal',ctx.sampleRate,{volume,repeat});}}
-  else samples=modulate(bytes,profileId,ctx.sampleRate,{volume,repeat});
+  if (profileId === 'ofdm' || profileId === 'ofdm-full') {
+    try {
+      const frame = encodeOfdmDiscovery(bytes, ctx.sampleRate, volume, profileId === 'ofdm-full');
+      samples = frame;
+      if (repeat > 1) {
+        samples = new Float32Array(frame.length * repeat);
+        for (let copy = 0; copy < repeat; copy++) samples.set(frame, copy * frame.length);
+      }
+    } catch {
+      actual = 'normal';
+      diag('fallback',{codec:profileId,actual,reason:'encode',sampleRate:ctx.sampleRate,bytes:bytes.length,kind:packetKind(bytes)});
+      samples = modulate(bytes, actual, ctx.sampleRate, { volume });
+    }
+  } else samples = modulate(bytes, profileId, ctx.sampleRate, { volume, repeat });
   const buffer = ctx.createBuffer(1, samples.length, ctx.sampleRate);
   buffer.copyToChannel(samples, 0);
   const src = ctx.createBufferSource();

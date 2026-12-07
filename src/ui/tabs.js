@@ -663,14 +663,14 @@ export function receiveTab(ctx, refresh, cleanup) {
     if(!automatic){finish('local');return;}
     const wave=outgoingSignal(),signal=wave.el;
     stage.mount(signal);stage.show('ack',pending?'Pagamento guardado':'Pagamento recebido','Enviando recibo',signal);
-    // Exactly one receipt. No microphone, repeating announcement or interactive retry here.
+    // One logical receipt, with two OFDM copies inside a bounded playback.
     let player=null,cancelled=false;
     const timer=setTimeout(()=>{if(!closed&&!cancelled)finish('local');},10000);
     cleanup.add(()=>{cancelled=true;clearTimeout(timer);player?.stop();wave.stop();});
     void (async()=>{try{
       const txid=fromHexStr(txidHex),ack=session?await signReceipt(session,txid,pending):encodeAck(txid,pending);
       await new Promise(r=>setTimeout(r,session?500:1000));if(closed||cancelled)return;
-      player=await playPacket(ack,fast?'ofdm-full':'rapido',{volume:.8,onWave:(pcm,sr)=>{if(!closed&&!cancelled)wave.feed(pcm,sr);}});
+      player=await playPacket(ack,fast?'ofdm-full':'rapido',{volume:.8,repeat:session&&fast?2:1,onWave:(pcm,sr)=>{if(!closed&&!cancelled)wave.feed(pcm,sr);}});
       if(closed||cancelled){player.stop();return;}
       const ok=await player.done;if(!closed&&!cancelled){clearTimeout(timer);finish(ok?'sent':'local');}
     }catch{if(!closed&&!cancelled){clearTimeout(timer);finish('local');}}})();
