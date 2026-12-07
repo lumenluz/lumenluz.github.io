@@ -161,7 +161,7 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
       repairCount++;
       try{onState?.('repair');setStatus('Recuperando partes…','live');const p=await playPacket(request,repairProfile,{volume:.8});
         if(destroyed||token!==generation){p.stop();return;}repairPlayer=p;await p.done;if(repairPlayer===p)repairPlayer=null;
-        if(token===generation){onState?.('active');scheduleRepair(key,45000);}
+        if(token===generation){onState?.('active');scheduleRepair(key,repairProfile==='ofdm-full'?12000:45000);}
       }catch(e){if(token===generation)setStatus('Reenvie o pagamento','warn');}
     },delay);
   };
@@ -175,7 +175,7 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
         repairProfile=receivedProfile==='ofdm-full'?'ofdm-full':profile;
         const r=await fragments.push(bytes);if(destroyed||token!==generation||r.duplicate)return;
         setProg(r.received/r.count);setStatus(r.received+' / '+r.count+' partes','live');onState?.('fragment',r.received/r.count);
-        if(!r.packet){if(origin==='som')scheduleRepair(r.key,r.last?1600:45000);return;}
+        if(!r.packet){if(origin==='som')scheduleRepair(r.key,r.last?1600:repairProfile==='ofdm-full'?9000:45000);return;}
         clearTimeout(repairTimer);repairCount=0;bytes=r.packet;
       }
       await onPacket(bytes,origin,receivedProfile);

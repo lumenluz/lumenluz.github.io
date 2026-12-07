@@ -120,6 +120,7 @@ jobs:
         with:
           node-version: 22
       - run: node tests/fragment-parity-lab.mjs
+      - run: node tests/erasure-wire-lab.mjs
 
   experimental-ofdm-browser:
     runs-on: ubuntu-24.04

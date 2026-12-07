@@ -7,7 +7,8 @@ export const LINK_GUARD=900;
 // mode long enough to recover losses; use legacy modes only after bounded retries.
 function retryProfile(preferred,n,discovery=false){
   if(preferred==='ofdm-full')return n<3?'ofdm-full':discovery&&n===3?'ofdm':'robusto';
-  return n===0||(n===1&&preferred==='ofdm')?preferred:'robusto';
+  if(preferred==='ofdm')return n<3?'ofdm':'robusto';
+  return n===0?preferred:'robusto';
 }
 export function linkFrame(kind,nonce,offer){
   if(!(nonce instanceof Uint8Array)||nonce.length!==8||!Object.values(LINK).includes(kind))throw Error('Sinal de descoberta inválido');
@@ -48,7 +49,7 @@ export class AcousticLink {
   async talk(kind,phase,profile,after,guard=LINK_GUARD){
     if(this.closed||this.sending)return false;
     this.clear();const token=++this.token;this.sending=true;this.state(phase,{profile});
-    if(guard)await new Promise(resolve=>this.schedule(resolve,profile==='ofdm-full'?Math.max(guard,1400):guard));
+    if(guard)await new Promise(resolve=>this.schedule(resolve,profile.startsWith('ofdm')?Math.max(guard,1400):guard));
     if(this.closed||token!==this.token)return false;
     let ok=false;try{ok=await this.emit(linkFrame(kind,this.nonce,kind===LINK.OFFER?this.offer:null),profile);}catch{}
     if(this.closed||token!==this.token)return false;
@@ -66,13 +67,13 @@ export class AcousticLink {
     if(this.closed||this.connected)return;
     if(this.attempt>=5){this.state('retry',{reason:'Endereço não confirmado'});return;}
     const profile=retryProfile(this.profile,this.attempt++);
-    void this.talk(LINK.OFFER,'offer',profile,()=>{this.state('offer-listen');this.after(profile==='ofdm-full'?8000:7000,()=>this.offerAgain());});
+    void this.talk(LINK.OFFER,'offer',profile,()=>{this.state('offer-listen');this.after(profile.startsWith('ofdm')?8000:7000,()=>this.offerAgain());});
   }
   acceptAgain(){
     if(this.closed||this.connected)return;
     if(this.attempt>=5){this.state('retry',{reason:'Conexão não confirmada'});return;}
     const profile=retryProfile(this.profile,this.attempt++);
-    void this.talk(LINK.ACCEPT,'accept',profile,()=>{this.state('ready-listen');this.after(this.profile==='ofdm-full'?17000:this.profile==='ofdm'?12000:32000,()=>this.acceptAgain());});
+    void this.talk(LINK.ACCEPT,'accept',profile,()=>{this.state('ready-listen');this.after(this.profile.startsWith('ofdm')?17000:32000,()=>this.acceptAgain());});
   }
   retry(){
     if(this.closed||this.sending)return;
