@@ -19,6 +19,7 @@ Leia antes de propor alterações. Identificadores são permanentes; novas evid�
 | FIELD-003 | Bancada acústica web | PR 26, publicação c986c17 / Pages 47734200398; 40/40 quadros digitais em quatro combinações de sample rate; ver FIELD-005 para evidência física |
 | FIELD-004 | Variante direta FSK | PR 27, CI 47734137861 e 47734137820 aprovados; não publicada; comparação virtual com padrões de perda diferentes |
 | FIELD-005 | Primeiros logs físicos cruzados | [FIELD-005.md](FIELD-005.md); OFDM decodificado nos dois sentidos, 202 B exatos, sequência incompleta; reinícios de escuta confundem medição, pagamento físico ainda não comprovado |
+| FIELD-006 | Sequência OFDM física íntegra | [FIELD-006.md](FIELD-006.md); mesmo build, 7/7 quadros exatos em 23,578 s, uma sessão contínua de escuta, sem duplicatas; teste unidirecional sintético, não pagamento |
 | RES-001 | Pesquisa científica e mudança de metodologia | [FIELD-RESEARCH.md](FIELD-RESEARCH.md); pendente de execução física |
 
 ## Registro de pesquisa: não confundir referência com adoção
