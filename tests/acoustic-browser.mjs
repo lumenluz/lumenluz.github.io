@@ -5,7 +5,7 @@ import {readFile,mkdir,writeFile} from 'node:fs/promises';
 import {resolve,extname} from 'node:path';
 const dist=resolve('dist'),out=resolve('qa-acoustic');await mkdir(out,{recursive:true});
 const server=createServer(async(req,res)=>{try{const p=new URL(req.url,'http://localhost').pathname,file=resolve(dist,'.'+(p==='/'?'/index.html':p));if(!file.startsWith(dist+'/'))throw Error('path');res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.webmanifest':'application/manifest+json','.svg':'image/svg+xml'})[extname(file)]||'application/octet-stream');res.end(await readFile(file));}catch{res.writeHead(404);res.end();}});
-await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port;
+await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port;const ofdm=process.env.LUMEN_DISCOVERY_CODEC==='ofdm';
 const browser=await chromium.launch({headless:true,args:['--autoplay-policy=no-user-gesture-required','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
 const deadline=setTimeout(()=>{console.error('acoustic browser deadline');process.exit(1);},840000);
 const traces=[],errors=[];let a,b;
@@ -44,24 +44,27 @@ try{
    if(!drop)await to.p.evaluate(f=>window.qaReceiveWave(f),frame);
  });
  for(const d of [a,b]){
-   await d.p.goto(url);await d.p.getByRole('button',{name:'acender',exact:true}).click();
+   await d.p.goto(url+(ofdm?'/?codec=ofdm':'/?codec=fsk'));await d.p.getByRole('button',{name:'acender',exact:true}).click();
    for(let i=0;i<2;i++){await d.p.getByText(i?'repita a senha':'crie uma senha de 6 números',{exact:true}).waitFor();for(const digit of '123456')await d.p.getByRole('button',{name:digit,exact:true}).click();}
    await d.p.locator('.universe-live').waitFor();
  }
  // Independent real wallet states. No balance injected, no direct decoder call.
- await a.p.locator('.main-mine').click();
+ {const r=await a.p.locator('.main-mine').boundingBox();await a.p.mouse.click(r.x+r.width/2,r.y+r.height/2);}
  await a.p.waitForFunction(()=>{const e=document.querySelector('.universe-footer');return e&&Array.from(e.querySelectorAll('strong')).some(x=>/^#(1[1-9]|[2-9][0-9]|[1-9][0-9]{2,})$/.test(x.textContent.replace(/\./g,'')));},{},{timeout:150000});
- await a.p.locator('.main-mine').click();
+ {const r=await a.p.locator('.main-mine').boundingBox();await a.p.mouse.click(r.x+r.width/2,r.y+r.height/2);}
  await a.p.waitForFunction(()=>document.querySelector('.main-mine')?.getAttribute('aria-pressed')==='false');
  await a.p.locator('.universe-dock').getByRole('button',{name:'Transferir',exact:true}).click();
+ await a.p.locator('.channel-choice').getByRole('button',{name:'Som',exact:true}).click();
  await a.p.waitForFunction(()=>document.querySelector('.rx-body')?.dataset.micState==='active');
  await b.p.locator('.universe-dock').getByRole('button',{name:'Receber',exact:true}).click();
+ await b.p.locator('.channel-choice').getByRole('button',{name:'Som',exact:true}).click();
  await b.p.waitForFunction(()=>document.querySelector('.rx-body')?.dataset.micState==='active');
  await b.p.waitForFunction(()=>document.querySelector('.product-receive')?.dataset.phase==='announce',{},{timeout:15000});
  assert.equal(await b.p.locator('.conversation-content>.link-pulse:visible').count(),1);
  assert.equal(await b.p.locator('.conversation-content>.rx:visible').count(),0,'announce must not show the microphone at the same time');
  await a.p.locator('input.amount').waitFor({timeout:150000});
  await b.p.waitForFunction(()=>{const e=document.querySelector('.product-receive');return e?.dataset.peerDetected==='true'&&e.dataset.phase==='payment'&&e.dataset.linkPhase==='connected';},{},{timeout:25000});
+ if(ofdm)for(const d of [a,b])assert.equal(await d.p.locator('.conversation-flow').getAttribute('data-ofdm-received'),'true','both peers must actually decode OFDM');
  assert.equal(await a.p.locator('.product-send').getAttribute('data-phase'),'amount');
  assert.equal(await b.p.locator('.product-receive').getAttribute('data-phase'),'payment');
  assert.equal(await b.p.locator('.conversation-content>.tx:visible').count(),0);

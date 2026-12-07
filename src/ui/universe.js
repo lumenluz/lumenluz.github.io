@@ -43,12 +43,12 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const foot=h('details',{class:'universe-footer'},
     h('summary',{'aria-label':'Indicadores da rede',title:'Indicadores da rede',class:'material-command'},materialIcon('stats',24)),
     h('div',{class:'universe-stat-panel'},h('div',{},h('small',{},'MINERAÇÃO LOCAL'),rate,status),h('div',{},h('small',{},'ALTURA LOCAL'),height),scaleLabel));
-  const primary=(route,name,glyph)=>h('button',{class:'material-command analog-key main-'+glyph,'aria-label':name,title:name,onclick:()=>onNavigate(route)},materialIcon(glyph,64));
+  const primary=(route,name,glyph)=>h('button',{class:'material-command analog-key main-'+glyph,'aria-label':name,title:name,onclick:()=>onNavigate(route)},materialIcon(glyph,48));
   let miningBusy=false, miningError='', miningIntent=0, miningBlend=0, foundAt=0, foundId=null, foundHeight=null;
-  const mine=h('button',{class:'material-command main-mine','aria-label':'Mineração','aria-pressed':'false',title:'Iniciar mineração',onclick:()=>void toggleMining()},materialIcon('explore',33));
+  const mine=h('button',{class:'material-command main-mine','aria-label':'Mineração','aria-pressed':'false',title:'Iniciar mineração',onclick:e=>{if(e.detail===0||!g)void toggleMining();}},materialIcon('explore',31));
   const mineState=h('div',{class:'universe-mine-state',role:'status','aria-live':'polite'});
   const rewardState=h('div',{class:'universe-reward-state',role:'status','aria-live':'polite'});
-  const dock=h('nav',{class:'universe-dock unified-keys','aria-label':'Comandos do LUMEN'},mine,h('div',{class:'analog-pair'},primary('enviar','Transferir','send'),primary('receber','Receber','receive')));
+  const dock=h('nav',{class:'universe-dock unified-keys','aria-label':'Comandos do LUMEN'},h('div',{class:'analog-pair'},primary('enviar','Transferir','send'),primary('receber','Receber','receive')));
   const walletContent=h('div',{class:'universe-wallet-content'});
   const walletPanel=h('section',{class:'universe-wallet',hidden:true,'aria-label':'Minha carteira'},h('header',{},materialIcon('wallet',30),h('b',{},'Minha carteira'),h('button',{class:'material-command wallet-close','aria-label':'Fechar carteira',onclick:()=>toggleWallet(false)},'×')),walletContent);
   const walletCleanup=new Set();
@@ -86,9 +86,9 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     finally{if(token===miningIntent){miningBusy=false;refresh();invalidate();}}
   }
   root.lumenOpen=id=>{if(id==='luz'||id==='cofre')toggleWallet(true);else closeWallet();};
-  root.append(canvas,top,markers,exploration,details,list,foot,mineState,rewardState,dock,walletPanel);
+  root.append(canvas,mine,top,markers,exploration,details,list,foot,mineState,rewardState,dock,walletPanel);
   cleanup.add(()=>{miningIntent++;closeWallet();});
-  if(!g){details.textContent='Visualização indisponível. Use Carteira ou Operações.';return root;}
+  if(!g){root.classList.add('no-canvas');details.textContent='Visualização indisponível. Use Carteira ou Operações.';return root;}
   const tiles=new Map(),tex=new Image(),ring=new Image();
   tex.onload=ring.onload=()=>invalidate();tex.onerror=ring.onerror=()=>{details.textContent='Textura cósmica indisponível. A carteira e os blocos continuam acessíveis.';invalidate();};
   tex.src=NEBULA;ring.src=CORE_ART;
@@ -106,7 +106,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const held=bal.immature+bal.incoming;pending.textContent=[bal.incoming?number(bal.incoming/100000000)+' LMN pendentes':'',bal.immature?number(bal.immature/100000000)+' LMN em maturação':''].filter(Boolean).join(' · ');backup.hidden=!(val+held>0&&!wallet.state.backedUp);
     if(sig!==signature){blocks=next;signature=sig;
       if(selected){const b=blocks.find(x=>x.id===selected);if(b)show(b);else{selected=null;details.replaceChildren();}}
-      markers.replaceChildren();markerNodes=blocks.slice(0,3).map(b=>{const el=h('button',{class:'universe-marker'+(b.candidate?' candidate':''),'aria-label':'Bloco #'+number(b.height),title:'Bloco #'+number(b.height),onclick:()=>show(b)},'#'+number(b.height));markers.append(el);return el;});
+      markers.replaceChildren();markerNodes=blocks.slice(0,3).map(b=>{const el=h('button',{class:'universe-marker'+(b.candidate?' candidate':''),hidden:true,'aria-label':'Bloco #'+number(b.height),title:'Bloco #'+number(b.height),onclick:()=>show(b)},'#'+number(b.height));markers.append(el);return el;});
       list.replaceChildren(...blocks.map(b=>h('button',{onclick:()=>show(b)},'#'+number(b.height),h('span',{},b.candidate?'Candidato local':'Validado'))));
       invalidate();
     }
@@ -114,7 +114,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const s=chain.height+'|'+currentRate+'|'+active+'|'+!!miner.running+'|'+miningBusy+'|'+miningError;
     const pressed=!!(miner.running||miningBusy);mine.setAttribute('aria-pressed',String(pressed));mine.title=pressed?'Pausar mineração':'Iniciar mineração';root.classList.toggle('mining-active',active);
     const indication=miningError||(active?'Minerando · '+number(currentRate)+' H/s':miningBusy?'Preparando…':miner.running?'Preparando bloco…':'');if(mineState.textContent!==indication)mineState.textContent=indication;
-    if(s!==lastStats){lastStats=s;height.textContent='#'+number(chain.height);rate.textContent=number(currentRate)+' H/s';status.textContent=active?'Em atividade neste aparelho':miner.running?'Preparando bloco local':'Mineração parada';}
+    if(s!==lastStats){lastStats=s;invalidate();height.textContent='#'+number(chain.height);rate.textContent=number(currentRate)+' H/s';status.textContent=active?'Em atividade neste aparelho':miner.running?'Preparando bloco local':'Mineração parada';}
   }
   function resize(){
     if(disposed)return;
@@ -149,13 +149,14 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const start=performance.now(),step=Math.log(4),q=zoom/step,index=Math.floor(q),f=q-index,blend=f*f*(3-2*f);
     const side=hh<=470&&w>hh?240:0,topSpace=side?64:Math.min(155,hh*.24),bottomSpace=side?0:Math.min(182,hh*.29);
     const cx=(w-side)*.5,cy=(topSpace+hh-bottomSpace)*.5,extent=Math.max(100,Math.min(w-side,hh-topSpace-bottomSpace));
+    mine.style.left=cx+'px';mine.style.top=cy+'px';
     g.fillStyle='#080a0d';g.fillRect(0,0,w,hh);
     layer(index,Math.exp(f*step),1-blend,cx,cy);layer(index+1,Math.exp((f-1)*step),blend,cx,cy);
     const now=performance.now(),active=!!(miner.running&&miner.workers?.length),phase=active&&!reduced()?now/3200:0;
     const ox=cx+wrap(px*.22+w/2,w)-w/2,oy=cy+wrap(py*.22+hh/2,hh)-hh/2;
     g.save();drawHole(ox,oy,extent*(.85+.24*Math.sin(f*Math.PI)),-.32+Math.sin(index*.7)*.22);g.restore();
     const local=.82+.55*Math.sin(f*Math.PI),ax=wrap(px*.34+w/2,w)-w/2,ay=wrap(py*.34+hh/2,hh)-hh/2;
-    let n=0;positions=blocks.slice(0,10).map(b=>{
+    let n=0,drawnBlocks=0;positions=(active?blocks.slice(0,10):[]).map(b=>{
       const i=n,z=b.candidate?0:i*.21;if(!b.candidate)n++;
       const orbit=extent*.79*local/(1+z*.65);
       let x=cx+Math.cos(i*1.27+.6+phase*.12)*(.45+i*.055)*orbit+ax,y=cy+Math.sin(i*1.27+.6+phase*.12)*(.25+i*.018)*orbit+ay;
@@ -172,7 +173,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       if(p.x<-200||p.x>w+200||p.y<-200||p.y>hh+200)continue;
       if(p.block.candidate)continue;
       const image=cached(tiles,p.block.id,k=>texture(k,false),24),size=p.size*2.65;
-      g.save();g.globalAlpha=p.alpha??1;g.drawImage(image,p.x-size/2,p.y-size/2,size,size);g.restore();
+      g.save();g.globalAlpha=p.alpha??1;g.drawImage(image,p.x-size/2,p.y-size/2,size,size);g.restore();drawnBlocks++;
     }
     // Visual work only: full-sized textured blocks appear even on a genesis-only chain.
     // These are not new mined blocks; real blocks remain inspectable through the list.
@@ -181,13 +182,15 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
         const path=accretionPath(now,j,extent,6900+j%3*700,.92);
         const x=ox+path.x,y=oy+path.y,size=Math.max(24,Math.min(70,extent*.17))*path.scale;
         const image=cached(tiles,'visual-work-'+j,k=>texture(k,false),24);
-        g.save();g.globalAlpha=path.alpha;g.translate(x,y);g.rotate(path.angle*.20);g.drawImage(image,-size/2,-size/2,size,size);g.restore();
+        g.save();g.globalAlpha=path.alpha;g.translate(x,y);g.rotate(path.angle*.20);g.drawImage(image,-size/2,-size/2,size,size);g.restore();drawnBlocks++;
       }
     }
+    // The resting universe contains no decorative or historical block geometry.
+    canvas.dataset.visualBlocks=String(drawnBlocks);
     if(foundAt&&now-foundAt>=1800){foundAt=0;foundId=null;}
     if(foundHeight!==null&&now-Number(rewardState.dataset.at||0)>3600){rewardState.replaceChildren();foundHeight=null;}
     for(let i=0;i<markerNodes.length;i++){
-      const p=positions[i],el=markerNodes[i],x=p.x,y=p.y+p.size*.83;
+      const p=positions[i],el=markerNodes[i];if(!p){el.hidden=true;continue;}const x=p.x,y=p.y+p.size*.83;
       el.hidden=active||p.block.candidate||x<66||x>w-66||y<100||y>hh-110||(x>w-100&&y<250);
       el.style.left=x+'px';el.style.top=y+'px';
     }
@@ -205,11 +208,21 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     if((dirty||animation)&&t-last>=32){last=t;dirty=false;draw();}
     if(dirty||moving||animation)raf=requestAnimationFrame(tick);
   }
-  const pts=new Map();let moved=0,dist=0;
+  const pts=new Map();let moved=0,dist=0,centralTap=false;
   const distance=()=>{const [a,b]=pts.values();return Math.hypot(a.x-b.x,a.y-b.y);};
-  canvas.addEventListener('pointerdown',e=>{if(pts.size>=2)return;if(!pts.size)moved=0;pts.set(e.pointerId,{x:e.clientX,y:e.clientY});canvas.setPointerCapture?.(e.pointerId);if(pts.size===2){dist=distance();moved=99;}});
-  canvas.addEventListener('pointermove',e=>{const p=pts.get(e.pointerId);if(!p)return;const dx=e.clientX-p.x,dy=e.clientY-p.y;pts.set(e.pointerId,{x:e.clientX,y:e.clientY});if(pts.size===2){const d=distance();if(d>0&&dist>0)change(Math.log(d/dist));dist=d;}else{moved+=Math.hypot(dx,dy);gx+=dx;gy+=dy;invalidate();}});
-  for(const type of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(type,e=>{if(type==='pointerup'&&pts.size===1&&pts.has(e.pointerId)&&moved<7){const r=canvas.getBoundingClientRect();const p=positions.find(p=>Math.hypot(p.x-e.clientX+r.left,p.y-e.clientY+r.top)<p.size);if(p&&!p.block.candidate&&!(miner.running&&miner.workers?.length&&!reduced()))show(p.block);}pts.delete(e.pointerId);dist=pts.size===2?distance():0;});
+  const atMine=(e)=>{const r=mine.getBoundingClientRect();return !root.classList.contains('wallet-open')&&Math.hypot(e.clientX-(r.left+r.width/2),e.clientY-(r.top+r.height/2))<=Math.min(r.width,r.height)/2;};
+  canvas.addEventListener('pointerdown',e=>{if(pts.size>=2)return;if(!pts.size){moved=0;centralTap=atMine(e);}pts.set(e.pointerId,{x:e.clientX,y:e.clientY});root.classList.add('mining-contact');canvas.setPointerCapture?.(e.pointerId);if(pts.size===2){dist=distance();moved=99;centralTap=false;}});
+  canvas.addEventListener('pointermove',e=>{const p=pts.get(e.pointerId);if(!p){root.classList.toggle('mining-hover',e.pointerType==='mouse'&&atMine(e));return;}const dx=e.clientX-p.x,dy=e.clientY-p.y;pts.set(e.pointerId,{x:e.clientX,y:e.clientY});if(pts.size===2){const d=distance();if(d>0&&dist>0)change(Math.log(d/dist));dist=d;}else{moved+=Math.hypot(dx,dy);gx+=dx;gy+=dy;invalidate();}});
+  canvas.addEventListener('pointerleave',()=>root.classList.remove('mining-hover'));
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(type,e=>{
+    if(type==='pointerup'&&pts.size===1&&pts.has(e.pointerId)&&moved<7){
+      if(centralTap&&atMine(e))void toggleMining();
+      else{const r=canvas.getBoundingClientRect();const p=positions.find(p=>Math.hypot(p.x-e.clientX+r.left,p.y-e.clientY+r.top)<p.size);if(p&&!p.block.candidate&&!(miner.running&&miner.workers?.length&&!reduced()))show(p.block);}
+    }
+    pts.delete(e.pointerId);dist=pts.size===2?distance():0;
+    if(!pts.size){centralTap=false;root.classList.remove('mining-contact');}
+    if(e.pointerType!=='mouse')root.classList.remove('mining-hover');
+  });
   canvas.addEventListener('wheel',e=>{e.preventDefault();change(Math.max(-1.2,Math.min(1.2,-e.deltaY*.002)));},{passive:false});
   canvas.addEventListener('keydown',e=>{if(['+','=','-'].includes(e.key)){e.preventDefault();change(e.key==='-'?-.65:.65);}else if(e.key.startsWith('Arrow')){e.preventDefault();gx+=e.key==='ArrowLeft'?45:e.key==='ArrowRight'?-45:0;gy+=e.key==='ArrowUp'?45:e.key==='ArrowDown'?-45:0;invalidate();}});
   const visibility=()=>{if(document.hidden){cancelAnimationFrame(raf);raf=0;}else{refresh();invalidate();}};

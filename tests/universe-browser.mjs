@@ -16,8 +16,9 @@ const browser=await chromium.launch({headless:true,args:['--use-fake-device-for-
 const deadline=setTimeout(()=>{console.error('universe browser timeout');process.exit(1);},360000);
 try{
  const ctx=await browser.newContext({viewport:{width:1902,height:857},deviceScaleFactor:1,hasTouch:true,isMobile:false,reducedMotion:'no-preference'});
- await ctx.addInitScript(()=>{localStorage.setItem('lumen.net.v','2');localStorage.setItem('lumen.net.on','0');});
- await ctx.route('**/*',r=>r.request().url().startsWith(url)?r.continue():r.abort());
+ const external=[],sockets=[];
+ await ctx.route('**/*',r=>{if(r.request().url().startsWith(url))return r.continue();external.push(r.request().url());return r.abort();});
+ await ctx.routeWebSocket(/.*/,ws=>{sockets.push(ws.url());ws.close();});
  const p=await ctx.newPage();const errors=[];p.on('pageerror',e=>errors.push(e.message));
  await p.goto(url,{timeout:15000});
  try{await p.getByRole('button',{name:'acender',exact:true}).waitFor({timeout:15000});}catch(e){console.error('STARTUP ERRORS',errors);await p.screenshot({path:out+'/FAILED-startup.png'});throw e;}
@@ -37,6 +38,8 @@ try{
  await p.locator('.universe-live').waitFor({timeout:20000});
  await p.locator('.universe-live').waitFor({timeout:10000});
  await p.getByText('Rede de teste · LMN sem valor',{exact:true}).waitFor();
+ assert.deepEqual(await p.evaluate(()=>[localStorage.getItem('lumen.net.v'),localStorage.getItem('lumen.net.on')]),['3','0']);
+ assert.deepEqual(sockets,[],'fresh wallet must not contact external relays');assert.deepEqual(external,[],'fresh wallet must not request external resources');
  // Regression: check the FIRST entry at the user's desktop size, before any resize.
  // Inspect the backing buffer and rendered pixels, not just the CSS rectangle.
  async function assertScene(name){
@@ -59,15 +62,18 @@ try{
  }
  await p.setViewportSize({width:1902,height:857});
  await assertScene('first-entry-desktop-no-resize');
+ assert.equal(await p.locator('.universe-canvas').getAttribute('data-visual-blocks'),'0','idle scene must contain no blocks');
+ assert.equal(await p.locator('.universe-marker:visible').count(),0);
  assert.equal(await p.locator('.universe-live .product-command-menu').evaluate(e=>e.open),false);
  assert.match(await p.locator('.universe-eyebrow').innerText(),/SALDO DISPONÍVEL/);
  const assertIconHome=async()=>{
    const order=await p.locator('.universe-dock button').evaluateAll(es=>es.map(e=>({label:e.getAttribute('aria-label'),text:e.innerText,rect:e.getBoundingClientRect().toJSON()})));
-   assert.deepEqual(order.map(e=>e.label),['Mineração','Transferir','Receber']);
+   assert.deepEqual(order.map(e=>e.label),['Transferir','Receber']);
    assert.ok(order.every(e=>!e.text.trim()&&e.rect.width>=44&&e.rect.height>=44),'large icon-only primary actions');
-   assert.ok(order[1].rect.x<order[2].rect.x&&Math.abs(order[1].rect.y-order[2].rect.y)<2&&Math.abs(order[1].rect.x+order[1].rect.width-order[2].rect.x)<15,'adjacent bare transfer arrows');
+   assert.ok(order[0].rect.x<order[1].rect.x&&Math.abs(order[0].rect.y-order[1].rect.y)<2&&order[1].rect.x-order[0].rect.x-order[0].rect.width>=14,'separate matte arrow keys');
    assert.equal(await p.locator('.analog-key .analog-cap').count(),0,'no enclosing key cap');
-   assert.ok(order[0].rect.y<order[1].rect.y,'mining separate above transfer pair');
+   const center=await p.locator('.main-mine').boundingBox();assert.ok(center.width>=44&&center.height>=44&&center.y+center.height<order[0].rect.y,'mining target in scene center, outside dock');
+   assert.equal(await p.locator('.universe-dock .main-mine').count(),0);
    const wallet=await p.locator('.universe-top .universe-back').boundingBox();
    assert.ok(wallet.x>await p.evaluate(()=>innerWidth/2)&&wallet.y<100&&wallet.width>=44,'wallet at top right');
    assert.equal(await p.locator('.universe-stat-panel:visible,.universe-controls:visible').count(),0,'diagnostics collapsed');
@@ -76,10 +82,10 @@ try{
  const hideExplore=async()=>{const el=p.locator('.universe-exploration');if(await el.evaluate(e=>e.open))await el.locator('summary').click();};
  await assertIconHome();
  await p.locator('.universe-dock').getByRole('button',{name:'Transferir',exact:true}).click();
- await p.locator('.product-send .rx').waitFor();
+ await p.locator('.product-send .channel-choice').waitFor();
  await p.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
  await p.locator('.universe-dock').getByRole('button',{name:'Receber',exact:true}).click();
- await p.locator('.product-receive .tx').waitFor({state:'attached'});
+ await p.locator('.product-receive .channel-choice').waitFor();
  await p.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
  await p.locator('.universe-live').waitFor();
 
@@ -133,10 +139,14 @@ try{
  await explore();await p.getByRole('button',{name:'Blocos',exact:true}).click();
  assert.match(await p.locator('.universe-list').innerText(),/#0/);
  await p.getByRole('button',{name:'Blocos',exact:true}).click();await hideExplore();
- await p.locator('.main-mine').click();
+ const minePoint=async()=>{const r=await p.locator('.main-mine').boundingBox();return {x:r.x+r.width/2,y:r.y+r.height/2};};
+ let center=await minePoint();await p.mouse.move(center.x,center.y);await p.mouse.down();await p.mouse.move(center.x+44,center.y+12,{steps:6});await p.mouse.up();
+ assert.equal(await p.locator('.main-mine').getAttribute('aria-pressed'),'false','drag across center must not mine');
+ await p.mouse.move(center.x,center.y);await p.mouse.down();await p.waitForFunction(()=>document.querySelector('.universe-live')?.classList.contains('mining-contact'));await p.mouse.up();
  await p.waitForFunction(()=>document.querySelector('.main-mine')?.getAttribute('aria-pressed')==='true');
  await p.waitForFunction(()=>document.querySelector('.universe-live')?.classList.contains('mining-active'),{},{timeout:20000});
- assert.match(await p.locator('.universe-mine-state').innerText(),/Minerando/);
+ await p.waitForFunction(()=>document.querySelector('.universe-mine-state')?.textContent.includes('Minerando'),{},{timeout:20000});
+ await p.waitForFunction(()=>Number(document.querySelector('.universe-canvas')?.dataset.visualBlocks)>0,{},{timeout:20000});
  await p.screenshot({path:out+'/candidate-forming.png'});
  await p.waitForFunction(()=>{const el=document.querySelector('.universe-footer');return !!el&&Array.from(el.querySelectorAll('strong')).some(e=>/^#([3-9]|[1-9][0-9]+)$/.test(e.textContent.replace(/\./g,'')));},{},{timeout:90000});
  assert.ok(await p.evaluate(()=>window.qaCanvas===document.querySelector('.universe-canvas')),'mining must not remount the universe');
@@ -145,9 +155,13 @@ try{
  await p.getByRole('button',{name:'Blocos',exact:true}).click();await hideExplore();
  await p.setViewportSize({width:1440,height:900});await assertScene('live-mining-desktop');
  await p.setViewportSize({width:390,height:844});await assertScene('live-mining-mobile');
- await p.locator('.main-mine').click();
+ center=await minePoint();await p.mouse.click(center.x,center.y);
  await p.waitForFunction(()=>document.querySelector('.main-mine')?.getAttribute('aria-pressed')==='false');
+ await p.mouse.move(5,Math.round((await p.viewportSize()).height/2));await p.waitForFunction(()=>Number(getComputedStyle(document.querySelector('.main-mine')).opacity)<.01);
  assert.equal(await p.locator('.universe-live.mining-active').count(),0);
+ await p.waitForFunction(()=>document.querySelector('.universe-canvas')?.dataset.visualBlocks==='0');
+ assert.equal(await p.locator('.universe-marker:visible').count(),0);
+ await p.screenshot({path:out+'/universe-after-mining-no-blocks.png'});
  assert.equal(await p.locator('.screen.mine,.screen.home,.product-dock:visible').count(),0,'duplicate screens absent');
  const openCommand=async label=>{
   const menu=p.locator('.product-command-menu');
@@ -160,7 +174,7 @@ try{
   for(const [tile,selector] of [['Transferir','.product-send'],['Receber','.product-receive'],['Scan · cadeia e confirmações','.screen.chain']]){
    if(tile.startsWith('Scan'))await openCommand(tile);else await p.locator('.universe-dock').getByRole('button',{name:tile,exact:true}).click();
    await p.locator(selector).waitFor();
-   if(tile==='Receber')await p.locator('.product-receive .tx').waitFor({state:'attached'});
+   if(tile==='Receber'||tile==='Transferir'){await p.locator('.channel-choice').waitFor();assert.equal(await p.locator('.channel-choice button').count(),4);assert.equal(await p.locator('.channel-choice').innerText(),'');}
    if(tile.startsWith('Scan')){
     await p.locator('.scan-history>summary').click();
     assert.match(await p.locator('.product-confirmations').innerText(),/Ainda não há transferências/);
@@ -210,11 +224,15 @@ try{
    try{await ap.waitForFunction(condition,{},{timeout:15000});}
    catch(e){console.error('AUDIO DIAGNOSTIC '+name+' '+JSON.stringify(await ap.evaluate(()=>({requests:window.qaMedia.requests,mediaErrors:window.qaMedia.errors,played:window.qaMedia.played,tracks:window.qaMedia.tracks.map(t=>({state:t.readyState,muted:t.muted,enabled:t.enabled})),hardware:document.querySelector('.rx-body')?.dataset.micState,status:document.querySelector('.rx .status')?.textContent,secure:isSecureContext,activation:navigator.userActivation?.hasBeenActive,transmit:document.querySelector('.tx .meta')?.textContent}))),ae);await ap.screenshot({path:out+'/FAILED-'+name+'.png',fullPage:true});throw e;}
  };
+ await ap.locator('.channel-choice').waitFor();assert.deepEqual(await ap.evaluate(()=>[window.qaMedia.requests,window.qaMedia.played]),[0,0]);
+ await ap.locator('.channel-choice').getByRole('button',{name:'Som',exact:true}).click();
  await mediaCheck('send-listening',()=>window.qaMedia.requests===1&&window.qaMedia.tracks.some(t=>t.readyState==='live')&&document.querySelector('.rx-body')?.dataset.micState==='active');
  await ap.screenshot({path:out+'/sound-send-listening.png',fullPage:true});
  await ap.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
  await ap.waitForFunction(()=>window.qaMedia.tracks.every(t=>t.readyState==='ended'));
  await ap.locator('.universe-dock').getByRole('button',{name:'Receber',exact:true}).click();
+ await ap.locator('.channel-choice').waitFor();assert.deepEqual(await ap.evaluate(()=>[window.qaMedia.requests,window.qaMedia.played]),[1,0]);
+ await ap.locator('.channel-choice').getByRole('button',{name:'Som',exact:true}).click();
  await mediaCheck('receive-playing',()=>window.qaMedia.requests===2&&window.qaMedia.played>0&&window.qaMedia.tracks.some(t=>t.readyState==='live')&&document.querySelector('.rx-body')?.dataset.micState==='active');
  await ap.screenshot({path:out+'/sound-receive-active.png',fullPage:true});
  await ap.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
