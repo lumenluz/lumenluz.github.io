@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import '../src/vendor/ofdm-encoder-44100.js';
+import '../src/vendor/ofdm-decoder-44100.js';
+import '../src/vendor/ofdm-encoder-48000.js';
+import '../src/vendor/ofdm-decoder-48000.js';
+import {wrapDiscovery,unwrapDiscovery,encodeOfdmDiscovery,createOfdmDiscoveryDecoder,ofdmSupported} from '../src/transport/ofdm-discovery.js';
+import {linkFrame,LINK} from '../src/transport/link.js';
+import {encodeReceiveCode} from '../src/core/packets.js';
+import {bytesEqual} from '../src/core/bytes.js';
+const pins={44100:{encoder:"f669ef5731c137f3b7c1e69cef87ec34ec33949a",decoder:"5207aa29aa893a4cddf2647b99014569aec25f5d"},48000:{encoder:"e75103a29c315454f6079e7c4554155085e13530",decoder:"80b8df2a1d967320f1bd757c678a2083880163d9"}};
+for(const rate of [44100,48000])for(const kind of ['encoder','decoder']){
+ const b=Buffer.from(globalThis.LUMEN_OFDM_WASM[kind+'-'+rate],'base64');
+ assert.equal(createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex'),pins[rate][kind]);
+}
+assert.equal(ofdmSupported(32000),false);
+const nonce=Uint8Array.of(0,255,128,42,4,3,2,1),addr=Uint8Array.from({length:20},(_,i)=>i*13);
+const offer=encodeReceiveCode([addr],Array.from({length:4},(_,j)=>Uint8Array.from({length:8},(_,i)=>255-i-j)));
+for(const kind of Object.values(LINK)){
+ const frame=linkFrame(kind,nonce,kind===LINK.OFFER?offer:undefined),bad=wrapDiscovery(frame);bad[7]^=1;assert.equal(unwrapDiscovery(bad),null);
+ for(const rate of [44100,48000]){
+  const wave=encodeOfdmDiscovery(frame,rate),got=[],rx=createOfdmDiscoveryDecoder(rate,b=>got.push(b));
+  let pos=0,i=0;while(pos<wave.length){const n=[127,256,1024,1536][i++%4];rx.push(wave.subarray(pos,pos+n));pos+=n;}
+  rx.push(new Float32Array(rate*2));rx.destroy();
+  assert.ok(got.some(x=>bytesEqual(x,frame)),'exact OFDM frame '+kind+' at '+rate);assert.ok(got.every(x=>bytesEqual(x,frame)));
+  console.log('OFDM DISCOVERY',kind,rate,frame.length,wave.length/rate);
+ }
+}
