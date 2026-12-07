@@ -10,6 +10,7 @@ import { indexedDbChainStore } from './core/store.js';
 import { KeyWallet, localKeyStore } from './core/keys.js';
 import { NET, fmtLMN } from './core/params.js';
 import { NostrSync } from './transport/nostr.js';
+import {networkOptIn} from './transport/net-preference.js';
 
 // Only transfers and technical inspection leave the universe.
 const HOME_ALIASES=new Set(['luz','universo','minerar','cofre','conectar']);
@@ -144,10 +145,8 @@ addEventListener('lumen:go', (e) => show(e.detail));
   const kv = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* ok */ } } };
   ctx = { chain, wallet, netStatus: null };
   ctx.net = new NostrSync(chain, { store: kv, onStatus: (st) => { ctx.netStatus = st; updateHeader(); dispatchEvent(new CustomEvent('lumen:net', { detail: st })); } });
-  // v0.2.8: internet LIGADA por padrão na rede de teste (sem ela o pagamento offline nunca chega
-  // a quem minera). Liga uma vez inclusive em quem tinha desligado; depois vale a escolha da pessoa.
-  if (kv.get('lumen.net.v') !== '2') { kv.set('lumen.net.on', '1'); kv.set('lumen.net.v', '2'); }
-  if (kv.get('lumen.net.on') !== '0') ctx.net.start();
+  // Legacy v2 enabled relays without explicit consent. Reset once, then honor opt-in only.
+  if (networkOptIn(kv)) ctx.net.start();
   let timer = 0;
   // Avisos da carteira: pagamento que chega (pendente ou já dentro de um bloco) e confirmação.
   const seenRecv = new Set();
