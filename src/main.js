@@ -1,7 +1,7 @@
 import {shouldLock,transferDeadline} from './ui/session-lock.js';
 // LUMEN v0.2 — ponto de entrada (Cadeia de Luz, rede de teste).
 import { h, svgIcon } from './ui/dom.js';
-import { logoSVG, Cosmos, celebrate } from './ui/visual.js';
+import { logoSVG, celebrate } from './ui/visual.js';
 import { universeView } from './ui/universe.js';
 import {installProductArt,confirmationsTab,transactionRecordTab} from './ui/product-shell.js';
 import { walletTab, sendTab, receiveTab, chainTab, radioTab, vaultTab, getMiner, lockScreen, pinSetup } from './ui/tabs.js';
@@ -34,8 +34,6 @@ let activeTransfer=null;
 const transferHost=h('div',{class:'transfer-background',hidden:true,inert:true,'aria-hidden':'true'});
 function endTransfer(){if(!activeTransfer)return;const old=activeTransfer;activeTransfer=null;for(const fn of old.cleanup){try{fn();}catch{}}old.view?.remove();transferHost.replaceChildren();}
 function transferNotice(){const t=activeTransfer;if(!t)return null;const status=h('span',{});const update=()=>{status.textContent=t.view.querySelector('.conversation-title')?.textContent||'Transferência aberta';};update();const observer=new MutationObserver(update);observer.observe(t.view,{childList:true,subtree:true,characterData:true});cleanup.add(()=>observer.disconnect());return h('aside',{class:'transfer-notice'},h('span',{role:'status','aria-live':'polite'},status),h('button',{class:'link',onclick:()=>show(t.id)},'Retomar'),h('button',{class:'link',onclick:()=>{if(window.confirm('Encerrar a comunicação? Uma transação já assinada continua no histórico.')){endTransfer();deadline=0;render();}}},'Encerrar'));}
-const sky = h('canvas', { class: 'cosmos', 'aria-hidden': 'true' });
-const cosmos = new Cosmos(sky);
 const navHost = h('div',{class:'product-nav-host',hidden:true});
 installProductArt();
 const startupStatus = h('p', { role: 'status' }, 'Abrindo o LUMEN…');
@@ -44,9 +42,8 @@ const main = h('main', { class: 'view' }, startup);
 const heightEl = h('span', { class: 'net' });
 const menuBtn=h('span',{class:'hidden','aria-hidden':'true'});
 const brandBtn = h('button', { class: 'brand', disabled: true, 'aria-label':'Voltar ao universo', onclick: () => show('universo'), html: `${logoSVG(28)}<b>LUMEN</b>` });
-let ctx = null, pageLeaving = false;
+let ctx = null, pageLeaving = false, bootWallet = null, pinBootStatus = null;
 
-document.body.prepend(sky);
 document.getElementById('app').append(
   h('header', { class: 'top' },
     brandBtn,
@@ -58,12 +55,11 @@ function updateHeader() {
   if (!ctx || pageLeaving || locking) return;
   const { chain, wallet } = ctx;
   menuBtn.classList.add('hidden');
-  heightEl.classList.toggle('hidden', !(wallet.ready && wallet.protected));
   const ns = ctx.netStatus;
   const on = ns?.running;
   heightEl.replaceChildren(h('i'), h('span', { class: 'net-id' }, `${NET.id} · `), `#${chain.height.toLocaleString('pt-BR')}`, h('span', {}, on ? ` · internet ${ns.connected}/${ns.relays.length}` : ' · offline'), getMiner(ctx).auto && getMiner(ctx).running ? h('span', { class: 'confirming' }, ' · confirmando') : '');
   heightEl.className = `net ${on && ns.connected ? 'live' : on ? '' : 'off'}`;
-  heightEl.classList.toggle('hidden',!(wallet.ready&&wallet.protected));
+  heightEl.classList.toggle('hidden',current==='transacao'||!(wallet.ready&&wallet.protected));
   heightEl.title = on ? 'Sincronizando pela internet (relays Nostr). Tudo o que chega é validado neste aparelho.' : 'Internet desligada no LUMEN — sincronize por som, luz, texto ou arquivo';
 }
 
@@ -71,6 +67,21 @@ function clearView() {
   for (const fn of cleanup) { try { fn(); } catch { /* ok */ } }
   cleanup.clear();
   navHost.hidden=true;navHost.replaceChildren();
+}
+
+function renderPin(wallet) {
+  const pin = lockScreen({ wallet }, () => {
+    current = 'universo';
+    if (ctx) render(true);
+    else main.replaceChildren(startup);
+  }, cleanup);
+  main.replaceChildren(h('div', { class: 'enter' }, pin));
+  return pin;
+}
+
+function bootMessage(message) {
+  startupStatus.textContent = message;
+  if (pinBootStatus) { pinBootStatus.hidden = false; pinBootStatus.textContent = message; }
 }
 
 function render(animate = false) {
@@ -84,7 +95,7 @@ function render(animate = false) {
   brandBtn.classList.toggle('away',authorized&&current!=='universo');
   if(!authorized)document.body.classList.add('product-shell','auth-shell');
   // Trancada: só a senha. Carteira sem senha (nova ou antiga): criar a senha antes de tudo.
-  if (w.exists && w.locked) { menuBtn.classList.add('hidden'); heightEl.classList.add('hidden'); main.replaceChildren(h('div', { class: 'enter' }, lockScreen(ctx, () => { current = 'universo'; render(true); }))); return; }
+  if (w.exists && w.locked) { menuBtn.classList.add('hidden'); heightEl.classList.add('hidden'); renderPin(w); return; }
   if (w.ready && !w.protected) { menuBtn.classList.add('hidden'); main.replaceChildren(h('div', { class: 'enter' }, pinSetup(ctx, () => { current = 'universo'; render(true); }))); return; }
   if(!w.ready)current='luz';else if(current!=='confirmacoes'&&!HOME_ALIASES.has(current)&&!TABS.some(t=>t.id===current))current='universo';
   if(w.ready&&authorized&&HOME_ALIASES.has(current)){homeIntent=current==='universo'?homeIntent:current;current='universo';}
@@ -167,8 +178,8 @@ addEventListener('storage', event => {
 });
 addEventListener('lumen:go', (e) => show(e.detail));
 addEventListener('pagehide', () => {
-  if (!ctx) return;
   pageLeaving = true;
+  if (!ctx) { clearView(); bootWallet?.closeSession(); return; }
   clearSessionView();
   ctx.wallet.closeSession();
   ctx.net.destroy();
@@ -181,8 +192,18 @@ async function boot() {
   clearDiagnostic();
   let chain;
   const publicScan = fromHash === 'scan';
+  const wallet = publicScan ? null : new KeyWallet(localKeyStore());
+  bootWallet = wallet;
+  let initialPin;
+  if (wallet?.locked) {
+    document.body.classList.add('product-shell','auth-shell');
+    heightEl.classList.add('hidden');
+    initialPin = renderPin(wallet);
+    pinBootStatus = h('p', { class: 'whisper', role: 'status', hidden: true });
+    initialPin.append(pinBootStatus);
+  }
   const store = indexedDbChainStore(`lumen-${NET.id}`, { onBlocked() {
-    startupStatus.textContent = 'Feche as outras abas ou janelas do LUMEN para concluir a atualização. Esta tela continua sozinha.';
+    bootMessage('Feche as outras abas ou janelas do LUMEN para concluir a atualização. Esta tela continua sozinha.');
   } });
   const chainStore = publicScan ? { ...memoryChainStore(), loadBlocks: store.loadBlocks } : store;
   try { chain = await new Chain(chainStore).init(); }
@@ -190,12 +211,12 @@ async function boot() {
     if (location.protocol !== 'file:') throw error;
     chain = await new Chain(memoryChainStore()).init();
   }
+  if (pageLeaving) return;
   if (publicScan) {
     document.body.classList.add('product-shell');
     main.replaceChildren(publicIssuance(chain));
     return;
   }
-  const wallet = new KeyWallet(localKeyStore());
   for (const payment of [...(wallet.state.sent || [])].reverse()) {
     if (chain.txLoc.has(payment.txidHex)) continue;
     try {
@@ -203,6 +224,7 @@ async function boot() {
       if (bytes) await chain.addTx(bytes, { quiet: true });
     } catch (error) { console.error(error); }
   }
+  if (pageLeaving) return;
   const kv = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* ok */ } } };
   ctx = { chain, wallet, netStatus: null };
   ctx.net = new NostrSync(chain, { store: kv, onStatus: (st) => { ctx.netStatus = st; updateHeader(); dispatchEvent(new CustomEvent('lumen:net', { detail: st })); } });
@@ -265,18 +287,27 @@ async function boot() {
     updateHeader();
     watchWallet();
   });
+  if (initialPin?.isConnected && wallet.locked) return;
   render();
 }
 
 const slowStartup = setTimeout(() => {
-  if (startupStatus.textContent === 'Abrindo o LUMEN…') startupStatus.textContent = 'Verificando a cadeia local. Isso pode levar alguns instantes.';
+  if (startupStatus.textContent === 'Abrindo o LUMEN…') bootMessage('Verificando a cadeia local…');
 }, 3500);
 boot().catch(() => {
+  bootWallet?.closeSession();
+  clearView();
   ctx = null;
+  if (pageLeaving) return;
   startupStatus.textContent = 'Não foi possível abrir os dados locais do LUMEN.';
   startup.replaceChildren(startupStatus, h('button', { class: 'link', onclick: () => location.reload() }, 'Tentar novamente'));
   main.replaceChildren(startup);
-}).finally(() => clearTimeout(slowStartup));
+}).finally(() => {
+  clearTimeout(slowStartup);
+  pinBootStatus?.remove();
+  pinBootStatus = null;
+  bootWallet = null;
+});
 
 // PWA: servido por HTTPS (GitHub Pages), guarda o app no aparelho para abrir em modo avião.
 if ('serviceWorker' in navigator && isSecureContext && /^https?:$/.test(location.protocol)) {

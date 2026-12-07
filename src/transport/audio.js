@@ -34,7 +34,7 @@ export function microphoneError(e) {
 }
 
 /** Toca um pacote no alto-falante. Retorna { done: Promise, stop(), seconds }. */
-export async function playPacket(bytes, profileId, { volume = 0.7, repeat = 1, onProgress, onWave } = {}) {
+export async function playPacket(bytes, profileId, { volume = 0.7, repeat = 1, onProgress, onWave, strictOfdm = false } = {}) {
   const ctx = audioContext();
   await runningContext(ctx);
   let samples,actual=profileId;
@@ -46,7 +46,8 @@ export async function playPacket(bytes, profileId, { volume = 0.7, repeat = 1, o
         samples = new Float32Array(frame.length * repeat);
         for (let copy = 0; copy < repeat; copy++) samples.set(frame, copy * frame.length);
       }
-    } catch {
+    } catch (error) {
+      if (strictOfdm) throw error;
       actual = 'normal';
       diag('fallback',{codec:profileId,actual,reason:'encode',sampleRate:ctx.sampleRate,bytes:bytes.length,kind:packetKind(bytes)});
       samples = modulate(bytes, actual, ctx.sampleRate, { volume });

@@ -45,8 +45,10 @@ function pills(options, value, onChange) {
 
 // ------------------------------------------------------------------ TRANSMISSOR
 
-export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, guided=false, initialProfile, maxRepairs=4, onRequestSound, initialMode='som',fullTransport=false, soundPacket=packet, fullFrameBytes=360 } = {}) {
-  let mode = ['som','luz','texto'].includes(initialMode)?initialMode:'som';
+export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, guided=false, initialProfile, maxRepairs=4, onRequestSound, initialMode='som',fullTransport=false, soundPacket=packet, fullFrameBytes=360, strictOfdm=false, allowSound=true } = {}) {
+  const options = [{ value: 'luz', label: 'QR', icon: 'light' }, { value: 'som', label: 'Som', icon: 'sound' }, { value: 'texto', label: 'Texto', icon: 'text' }]
+    .filter(option => allowSound || option.value !== 'som');
+  let mode = options.some(option => option.value === initialMode) ? initialMode : allowSound ? 'som' : 'luz';
   let profile = PROFILES[initialProfile]?initialProfile:PROFILES[prefs.profile] ? prefs.profile : 'normal';
   let player = null, qr = null, wave=null, epoch=0, playing=false, startSound=null, destroyed=false, transfer=null, repairRounds=0;
   let fast=fullTransport===true, useFragments=false;
@@ -84,20 +86,20 @@ export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, g
         ring.classList.add('live');ring.querySelector('.emit-core').replaceChildren(svgIcon('stop',22));
         for(let i=0;i<frames.length;i++){
           if(token!==epoch||destroyed)return false;
-          const p=await playPacket(frames[i],fast?'ofdm-full':profile,{volume:.8,onWave:(pcm,sr)=>{if(token===epoch)emission.feed(pcm,sr);},onProgress:v=>{if(token===epoch){const progress=(i+v)/frames.length;ring.style.setProperty('--p',progress);info.textContent='Transmitindo · '+Math.round(progress*100)+'%';onState?.('progress',progress);}}});
+          const p=await playPacket(frames[i],fast?'ofdm-full':profile,{volume:.8,strictOfdm,onWave:(pcm,sr)=>{if(token===epoch)emission.feed(pcm,sr);},onProgress:v=>{if(token===epoch){const progress=(i+v)/frames.length;ring.style.setProperty('--p',progress);info.textContent='Transmitindo · '+Math.round(progress*100)+'%';onState?.('progress',progress);}}});
           if(token!==epoch||destroyed){p.stop();return false;}
           player=p;const ok=await p.done;if(token!==epoch||!ok)return false;
           if(player===p)player=null;
         }
         info.textContent='Som transmitido · aguardando resposta';result=true;
         return true;
-      }catch(e){if(token===epoch){info.textContent=e.message;toast(e.message,'err');}return false;}
+      }catch(e){if(token===epoch){info.textContent=strictOfdm?'Som indisponível':e.message;if(!strictOfdm)toast(e.message,'err');}return false;}
       finally{if(token===epoch){emission.stop();playing=false;player=null;ring.classList.remove('live');ring.querySelector('.emit-core').replaceChildren(svgIcon('play',26));onState?.(result?'sent':'interrupted');}}
     };
     ring.onclick=()=>{if(playing){stopAll();ring.classList.remove('live');ring.querySelector('.emit-core').replaceChildren(svgIcon('play',26));info.textContent='Transmissão interrompida';onState?.('interrupted');}else if(onRequestSound)onRequestSound();else void startSound();};
     return h('div', { class: 'tx-sound' },
       h('div',{class:'spectrum-wrap emission-panel'},emission.canvas,ring),
-      profilesPanel(pills(Object.keys(PROFILES).map((id) => ({ value: id, label: PROFILE_NAMES[id] })), profile, (v) => { stopAll();fast=false;profile = v; prefs.profile = v; savePrefs(); upd(); mark(); })),
+      strictOfdm ? null : profilesPanel(pills(Object.keys(PROFILES).map((id) => ({ value: id, label: PROFILE_NAMES[id] })), profile, (v) => { stopAll();fast=false;profile = v; prefs.profile = v; savePrefs(); upd(); mark(); })),
       h('div', { class: 'row center' }, info,
         h('button',{class:'icon-btn',title:'Baixar gravação WAV para rádio ou fita','aria-label':'Baixar gravação WAV',onclick:async e=>{
           if(playing||destroyed)return;
@@ -130,7 +132,7 @@ export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, g
 
   const render = () => { stopAll(); body.replaceChildren(mode === 'som' ? renderSom() : mode === 'luz' ? renderLuz() : renderTexto()); };
   // Um canal na tela (o escolhido); os outros só aparecem em "outro jeito".
-  const picker = modes([{ value: 'luz', label: 'QR', icon: 'light' }, { value: 'som', label: 'Som', icon: 'sound' }, { value: 'texto', label: 'Texto', icon: 'text' }], mode,
+  const picker = modes(options, mode,
     (v) => { mode = v; render();onMode?.(v); });
   const el = h('div', { class: 'tx'+(guided?' guided-channel':'') }, body, guided?h('details',{class:'channel-alternatives'},h('summary',{},'Outros meios'),picker):picker);
   render();

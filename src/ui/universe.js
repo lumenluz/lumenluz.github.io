@@ -23,9 +23,8 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const brand=document.createElementNS('http://www.w3.org/2000/svg','svg');brand.setAttribute('viewBox','0 0 40 40');brand.setAttribute('aria-hidden','true');brand.innerHTML='<path d="M20 2 23 11 20 8 17 11Z M38 20 29 23 32 20 29 17Z M20 38 17 29 20 32 23 29Z M2 20 11 17 8 20 11 23Z" fill="#c6b79a"/><circle cx="20" cy="20" r="13" fill="none" stroke="#c6b79a" stroke-opacity=".65" stroke-width=".7"/><path d="M20 11 22 18 29 20 22 22 20 29 18 22 11 20 18 18Z" fill="#d4c7ac"/>';
   const title=h('div',{class:'universe-wordmark'},brand,h('span',{},'LUMEN'));
   const network=h('div',{class:'universe-network'},'Rede de teste · LMN sem valor');
-  const internetState = h('small');
-  const internet = h('button', { class: 'universe-internet', type: 'button', role: 'switch', 'aria-label': 'Internet do LUMEN',
-    onclick: () => ctx.setInternet(!ctx.net.running) }, 'Internet', internetState);
+  const internet = h('button', { class: 'universe-internet material-command', type: 'button', role: 'switch', 'aria-label': 'Internet do LUMEN',
+    onclick: () => ctx.setInternet(!ctx.net.running) }, materialIcon('internet', 27));
   const verification = h('span', { class: 'universe-verification', role: 'status' });
   const connectivity = h('div', { class: 'universe-connectivity' }, verification, internet);
   const balance=h('strong',{class:'universe-balance-value'},'—');
@@ -103,10 +102,9 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const message = overInternet ? 'Verificado via internet' : overRadio ? 'Verificado via rádio' : 'Sincronização pendente';
     if (verification.textContent !== message) verification.textContent = message;
     verification.dataset.verified = String(overRadio || overInternet);
+    internet.dataset.verified = verification.dataset.verified;
     const enabled = ctx.net.running;
     internet.setAttribute('aria-checked', String(enabled));
-    const label = enabled ? 'ligada' : 'desligada';
-    if (internetState.textContent !== label) internetState.textContent = label;
     internet.title = enabled ? 'Desligar a internet do LUMEN' : 'Ligar a internet do LUMEN';
   }
   refreshConnection();
@@ -134,7 +132,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     if(sig!==signature){blocks=next;signature=sig;
       if(selected){const b=blocks.find(x=>x.id===selected);if(b)show(b);else{selected=null;details.replaceChildren();}}
       markers.replaceChildren();markerNodes=blocks.slice(0,3).map(b=>{const el=h('button',{class:'universe-marker'+(b.candidate?' candidate':''),hidden:true,'aria-label':'Bloco #'+number(b.height),title:'Bloco #'+number(b.height),onclick:()=>show(b)},'#'+number(b.height));markers.append(el);return el;});
-      list.replaceChildren(...blocks.map(b=>h('button',{onclick:()=>show(b)},'#'+number(b.height),h('span',{},b.candidate?'Candidato local':'Validado'))));
+      list.replaceChildren(...blocks.filter(b=>!b.candidate).map(b=>h('button',{onclick:()=>show(b)},'#'+number(b.height),h('span',{},b.height===0?'Gênese':'Validado'))));
       invalidate();
     }
     const active=!!(miner.running&&miner.workers?.length);const currentRate=active?Math.round(miner.hashrate||0):0;
@@ -198,22 +196,21 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     });
     for(const p of [...positions].reverse()){
       if(p.x<-200||p.x>w+200||p.y<-200||p.y>hh+200)continue;
-      if(p.block.candidate)continue;
+      if(p.block.candidate||p.block.height===0)continue;
       const image=cached(tiles,p.block.id,k=>texture(k,false),24),size=p.size*2.65;
       g.save();g.globalAlpha=p.alpha??1;g.drawImage(image,p.x-size/2,p.y-size/2,size,size);g.restore();drawnBlocks++;
     }
-    // Visual work only: full-sized textured blocks appear even on a genesis-only chain.
-    // These are not new mined blocks; real blocks remain inspectable through the list.
+    // O trabalho em andamento aparece como pontos de luz. Cubos representam blocos validados.
     if(active&&!reduced()){
-      for(let j=0;j<Math.max(4,8-positions.filter(p=>!p.block.candidate).length);j++){
+      for(let j=0;j<8;j++){
         const path=accretionPath(now,j,extent,6900+j%3*700,.92);
-        const x=ox+path.x,y=oy+path.y,size=Math.max(24,Math.min(70,extent*.17))*path.scale;
-        const image=cached(tiles,'visual-work-'+j,k=>texture(k,false),24);
-        g.save();g.globalAlpha=path.alpha;g.translate(x,y);g.rotate(path.angle*.20);g.drawImage(image,-size/2,-size/2,size,size);g.restore();drawnBlocks++;
+        const x=ox+path.x,y=oy+path.y,size=1+2*path.scale;
+        g.save();g.globalAlpha=path.alpha;g.fillStyle='#d9bb82';g.beginPath();g.arc(x,y,size,0,TAU);g.fill();g.restore();
       }
     }
     // The resting universe contains no decorative or historical block geometry.
     canvas.dataset.visualBlocks=String(drawnBlocks);
+    canvas.dataset.chainHeight=String(chain.height);
     if(foundAt&&now-foundAt>=1800){foundAt=0;foundId=null;}
     if(foundHeight!==null&&now-Number(rewardState.dataset.at||0)>3600){rewardState.replaceChildren();foundHeight=null;}
     for(let i=0;i<markerNodes.length;i++){

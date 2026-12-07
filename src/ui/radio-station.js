@@ -11,10 +11,10 @@ import { radioRequest, radioReply, radioImport, radioTipMatches, RADIO_FILE_BYTE
 import { ARCHIVE_MAX_BYTES } from '../transport/archive.js';
 import { RADIO_EVIDENCE_MS } from '../transport/sync-evidence.js';
 
-export function radioStation(ctx, cleanup, { authorize, fee }) {
+export function radioStation(ctx, cleanup, { authorize, fee, openRecord }) {
   const { chain, wallet } = ctx;
   let closed = false, listening = false, transmitting = false, preparing = false, signalTimer;
-  let tx, request;
+  let tx, request, lastReceived;
   const antenna = h('div', { class: 'radio-antenna', 'aria-hidden': 'true' }, materialIcon('radio', 30));
   const signal = h('p', { role: 'status' }, 'Escuta desligada');
   const sync = h('p', { class: 'radio-sync', role: 'status' });
@@ -50,6 +50,11 @@ export function radioStation(ctx, cleanup, { authorize, fee }) {
       try { await handler(); } catch (error) { if (!closed) result.textContent = error.message; }
     } }, label);
   }
+
+  const receiptButton = action('Ver pagamento recebido', () => {
+    ctx.transferRecord = lastReceived;
+    openRecord();
+  }, {hidden:true});
 
   function prepare(packet, filename, label, filePacket = packet) {
     if (closed || transmitting) return;
@@ -115,9 +120,15 @@ export function radioStation(ctx, cleanup, { authorize, fee }) {
       destination.value = packetToText(bytes);
       result.textContent = 'Código de destino recebido · confira antes de assinar';
     } else if (received.kind === 'tx') {
-      const own = received.outputs.some(output => wallet.isMine(toHex(output.addr)));
-      result.textContent = own && received.status === 'pendente' && received.stored ? 'Pagamento guardado · aguardando validação'
-        : own && ['aceita', 'duplicada', 'confirmada'].includes(received.status) ? 'Pagamento para sua carteira · validado localmente'
+      const value = received.outputs.reduce((sum, output) => wallet.isMine(toHex(output.addr)) ? sum + output.value : sum, 0);
+      const pending = received.status === 'pendente' && received.stored;
+      const validated = ['aceita', 'duplicada', 'confirmada'].includes(received.status);
+      if (value > 0 && (pending || validated)) {
+        lastReceived = { txid: received.txidHex, value, kind: 'recebido', receipt: pending ? 'pending-local' : 'local' };
+        receiptButton.hidden = false;
+      }
+      result.textContent = value > 0 && pending ? 'Pagamento guardado · aguardando validação'
+        : value > 0 && validated ? 'Pagamento para sua carteira · validado localmente'
         : `Transação · ${received.status}`;
     } else if (received.kind === 'blocks') result.textContent = `Blocos processados · altura local #${chain.height.toLocaleString('pt-BR')}`;
     else result.textContent = 'Pacote sem ação nesta estação';
@@ -212,5 +223,5 @@ export function radioStation(ctx, cleanup, { authorize, fee }) {
         if (!file || closed) return;
         if (file.size > RADIO_FILE_BYTES) throw Error('Pacote acima do limite da estação');
         await receive(new Uint8Array(await file.arrayBuffer()), 'arquivo');
-      }), archive.el), result, outgoing);
+      }), archive.el), result, receiptButton, outgoing);
 }

@@ -4,6 +4,7 @@ import {materialIcon} from './material-icon.js';
 import {fmtLMN} from '../core/params.js';
 import {NEBULA} from './universe-art.js';
 import {CORE_ART} from './core-art.js';
+import {describePaymentRecord} from './payment-record.js';
 
 export function installProductArt(){
   document.documentElement.style.setProperty('--product-nebula','url("'+NEBULA+'")');
@@ -60,30 +61,26 @@ export function transactionRecordTab(ctx,refresh,cleanup){
   const root=h('section',{class:'screen transaction-record'});
   if(!r){root.append(h('p',{},'Nenhuma transferência selecionada.'));return root;}
   root.dataset.txid=r.txid;root.dataset.kind=r.kind;
-  const outgoing=r.kind==='enviado';
-  const state=h('div',{class:'transaction-record-state'});
-  const awaiting = ['pending-session','pending-signal','pending-local'].includes(r.receipt);
-  const verifiedReceipt = ['pending-session','validated-session'].includes(r.receipt);
-  const heading = h('h2');
-  const mark = h('div', { class: 'record-mark' });
-  const balance=h('div',{class:'record-balance'});
-  root.append(mark,heading,
-    h('strong',{class:'record-value'},(outgoing?'−':'+')+fmtLMN(r.value,4)+' LMN'),state,balance,
-    h('details',{class:'record-proof'},h('summary',{},'Registro da transação'),h('code',{},r.txid)),
-    h('button',{class:'cta',onclick:()=>window.dispatchEvent(new CustomEvent('lumen:go',{detail:'universo'}))},'Voltar ao saldo'));
-  const update=()=>{
-    const height=ctx.chain.txLoc.get(r.txid),pending=ctx.chain.mempool.has(r.txid);
-    const validated = height !== undefined || pending;
-    const waiting = ctx.chain.pendingTx.has(r.txid);
-    heading.textContent = outgoing
-      ? awaiting ? 'Entregue para validação' : (verifiedReceipt || r.receipt==='signal') ? 'Pagamento enviado' : r.receipt==='history' ? 'Registro de envio' : 'Pagamento assinado'
-      : validated ? 'Pagamento recebido' : waiting ? 'Aguardando validação' : 'Validação recusada';
-    mark.replaceChildren(materialIcon(outgoing ? (verifiedReceipt && !awaiting || r.receipt === 'signal') ? 'check' : 'sound' : validated ? 'check' : 'mine',62));
-    const b=ctx.wallet.balance(ctx.chain);
-    balance.replaceChildren(h('small',{},'Saldo disponível'),h('strong',{},fmtLMN(b.spendable,4)+' LMN'),h('small',{},'Pendente: '+fmtLMN(b.incoming,4)+' LMN · Em maturação: '+fmtLMN(b.immature,4)+' LMN'));
-    state.replaceChildren(h('p',{},outgoing?(verifiedReceipt?(awaiting?'Recibo da sessão · validação pendente no destino':'Recibo da sessão · validado no destino'):r.receipt==='signal'||r.receipt==='pending-signal'?'Sinal de recebimento não autenticado':r.receipt==='history'?'Registro local · entrega não comprovada':'Entrega ainda não confirmada'):(validated?'Assinatura validada neste aparelho':waiting?'Dados guardados · valor indisponível':'Valor indisponível')),
-      h('p',{},height!==undefined?'Incluída no bloco local #'+height:pending?'Aguardando inclusão em bloco local':waiting?'Aguardando dados da cadeia':'Não consta na cadeia local atual'),
-      h('small',{},'Confirmação local não é liquidação global.'));
+  const heading = h('h2', {'aria-live':'polite'});
+  const mark = h('div', {class:'record-mark', 'aria-hidden':'true'});
+  const amount = h('strong', {class:'record-value'});
+  const evidence = h('p');
+  const ledger = h('p');
+  const details = h('details', {class:'record-proof'}, h('summary',{}, 'Detalhes da transação'),
+    h('div', {class:'transaction-record-state'}, evidence, ledger, h('code',{}, r.txid)));
+  root.append(mark, heading, amount, details,
+    h('button',{class:'material-command confirmation-action','aria-label':'Voltar ao saldo',title:'Voltar ao saldo',onclick:()=>go('universo')},materialIcon('wallet',32)));
+
+  const update = () => {
+    const next = describePaymentRecord(r, ctx.chain);
+    if (root.dataset.receiptStatus !== next.status) {
+      root.dataset.receiptStatus = next.status;
+      mark.replaceChildren(materialIcon(next.icon, 48));
+      heading.textContent = next.title;
+      amount.textContent = next.amount;
+      evidence.textContent = next.evidence;
+    }
+    if (ledger.textContent !== next.ledger) ledger.textContent = next.ledger;
   };
   update();cleanup.add(ctx.chain.onChange(update));return root;
 }

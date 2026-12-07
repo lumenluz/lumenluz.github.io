@@ -178,9 +178,10 @@ try{
  await p.waitForFunction(()=>document.querySelector('.main-mine')?.getAttribute('aria-pressed')==='true');
  await p.waitForFunction(()=>document.querySelector('.universe-live')?.classList.contains('mining-active'),{},{timeout:20000});
  await p.waitForFunction(()=>document.querySelector('.universe-mine-state')?.textContent.includes('Minerando'),{},{timeout:20000});
- await p.waitForFunction(()=>Number(document.querySelector('.universe-canvas')?.dataset.visualBlocks)>0,{},{timeout:20000});
+ assert.ok(await p.locator('.universe-canvas').evaluate(canvas=>Number(canvas.dataset.visualBlocks)<=Number(canvas.dataset.chainHeight)),'only accepted blocks have cube geometry');
  await p.screenshot({path:out+'/candidate-forming.png'});
  await p.waitForFunction(()=>{const el=document.querySelector('.universe-footer');return !!el&&Array.from(el.querySelectorAll('strong')).some(e=>/^#([3-9]|[1-9][0-9]+)$/.test(e.textContent.replace(/\./g,'')));},{},{timeout:90000});
+ assert.ok(await p.locator('.universe-canvas').evaluate(canvas=>Number(canvas.dataset.visualBlocks)<=Number(canvas.dataset.chainHeight)));
  assert.ok(await p.evaluate(()=>window.qaCanvas===document.querySelector('.universe-canvas')),'mining must not remount the universe');
  await explore();await p.getByRole('button',{name:'Blocos',exact:true}).click();
  assert.ok(await p.locator('.universe-list button').count()>=4);
@@ -231,6 +232,8 @@ try{
  ]);
  const archive = await readFile(await chainExport.path());
  const localIssuance = await p.getByRole('region',{name:'Emissão verificada'}).innerText();
+ const localBlocks = await p.getByRole('region',{name:'Emissão verificada'}).getAttribute('data-block-count');
+ assert.equal(Number(localBlocks),decodePacket(archive).blocks.length,'the displayed count matches the exported active chain');
  await p.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
  await openCommand('Trancar');
  await p.locator('.genesis.locked').waitFor();
@@ -244,12 +247,14 @@ try{
  await publicPage.goto(`${url}/#scan`);
  await publicPage.getByRole('heading',{name:'LUMEN Scan'}).waitFor();
  await publicPage.getByText(/só tem o bloco inicial/).waitFor();
+ assert.equal(await publicPage.getByRole('region',{name:'Emissão verificada'}).getAttribute('data-block-count'),'0');
  const [file] = await Promise.all([
    publicPage.waitForEvent('filechooser'), publicPage.getByRole('button',{name:'Conferir arquivo .lumen'}).click(),
  ]);
  await file.setFiles({name:'cadeia.lumen',mimeType:'application/octet-stream',buffer:archive});
  await publicPage.getByRole('status').filter({hasText:/[1-9]\d* blocos novos processados/}).waitFor();
  assert.equal(await publicPage.getByRole('region',{name:'Emissão verificada'}).innerText(), localIssuance);
+ assert.equal(await publicPage.getByRole('region',{name:'Emissão verificada'}).getAttribute('data-block-count'), localBlocks);
  assert.equal(await publicPage.evaluate(()=>localStorage.getItem('lumen.keys.teste-1')),null);
  assert.ok(await publicPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'public Scan fits a small screen');
  await publicPage.getByRole('button',{name:'Abrir carteira'}).click();
