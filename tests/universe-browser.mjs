@@ -255,6 +255,11 @@ try{
  await publicPage.getByRole('status').filter({hasText:/[1-9]\d* blocos novos processados/}).waitFor();
  assert.equal(await publicPage.getByRole('region',{name:'Emissão verificada'}).innerText(), localIssuance);
  assert.equal(await publicPage.getByRole('region',{name:'Emissão verificada'}).getAttribute('data-block-count'), localBlocks);
+ assert.ok(await publicPage.locator('.issuance .stats b').evaluateAll(amounts=>amounts.every(amount=>{
+   const text = document.createRange();
+   text.selectNodeContents(amount);
+   return text.getClientRects().length === 1;
+ })), 'precise amounts must fit on one line in the small-screen Scan');
  assert.equal(await publicPage.evaluate(()=>localStorage.getItem('lumen.keys.teste-1')),null);
  assert.ok(await publicPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'public Scan fits a small screen');
  await publicPage.getByRole('button',{name:'Abrir carteira'}).click();
