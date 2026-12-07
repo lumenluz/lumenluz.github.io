@@ -61,9 +61,10 @@ export function transactionRecordTab(ctx,refresh,cleanup){
   root.dataset.txid=r.txid;root.dataset.kind=r.kind;
   const outgoing=r.kind==='enviado';
   const state=h('div',{class:'transaction-record-state'});
-  const title=outgoing?(r.receipt==='signal'?'Pagamento enviado':r.receipt==='history'?'Registro de envio':'Pagamento assinado'):'Pagamento recebido';
+  const awaiting=r.receipt==='pending-signal'||r.receipt==='pending-local';
+  const title=awaiting?'Aguardando validação':outgoing?(r.receipt==='signal'?'Pagamento enviado':r.receipt==='history'?'Registro de envio':'Pagamento assinado'):'Pagamento recebido';
   const balance=h('div',{class:'record-balance'});
-  root.append(h('div',{class:'record-mark'},materialIcon(outgoing&&r.receipt!=='signal'?'sound':'check',62)),h('h2',{},title),
+  root.append(h('div',{class:'record-mark'},materialIcon(awaiting||outgoing&&r.receipt!=='signal'?'sound':'check',62)),h('h2',{},title),
     h('strong',{class:'record-value'},(outgoing?'−':'+')+fmtLMN(r.value,4)+' LMN'),state,balance,
     h('details',{class:'record-proof'},h('summary',{},'Registro da transação'),h('code',{},r.txid)),
     h('button',{class:'cta',onclick:()=>window.dispatchEvent(new CustomEvent('lumen:go',{detail:'universo'}))},'Voltar ao saldo'));
@@ -71,8 +72,8 @@ export function transactionRecordTab(ctx,refresh,cleanup){
     const height=ctx.chain.txLoc.get(r.txid),pending=ctx.chain.mempool.has(r.txid);
     const b=ctx.wallet.balance(ctx.chain);
     balance.replaceChildren(h('small',{},'Saldo disponível'),h('strong',{},fmtLMN(b.spendable,4)+' LMN'),h('small',{},'Pendente: '+fmtLMN(b.incoming,4)+' LMN · Em maturação: '+fmtLMN(b.immature,4)+' LMN'));
-    state.replaceChildren(h('p',{},outgoing?(r.receipt==='signal'?'Sinal de recebimento não autenticado':r.receipt==='history'?'Registro local · entrega não comprovada':'Entrega ainda não confirmada'):'Assinatura validada neste aparelho'),
-      h('p',{},height!==undefined?'Incluída no bloco local #'+height:pending?'Aguardando inclusão em bloco local':'Não consta na cadeia local atual'),
+    state.replaceChildren(h('p',{},awaiting?(outgoing?'Sinal de recebimento não autenticado · validação pendente':'Dados guardados · valor ainda indisponível'):outgoing?(r.receipt==='signal'?'Sinal de recebimento não autenticado':r.receipt==='history'?'Registro local · entrega não comprovada':'Entrega ainda não confirmada'):'Assinatura validada neste aparelho'),
+      h('p',{},height!==undefined?'Incluída no bloco local #'+height:pending?'Aguardando inclusão em bloco local':ctx.chain.pendingTx.has(r.txid)?'Aguardando dados da cadeia':'Não consta na cadeia local atual'),
       h('small',{},'Confirmação local não é liquidação global.'));
   };
   update();cleanup.add(ctx.chain.onChange(update));return root;
