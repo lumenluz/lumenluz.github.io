@@ -15,6 +15,7 @@ import { decodePacket, encodeReceiveCode, encodePayment, encodeLocator, encodeBl
 import { decodeTx } from '../core/tx.js';
 import { toHex, fromBase64, textDecoder, bytesEqual, randomBytes } from '../core/bytes.js';
 import { COIN, fmtLMN, parseLMN, blockReward } from '../core/params.js';
+import { issuancePanel } from './issuance.js';
 import { targetZeroBits, compactToTarget } from '../core/block.js';
 import { Miner } from '../core/miner.js';
 import { drawQR, animateQR, CameraReceiver } from '../transport/optical.js';
@@ -799,17 +800,17 @@ export function chainTab(ctx, refresh, cleanup) {
         } }, svgIcon('upload', 18))));
   };
 
-  const off = chain.onChange(() => { renderList(); stats.replaceWith(stats = renderStats()); });
+  const off = chain.onChange(() => { renderList(); stats.replaceWith(stats = renderStats()); issuance.replaceWith(issuance = issuancePanel(chain)); });
   cleanup.add(off);
   const renderStats = () => {
     const zeros = targetZeroBits(compactToTarget(chain.nextBits(chain.tip)));
     return h('div', { class: 'stats' },
       h('div', {}, h('b', {}, n(chain.height)), h('span', {}, 'altura')),
-      h('div', {}, h('b', {}, fmtLMN(chain.supplyAt(chain.height), 0)), h('span', {}, 'LMN emitidos')),
       h('div', {}, h('b', {}, zeros), h('span', {}, 'bits de alvo')),
       h('div', {}, h('b', {}, chain.mempool.size), h('span', {}, 'a confirmar')));
   };
   let stats = renderStats();
+  let issuance = issuancePanel(chain);
   renderList();
   renderSync();
   if(ctx.scanBlock){const entry=chain.entries.get(ctx.scanBlock);ctx.scanBlock=null;if(entry)void inspect(entry);}
@@ -840,6 +841,7 @@ export function chainTab(ctx, refresh, cleanup) {
   return h('div', { class: 'screen chain' },
     h('h2',{class:'title'},'LUMEN Scan'),
     stats,
+    issuance,
     h('div',{class:'panel'},h('p',{class:'cue'},'Últimos blocos'),list),detail,
     h('details',{class:'scan-option'},h('summary',{},'Internet'),netBox),
     h('details',{class:'scan-option'},h('summary',{},'Sincronizar blocos'),syncBox),

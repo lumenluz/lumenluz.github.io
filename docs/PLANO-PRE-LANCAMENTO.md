@@ -19,6 +19,10 @@ Este roteiro complementa os [critérios de lançamento comercial](RELEASE-GATES.
 
 **Cache offline.** O service worker guarda três arquivos públicos de uma versão validada e usa o cache dessa versão se a abertura online falhar. Respostas de navegação e endereços com parâmetros ficam fora do cache do app. O diagnóstico passa a durar apenas pela sessão e é limpo ao trancar. Endereços compartilhados, arquivos exportados e histórico geral dependem do navegador e do sistema operacional.
 
+## Conferência pública da emissão
+
+O Scan em `/#scan` abre a consulta pública da emissão sem desbloquear a carteira. A altura e o hash identificam a cadeia que o navegador conferiu. Um arquivo `.lumen` exportado de **Sincronizar blocos** pode ser verificado nessa tela. Os blocos importados ficam apenas na sessão da consulta pública. A emissão de cada bloco é o maior valor entre zero e a diferença entre a coinbase e as taxas. O restante a minerar é a soma das recompensas futuras válidas pela programação de consenso.
+
 ## Canais de envio e recebimento
 
 - Rádio, QR, Bluetooth, internet e som devem usar a mesma transação assinada e passar pela mesma validação. Conferir endereço e rede antes da autorização. Confirmar que troca de meio e reenvio mantêm a assinatura e não criam crédito duplicado.
