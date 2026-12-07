@@ -6,7 +6,7 @@ import {materialIcon} from './material-icon.js';
 import { h, svgIcon, toast, copyText, downloadBlob, pickFile, fmtTime, fmtDuration } from './dom.js';
 import { makeTransmitter, makeReceiver } from './channels.js';
 import {unlockSound,playPacket} from '../transport/audio.js';
-import { drawNoteSeal, Constellation, MinerOrb, logoSVG, celebrate } from './visual.js';
+import { drawNoteSeal, Constellation, MinerOrb, logoSVG, celebrate,emissionWave } from './visual.js';
 import { addressToText, shortHex } from '../core/address.js';
 import { decodePacket, encodeReceiveCode, encodePayment, encodeLocator, encodeBlocks, encodeAck, encodePair, PKT } from '../core/packets.js';
 import { decodeTx } from '../core/tx.js';
@@ -235,6 +235,7 @@ function conversationStage(root){
   return {mount,show,extra};
 }
 
+function outgoingSignal(){const wave=emissionWave();return {...wave,el:h('div',{class:'link-pulse spectrum-wrap emission-panel'},wave.canvas,h('span',{class:'emission-glyph'},materialIcon('sound',48)))};}
 function channelChoice(onChoose){
  const options=[['mic','Som','sound'],['cam','QR','light'],['file','Gravação','file'],['text','Texto','text']];
  return h('div',{class:'channel-choice',role:'group','aria-label':'Meios de conexão'},...options.map(([mode,label,icon])=>h('button',{class:'material-command channel-choice-symbol',type:'button',title:label,'aria-label':label,'data-channel':mode,onclick:()=>onChoose(mode)},materialIcon(icon,42))));
@@ -253,7 +254,7 @@ export function sendTab(ctx, refresh, cleanup) {
   const stepDest=(channel='mic')=>{
     if(channel==='mic')void unlockSound();
     delete root.dataset.keepTransfer;const token=++epoch;let paired=false,link,player=null,playing=false,discoveryTimer=null;stopDiscovery?.();discoveryRx?.destroy();pairPlayer?.stop();pairPlayer=null;pairReady=Promise.resolve();
-    const stage=conversationStage(root),signal=h('div',{class:'link-pulse'},materialIcon('sound',72)),retry=h('button',{class:'cta',hidden:true},'Tentar novamente');
+    const stage=conversationStage(root),wave=outgoingSignal(),signal=wave.el,retry=h('button',{class:'cta',hidden:true},'Tentar novamente');
     const live=()=>!closed&&token===epoch&&!paired;
     const finish=(p,origin)=>{if(!live())return;paired=true;root.dataset.keepTransfer='true';clearTimeout(discoveryTimer);dest=p.addrs[0];destLoc=p.locator?.length?p.locator:null;destOrigin=origin;link.stop();rx.destroy();void stepValue();};
     const rx=makeReceiver({guided:true,initialMode:channel,hidePicker:true,discovery:channel==='mic'&&ofdmEnabled(),ignoreSound:()=>playing,
@@ -267,11 +268,11 @@ export function sendTab(ctx, refresh, cleanup) {
         finish(p,origin);
       }});
     link=new AcousticLink({role:'send',preferred:ofdmEnabled()?'ofdm':'normal',quality:()=>rx.quality(),
-      emit:async(bytes,profile)=>{if(!live())return false;playing=true;try{const p=await playPacket(bytes,profile,{volume:.85});if(!live()){p.stop();return false;}player=p;return await p.done;}finally{playing=false;player=null;}},
+      emit:async(bytes,profile)=>{if(!live())return false;playing=true;try{const p=await playPacket(bytes,profile,{volume:.85,onWave:(pcm,sr)=>{if(live())wave.feed(pcm,sr);}});if(!live()){p.stop();return false;}player=p;return await p.done;}finally{wave.stop();playing=false;player=null;}},
       onState:(phase,detail)=>{if(!live())return;root.dataset.linkPhase=phase;retry.hidden=phase!=='retry';const talk=['reply','accept'].includes(phase);stage.show(phase==='retry'?'retry':talk?'pairing':'discover',phase==='retry'?'Não conectou':talk?'Respondendo ao sinal':phase==='discover'?'Procurando carteira':'Confirmando conexão',phase==='retry'?(detail?.reason||'Aproxime os aparelhos.'):'Aproxime os aparelhos e mantenha o som ligado.',talk?signal:rx.el);},
       onConnected:p=>{pairReady=new Promise(resolve=>setTimeout(resolve,1200));finish(p,'som');}});
     retry.onclick=()=>{if(live()&&!link.closed){void rx.startListening().then(ok=>{if(ok&&live()){retry.hidden=true;link.retry();}});}else stepDest(channel);};
-    discoveryRx=rx;stopDiscovery=()=>{clearTimeout(discoveryTimer);link.stop();player?.stop();rx.destroy();};cleanup.add(stopDiscovery);stage.mount(rx.el,signal);stage.show(channel==='mic'?'discover':'manual',channel==='mic'?'Procurando carteira':'Ler destino',channel==='mic'?'Aproxime o aparelho que vai receber.':'',rx.el);stage.extra.append(retry,changeChannel(chooseDest));
+    discoveryRx=rx;stopDiscovery=()=>{clearTimeout(discoveryTimer);link.stop();player?.stop();wave.stop();rx.destroy();};cleanup.add(stopDiscovery);stage.mount(rx.el,signal);stage.show(channel==='mic'?'discover':'manual',channel==='mic'?'Procurando carteira':'Ler destino',channel==='mic'?'Aproxime o aparelho que vai receber.':'',rx.el);stage.extra.append(retry,changeChannel(chooseDest));
     const pending=pendingSends();if(pending)stage.extra.append(h('details',{class:'conversation-pending'},h('summary',{},'Pagamentos anteriores'),pending));
     if(channel!=='mic')return;
     discoveryTimer=setTimeout(()=>{if(live()){epoch++;link.stop();player?.stop();rx.pause();retry.hidden=false;stage.show('retry','Carteira não detectada','Aproxime os aparelhos e tente novamente.',rx.el);}},120000);
@@ -427,7 +428,7 @@ export function receiveTab(ctx, refresh, cleanup) {
     void unlockSound();
     delete root.dataset.keepTransfer;stopAll();const token=++generation;stage=conversationStage(root);
     const live=()=>!closed&&!done&&token===generation;
-    const signal=h('div',{class:'link-pulse'},materialIcon('sound',76)),retry=h('button',{class:'cta',hidden:true},'Tentar novamente');
+    const wave=outgoingSignal(),signal=wave.el,retry=h('button',{class:'cta',hidden:true},'Tentar novamente');
     const expire=()=>{if(!live())return;generation++;clearTimeout(receiveTimer);clearTimeout(receiveAbsolute);link?.stop();linkPlayer?.stop();rx?.pause();retry.hidden=false;stage.show('retry','Recebimento interrompido','Não chegou um pagamento válido. Tente novamente.',rx.el);};
     const arm=(ms)=>{clearTimeout(receiveTimer);receiveTimer=setTimeout(expire,ms);};
     rx=makeReceiver({guided:true,hidePicker:true,discovery:ofdmEnabled(),onPacket:accept,autoRepair:true,maxRepairs:1,ignoreSound:()=>linkPlaying||!!codeTx?.isPlaying(),
@@ -437,7 +438,7 @@ export function receiveTab(ctx, refresh, cleanup) {
     announceAddress=addrs[0].slice();
     codeTx=makeTransmitter(encodeReceiveCode(addrs,chain.locator(4)),{filename:'lumen-endereco',guided:true});
     link=new AcousticLink({role:'receive',preferred:ofdmEnabled()?'ofdm':'normal',address:addrs[0],locator:chain.locator(4),quality:()=>rx.quality(),
-      emit:async(bytes,profile)=>{if(!live())return false;linkPlaying=true;try{const p=await playPacket(bytes,profile,{volume:.85});if(!live()){p.stop();return false;}linkPlayer=p;return await p.done;}finally{linkPlaying=false;linkPlayer=null;}},
+      emit:async(bytes,profile)=>{if(!live())return false;linkPlaying=true;try{const p=await playPacket(bytes,profile,{volume:.85,onWave:(pcm,sr)=>{if(live())wave.feed(pcm,sr);}});if(!live()){p.stop();return false;}linkPlayer=p;return await p.done;}finally{wave.stop();linkPlaying=false;linkPlayer=null;}},
       onState:(phase,detail)=>{if(!live())return;root.dataset.linkPhase=phase;retry.hidden=phase!=='retry';root.dataset.peerDetected=String(phase==='connected');const talk=['announce','offer','ready'].includes(phase);stage.show(phase==='retry'?'retry':talk?'announce':phase==='connected'?'payment':'listen',phase==='retry'?'Não conectou':phase==='connected'?'Conectado':talk?'Emitindo sinal':'Ouvindo resposta',phase==='retry'?(detail?.reason||'Aproxime os aparelhos.'):phase==='connected'?'Aguardando pagamento':'',talk?signal:rx.el);},
       onConnected:()=>{paired=true;root.dataset.keepTransfer='true';root.dataset.peerDetected='true';arm(120000);}});
     stage.mount(signal,rx.el,codeTx.el);stage.show('prepare','Preparando recebimento','',rx.el);
@@ -472,14 +473,14 @@ export function receiveTab(ctx, refresh, cleanup) {
     stage=conversationStage(root);
     const finish=receipt=>{if(closed)return;ackTx?.destroy();ackTx=null;ctx.transferRecord={txid:txidHex,value,kind:'recebido',receipt};go('transacao');};
     if(!automatic){finish('local');return;}
-    const signal=h('div',{class:'link-pulse'},materialIcon('sound',72));
+    const wave=outgoingSignal(),signal=wave.el;
     stage.mount(signal);stage.show('ack','Pagamento recebido','Enviando resposta',signal);
     // Exactly one receipt. No microphone, repeating announcement or interactive retry here.
     let player=null,cancelled=false;
     const timer=setTimeout(()=>{if(!closed&&!cancelled)finish('local');},10000);
-    cleanup.add(()=>{cancelled=true;clearTimeout(timer);player?.stop();});
+    cleanup.add(()=>{cancelled=true;clearTimeout(timer);player?.stop();wave.stop();});
     void (async()=>{try{await new Promise(r=>setTimeout(r,1000));if(closed||cancelled)return;
-      player=await playPacket(encodeAck(fromHexStr(txidHex)),'rapido',{volume:.8});
+      player=await playPacket(encodeAck(fromHexStr(txidHex)),'rapido',{volume:.8,onWave:(pcm,sr)=>{if(!closed&&!cancelled)wave.feed(pcm,sr);}});
       if(closed||cancelled){player.stop();return;}
       const ok=await player.done;if(!closed&&!cancelled){clearTimeout(timer);finish(ok?'sent':'local');}
     }catch{if(!closed&&!cancelled){clearTimeout(timer);finish('local');}}})();

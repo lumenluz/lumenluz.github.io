@@ -126,3 +126,6 @@ Four accessible symbols before media activation. Receiver shows receive code bef
 Independent rounded diagonal arrow keys with matte dark finish and warm thin rim, no inner button. Mining removed from bottom dock: central scene target revealed on canvas contact, desktop hover or keyboard focus, otherwise transparent. Pointer gestures stay on canvas; only a stationary central tap toggles mining; drag/pinch/cancel never toggles. Keyboard button is accessible. Tests use real pointer coordinates and verify drag does not start mining. Wait for actual Minerando status during worker startup rather than sampling a transient inter-block state. No consensus changes.
 
 - Resting universe: no historical/decorative block geometry or floating labels are drawn before mining or after stop. Mining renders moving accretion blocks (reduced-motion accessibility retained); the explicit block list and Scan retain real history. Browser assertions cover idle, active, and stopped rendering. No chain data deleted.
+
+### Outbound waveform
+Experimental visual parity: actual outgoing PCM at current playback time feeds the same 17-band material spectrum renderer used by receive. No extra audio graph, microphone, transmission or receipt; stop/cleanup clears the visualization. Browser tests require actual nonzero waveform during discovery and payment. No monetary or wire changes.

@@ -62,6 +62,7 @@ try{
  await b.p.waitForFunction(()=>document.querySelector('.product-receive')?.dataset.phase==='announce',{},{timeout:15000});
  assert.equal(await b.p.locator('.conversation-content>.link-pulse:visible').count(),1);
  assert.equal(await b.p.locator('.conversation-content>.rx:visible').count(),0,'announce must not show the microphone at the same time');
+ await b.p.waitForFunction(()=>document.querySelector('.link-pulse:not([hidden]) .emission-wave')?.dataset.emitting==='true',{},{timeout:8000});
  await a.p.locator('input.amount').waitFor({timeout:150000});
  await b.p.waitForFunction(()=>{const e=document.querySelector('.product-receive');return e?.dataset.peerDetected==='true'&&e.dataset.phase==='payment'&&e.dataset.linkPhase==='connected';},{},{timeout:25000});
  if(ofdm)for(const d of [a,b])assert.equal(await d.p.locator('.conversation-flow').getAttribute('data-ofdm-received'),'true','both peers must actually decode OFDM');
@@ -84,6 +85,7 @@ try{
  await a.p.waitForFunction(()=>document.querySelector('.product-send')?.dataset.phase==='send',{},{timeout:20000});
  assert.equal(await a.p.locator('.conversation-content>.tx:visible').count(),1);
  assert.equal(await a.p.locator('.conversation-content>.rx:visible').count(),0);
+ await a.p.waitForFunction(()=>document.querySelector('.tx .emission-wave')?.dataset.emitting==='true',{},{timeout:8000});
  await a.p.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
  await a.p.locator('.transfer-notice').waitFor();
  await a.p.locator('.transfer-notice').getByRole('button',{name:'Retomar'}).click();
