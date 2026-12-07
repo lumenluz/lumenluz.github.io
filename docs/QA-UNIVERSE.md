@@ -129,3 +129,6 @@ Independent rounded diagonal arrow keys with matte dark finish and warm thin rim
 
 ### Outbound waveform
 Experimental visual parity: actual outgoing PCM at current playback time feeds the same 17-band material spectrum renderer used by receive. No extra audio graph, microphone, transmission or receipt; stop/cleanup clears the visualization. Browser tests require actual nonzero waveform during discovery and payment. No monetary or wire changes.
+
+### Publication gate observation
+The initial Pages build for cfe87243ef5562e9964052cff13311841af173a8 (run 47724764382, attempt 1) failed on one randomized legacy FSK fast case: 3% tape speedup, 15 dB SNR. PR 21 had passed the same randomized suite earlier; the failure seed was not logged by that version. Do not claim it is fixed by a passing rerun. New test fixture logs a reproducible uint32 seed and preserves randomized payload/noise and the original pass thresholds. Record failures and investigate with reproducible vectors; physical tape/radio testing remains required.
