@@ -1,7 +1,7 @@
 import {diag} from '../transport/diagnostics.js';
 import {AcousticLink,readLink} from '../transport/link.js';
 import {ofdmEnabled,fullOfdmEnabled} from '../transport/ofdm-discovery.js';
-import {handlePacket,directProofStatus} from '../transport/delivery.js';
+import {handlePacket,directProofStatus,sharedCoinKeys,paymentEnvelope} from '../transport/delivery.js';
 import {materialIcon} from './material-icon.js';
 // LUMEN v0.2 — as cinco telas sobre a Cadeia de Luz. Pouca palavra, dado preciso.
 import { h, svgIcon, toast, copyText, downloadBlob, pickFile, fmtTime, fmtDuration } from './dom.js';
@@ -291,9 +291,9 @@ export function sendTab(ctx, refresh, cleanup) {
     const token=epoch;
     const destText = await addressToText(dest);
     if(closed||token!==epoch)return;
-    const compatible=()=>!directFull()||destOrigin!=='som'||directProofStatus(chain,destLoc).ok;
-    const showSync=()=>{const stage=conversationStage(root),panel=h('div',{class:'center-panel'},h('p',{},'As carteiras precisam compartilhar a mesma cadeia antes deste pagamento. Sincronize pelo Scan, inclusive por QR ou arquivo, e tente novamente. Nenhuma transação foi assinada.'),h('button',{class:'cta',onclick:chooseDest},'Voltar'));stage.mount(panel);stage.show('retry','Sincronização necessária','',panel);};
-    if(!compatible()){showSync();return;}
+    const shared=v=>sharedCoinKeys(chain,wallet,destLoc,v+FEE);
+    const compatible=v=>!!shared(v)||!directFull()||destOrigin!=='som'||directProofStatus(chain,destLoc).ok;
+    const showSync=()=>toast('Este valor precisa de moedas ainda desconhecidas pelo destino. Sincronize a cadeia ou escolha um valor menor. Nada foi assinado.','info',7000);
     let authorizing=false,signed=false;
     const input = h('input', { class: 'amount', inputmode: 'decimal', placeholder: '0', autocomplete: 'off' });
     const sign = h('button', { class: 'cta reveal' }, svgIcon('shield', 18), 'Enviar');
@@ -311,13 +311,13 @@ export function sendTab(ctx, refresh, cleanup) {
     sign.onclick = async () => {
       const v = read();
       if (closed||authorizing||signed||!(v > 0 && v + FEE <= avail)) return;
-      if(!compatible()){showSync();return;}
+      if(!compatible(v)){showSync();return;}
       authorizing=true;sign.disabled=true;
       try{
         if (!(await askPin(wallet, `Enviar ${fmtLMN(v)} LMN`,cleanup))||closed||token!==epoch)return;
-        if(!compatible()){showSync();return;}
+        if(!compatible(v)){showSync();return;}
         sign.classList.add('busy'); sign.replaceChildren(h('i', { class: 'spinner' }), 'assinando');
-        const { bytes, txidHex } = await wallet.pay(chain, dest, v, FEE);
+        const { bytes, txidHex } = await wallet.pay(chain, dest, v, FEE,{eligibleKeys:shared(v)});
         signed=true;
         const saved=wallet.state.sent.find(x=>x.txidHex===txidHex);if(saved&&destLoc){saved.locator=destLoc.map(toHex);wallet.save();}
         const result=await chain.addTx(bytes);
@@ -339,8 +339,7 @@ export function sendTab(ctx, refresh, cleanup) {
 
   const transmit=(bytes,value,txidHex,automatic=false,origin=null,fast=false)=>{
     root.dataset.keepTransfer='true';
-    const pkg=chain.packageFor(txidHex),proof=destLoc?chain.blocksAfterLocator(destLoc,24000):{blocks:[],complete:true};
-    const packet=encodePayment(pkg.length?pkg:[bytes],proof.blocks);diag('session',{role:'send',kind:'payment',bytes:packet.length,proofBlocks:proof.blocks.length,chainHeight:chain.height,codec:fast?'ofdm-full':'fsk'});const amount=fmtLMN(value)+' LMN';
+    const {packet,proof}=paymentEnvelope(chain,destLoc,txidHex,bytes);diag('session',{role:'send',kind:'payment',bytes:packet.length,proofBlocks:proof.blocks.length,chainHeight:chain.height,codec:fast?'ofdm-full':'fsk'});const amount=fmtLMN(value)+' LMN';
     const stage=conversationStage(root);
     let ended=false,arrived=false,waitTimer=null,absoluteTimer=null,starting=false,tx,ackRx,allowLong=false;
     const endMedia=()=>{clearTimeout(waitTimer);clearTimeout(absoluteTimer);waitTimer=null;absoluteTimer=null;tx?.pause();ackRx?.pause();};

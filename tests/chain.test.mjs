@@ -10,6 +10,7 @@ import { encodeTx, txidOf, sighash, decodeTx } from '../src/core/tx.js';
 import { wotsSign } from '../src/core/wots.js';
 import { encodeLocator, encodeBlocks, encodeTxPacket, encodePayment, encodeReceiveCode, decodePacket } from '../src/core/packets.js';
 import { toHex, fromHex } from '../src/core/bytes.js';
+import { sharedCoinKeys, paymentEnvelope, handlePacket, sharedHeight } from '../src/transport/delivery.js';
 
 const NET = { ...NETWORKS.teste, powLimitBits: 8, coinbaseMaturity: 3 }; // rápido para teste
 
@@ -324,6 +325,34 @@ await test('isolamento prolongado: três ilhas com blocos concorrentes reconcili
   const fingerprint=c=>JSON.stringify([...c.utxo].sort(([a],[b])=>a.localeCompare(b)).map(([k,u])=>[k,u.value,u.addrHex,u.height,u.coinbase]));
   assert.equal(fingerprint(P.chain),fingerprint(Q.chain));assert.equal(fingerprint(Q.chain),fingerprint(R.chain));
   for(const d of [P,Q,R])assert.ok([...d.chain.utxo.values()].reduce((sum,u)=>sum+u.value,0)<=d.chain.supplyAt(d.chain.height));
+});
+await test('pagamento compacto: todos os canais usam moedas compartilhadas sem enviar blocos irrelevantes',async()=>{
+ const P=await device('compact-pay'),Q=await device('compact-peer');await mine(P,6);await sync(P,Q);
+ const loc=Q.chain.locator(),common=Q.chain.height;await mine(P,8);
+ assert.equal(sharedHeight(P.chain,loc),common);
+ const addr=await Q.wallet.newAddress(),amount=5*COIN,fee=1000;
+ const keys=sharedCoinKeys(P.chain,P.wallet,loc,amount+fee);assert.ok(keys);
+ const tx=await P.wallet.pay(P.chain,addr,amount,fee,{eligibleKeys:keys});
+ assert.equal((await P.chain.addTx(tx.bytes)).status,'aceita');
+ const full=encodePayment(P.chain.packageFor(tx.txidHex),P.chain.blocksAfterLocator(loc,24000).blocks);
+ const envelope=paymentEnvelope(P.chain,loc,tx.txidHex,tx.bytes);
+ assert.equal(envelope.compact,true);assert.equal(envelope.proof.blocks.length,0);assert.ok(envelope.packet.length<full.length);
+ for(const origin of ['som','luz','texto','arquivo']){
+   const r=await handlePacket({chain:Q.chain},envelope.packet,origin);
+   assert.ok(['aceita','duplicada'].includes(r.status));assert.equal(Q.wallet.balance(Q.chain).incoming,amount);
+ }
+ assert.equal(Q.chain.height,common,'no forced synchronization');
+ assert.equal(sharedCoinKeys(P.chain,P.wallet,[new Uint8Array(8)],amount),null);
+ const unknown=paymentEnvelope(P.chain,[new Uint8Array(8)],tx.txidHex,tx.bytes);
+ assert.equal(unknown.compact,false);assert.ok(unknown.proof.blocks.length>0);
+ console.log('      compact envelope',envelope.packet.length,'bytes vs',full.length,'bytes with unnecessary blocks');
+});
+await test('pagamento compacto: não omite prova de moeda nova ou imatura no prefixo comum',async()=>{
+ const P=await device('compact-new'),Q=await device('compact-new-peer');await mine(P,2);await sync(P,Q);const loc=Q.chain.locator();
+ await mine(P,4);assert.equal(sharedCoinKeys(P.chain,P.wallet,loc,COIN),null);
+ const tx=await P.wallet.pay(P.chain,await Q.wallet.newAddress(),COIN,1000);await P.chain.addTx(tx.bytes);
+ const env=paymentEnvelope(P.chain,loc,tx.txidHex,tx.bytes);assert.equal(env.compact,false);assert.ok(env.proof.blocks.length>0);
+ assert.equal((await handlePacket({chain:Q.chain},env.packet,'som')).status,'aceita');
 });
 console.log(`\n${passed} testes passaram.`);
 
