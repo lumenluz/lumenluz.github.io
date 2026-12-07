@@ -37,7 +37,7 @@ export async function playPacket(bytes, profileId, { volume = 0.7, repeat = 1, o
   const ctx = audioContext();
   await runningContext(ctx);
   let samples;
-  if(profileId==='ofdm'){try{samples=encodeOfdmDiscovery(bytes,ctx.sampleRate,volume);}catch{samples=modulate(bytes,'normal',ctx.sampleRate,{volume,repeat});}}
+  if(profileId==='ofdm'||profileId==='ofdm-full'){try{samples=encodeOfdmDiscovery(bytes,ctx.sampleRate,volume,profileId==='ofdm-full');}catch{samples=modulate(bytes,'normal',ctx.sampleRate,{volume,repeat});}}
   else samples=modulate(bytes,profileId,ctx.sampleRate,{volume,repeat});
   const buffer = ctx.createBuffer(1, samples.length, ctx.sampleRate);
   buffer.copyToChannel(samples, 0);
@@ -139,7 +139,7 @@ export class MicReceiver {
       this.source = ctx.createMediaStreamSource(stream);
       const newDemod=()=>{const d=profileId==='auto'?new AutoDemodulator(ctx.sampleRate,this.h):new Demodulator(ctx.sampleRate,profileId,this.h);if(this.sensitivity)d.setSensitivity(this.sensitivity);return d;};
       this.demod=newDemod();
-      const resetOfdm=()=>{this.ofdm?.destroy();this.ofdm=null;if(this.h.discovery&&ofdmSupported(ctx.sampleRate)){try{this.ofdm=createOfdmDiscoveryDecoder(ctx.sampleRate,this.h.onPacket);}catch{}}};resetOfdm();
+      const resetOfdm=()=>{this.ofdm?.destroy();this.ofdm=null;if(this.h.discovery&&ofdmSupported(ctx.sampleRate)){try{this.ofdm=createOfdmDiscoveryDecoder(ctx.sampleRate,this.h.onPacket,{full:this.h.fullOfdm===true});}catch{}}};resetOfdm();
       const raw=stream.getAudioTracks()[0]?.getSettings?.()||{};
       const settings={echoCancellation:raw.echoCancellation,noiseSuppression:raw.noiseSuppression,autoGainControl:raw.autoGainControl,channelCount:raw.channelCount};
       let total=0,lastReport=0,energy=0,count=0,paused=false,first;

@@ -5,7 +5,7 @@ import {readFile,mkdir,writeFile} from 'node:fs/promises';
 import {resolve,extname} from 'node:path';
 const dist=resolve('dist'),out=resolve('qa-acoustic');await mkdir(out,{recursive:true});
 const server=createServer(async(req,res)=>{try{const p=new URL(req.url,'http://localhost').pathname,file=resolve(dist,'.'+(p==='/'?'/index.html':p));if(!file.startsWith(dist+'/'))throw Error('path');res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.webmanifest':'application/manifest+json','.svg':'image/svg+xml'})[extname(file)]||'application/octet-stream');res.end(await readFile(file));}catch{res.writeHead(404);res.end();}});
-await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port;const ofdm=process.env.LUMEN_DISCOVERY_CODEC==='ofdm';
+await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://127.0.0.1:'+server.address().port;const codec=process.env.LUMEN_DISCOVERY_CODEC,full=codec==='ofdm-full',ofdm=codec==='ofdm'||full;
 const browser=await chromium.launch({headless:true,args:['--autoplay-policy=no-user-gesture-required','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
 const deadline=setTimeout(()=>{console.error('acoustic browser deadline');process.exit(1);},840000);
 const traces=[],errors=[];let a,b;
@@ -44,7 +44,7 @@ try{
    if(!drop)await to.p.evaluate(f=>window.qaReceiveWave(f),frame);
  });
  for(const d of [a,b]){
-   await d.p.goto(url+(ofdm?'/?codec=ofdm':'/?codec=fsk'));await d.p.getByRole('button',{name:'acender',exact:true}).click();
+   await d.p.goto(url+(full?'/?codec=ofdm-full':ofdm?'/?codec=ofdm':'/?codec=fsk'));await d.p.getByRole('button',{name:'acender',exact:true}).click();
    for(let i=0;i<2;i++){await d.p.getByText(i?'repita a senha':'crie uma senha de 6 números',{exact:true}).waitFor();for(const digit of '123456')await d.p.getByRole('button',{name:digit,exact:true}).click();}
    await d.p.locator('.universe-live').waitFor();
  }
@@ -106,6 +106,7 @@ try{
  assert.equal(traces.filter(x=>x.phase==='ack').length,1,'exactly one receipt');
  assert.ok(lost.has('announce')&&lost.has('accept')&&lost.has('ready'),'lost initial probe, acceptance and readiness must recover');
  assert.ok(lost.has('payment'),'payment fragment lost');
+ if(full){const payment=traces.filter(x=>x.phase==='send'),ack=traces.filter(x=>x.phase==='ack');assert.ok(payment.length>0&&payment.every(x=>x.seconds<4),'payment must actually use short OFDM frames');assert.ok(ack.length===1&&ack[0].seconds<4,'receipt must use OFDM');}
  assert.ok(traces.filter(x=>x.from==='B'&&!x.drop).length>=3,'repeat discovery, repair, ACK');
  await a.p.screenshot({path:out+'/browser-sent-receipt.png',fullPage:true});
  await b.p.screenshot({path:out+'/browser-payment-received.png',fullPage:true});
