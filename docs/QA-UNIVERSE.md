@@ -126,3 +126,9 @@ Four accessible symbols before media activation. Receiver shows receive code bef
 Independent rounded diagonal arrow keys with matte dark finish and warm thin rim, no inner button. Mining removed from bottom dock: central scene target revealed on canvas contact, desktop hover or keyboard focus, otherwise transparent. Pointer gestures stay on canvas; only a stationary central tap toggles mining; drag/pinch/cancel never toggles. Keyboard button is accessible. Tests use real pointer coordinates and verify drag does not start mining. Wait for actual Minerando status during worker startup rather than sampling a transient inter-block state. No consensus changes.
 
 - Resting universe: no historical/decorative block geometry or floating labels are drawn before mining or after stop. Mining renders moving accretion blocks (reduced-motion accessibility retained); the explicit block list and Scan retain real history. Browser assertions cover idle, active, and stopped rendering. No chain data deleted.
+
+### Outbound waveform
+Experimental visual parity: actual outgoing PCM at current playback time feeds the same 17-band material spectrum renderer used by receive. No extra audio graph, microphone, transmission or receipt; stop/cleanup clears the visualization. Browser tests require actual nonzero waveform during discovery and payment. No monetary or wire changes.
+
+### Publication gate observation
+The initial Pages build for cfe87243ef5562e9964052cff13311841af173a8 (run 47724764382, attempt 1) failed on one randomized legacy FSK fast case: 3% tape speedup, 15 dB SNR. PR 21 had passed the same randomized suite earlier; the failure seed was not logged by that version. Do not claim it is fixed by a passing rerun. New test fixture logs a reproducible uint32 seed and preserves randomized payload/noise and the original pass thresholds. Record failures and investigate with reproducible vectors; physical tape/radio testing remains required.

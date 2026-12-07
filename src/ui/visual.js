@@ -268,6 +268,29 @@ export class Spectrum {
   destroy(){this.dead=true;cancelAnimationFrame(this._raf);}
 }
 
+// Same material waveform as reception, driven by outgoing PCM, not synthetic pulses.
+// No microphone, analyser node or extra output connection is created.
+export function emissionWave(){
+  const canvas=document.createElement('canvas');canvas.className='spectrum emission-wave';canvas.setAttribute('aria-hidden','true');
+  let spectrum=null,rate=0,coeff=null;
+  const stop=()=>{if(spectrum){spectrum.destroy();spectrum=null;}canvas.getContext('2d')?.clearRect(0,0,canvas.width,canvas.height);canvas.dataset.emitting='false';};
+  const feed=(pcm,sr)=>{
+    if(!pcm?.length){stop();return;}
+    if(!canvas.isConnected){stop();return;}
+    if(!spectrum)spectrum=new Spectrum(canvas);
+    if(sr!==rate){rate=sr;coeff=TONES.map(f=>2*Math.cos(2*Math.PI*f/sr));}
+    let sum=0;for(const x of pcm)sum+=x*x;
+    const rms=Math.sqrt(sum/pcm.length),ref=pcm.length*.7/4;
+    for(let k=0;k<NUM_TONES;k++){
+      let a=0,b=0;for(let i=0;i<pcm.length;i++){const v=pcm[i]+coeff[k]*a-b;b=a;a=v;}
+      const mag=Math.max(0,a*a+b*b-coeff[k]*a*b),db=10*Math.log10(mag/(ref*ref)+1e-12);
+      spectrum.levels[k]=rms<.0001?0:Math.max(0,Math.min(1,(db+75)/70));
+    }
+    spectrum.lastSignal=performance.now();canvas.dataset.emitting=String(rms>.0001);
+  };
+  return {canvas,feed,stop};
+}
+
 /** Marca LUMEN: ponto de luz + ondas (som) + raio (luz). */
 export function logoSVG(size = 28) {
   // The same compact LUMEN signature used in the universe; brand, not celestial illustration.

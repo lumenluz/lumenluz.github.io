@@ -6,7 +6,7 @@ import { h, svgIcon, toast, copyText, downloadBlob, pickFile, fmtDuration } from
 import { PROFILES, estimateSeconds, bitrate } from '../transport/modem.js';
 import { playPacket, packetToWav, decodeAudioFile, MicReceiver, unlockSound } from '../transport/audio.js';
 import { animateQR, CameraReceiver, packetToText, textToPacket } from '../transport/optical.js';
-import { Spectrum } from './visual.js';
+import { Spectrum,emissionWave } from './visual.js';
 import { encodeReceiveCode } from '../core/packets.js';
 import { addressFromText } from '../core/address.js';
 
@@ -46,12 +46,12 @@ function pills(options, value, onChange) {
 export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, guided=false, initialProfile, maxRepairs=4, onRequestSound, initialMode='som' } = {}) {
   let mode = ['som','luz','texto'].includes(initialMode)?initialMode:'som';
   let profile = PROFILES[initialProfile]?initialProfile:PROFILES[prefs.profile] ? prefs.profile : 'normal';
-  let player = null, qr = null, epoch=0, playing=false, startSound=null, destroyed=false, transfer=null, repairRounds=0;
+  let player = null, qr = null, wave=null, epoch=0, playing=false, startSound=null, destroyed=false, transfer=null, repairRounds=0;
   const segmented=()=>packet.length>360||estimateSeconds(packet.length,profile)>SOUND_MAX_SECONDS;
   const duration=()=>segmented()?Array.from({length:Math.ceil(packet.length/FRAGMENT_BYTES)},(_,i)=>estimateSeconds(Math.min(FRAGMENT_BYTES,packet.length-i*FRAGMENT_BYTES)+42,profile)+.25).reduce((a,b)=>a+b,0):estimateSeconds(packet.length,profile)+.25;
   const repair=async frame=>{if(destroyed||playing||!transfer||repairRounds>=maxRepairs)return false;const missing=decodeRepair(frame,transfer);if(!missing?.length)return false;repairRounds++;return startSound(missing);};
   const body = h('div', { class: 'tx-body' });
-  const stopAll = () => { epoch++;playing=false;player?.stop();player=null;qr?.stop();qr=null; };
+  const stopAll = () => { epoch++;playing=false;player?.stop();player=null;wave?.stop();qr?.stop();qr=null; };
 
   const renderSom = () => {
     const info = h('div', { class: 'meta' });
@@ -62,7 +62,8 @@ export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, g
       info.classList.toggle('warn', big);
     };
     upd();
-    const ring = h('button', { class: 'emit', title: 'Tocar' }, h('i', { class: 'emit-ring' }), h('i', { class: 'emit-core' }, svgIcon('play', 26)));
+    const emission=wave=emissionWave();
+    const ring = h('button', { class: 'emit', title: 'Tocar','aria-label':'Tocar' }, h('i', { class: 'emit-ring' }), h('i', { class: 'emit-core' }, svgIcon('play', 26)));
     const mark = () => ring.classList.toggle('off', packet.length>MAX_TRANSFER_BYTES);
     mark();
     startSound=async(indices=null)=>{
@@ -80,7 +81,7 @@ export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, g
         ring.classList.add('live');ring.querySelector('.emit-core').replaceChildren(svgIcon('stop',22));
         for(let i=0;i<frames.length;i++){
           if(token!==epoch||destroyed)return false;
-          const p=await playPacket(frames[i],profile,{volume:.8,onProgress:v=>{if(token===epoch){const progress=(i+v)/frames.length;ring.style.setProperty('--p',progress);info.textContent='Transmitindo · '+Math.round(progress*100)+'%';onState?.('progress',progress);}}});
+          const p=await playPacket(frames[i],profile,{volume:.8,onWave:(pcm,sr)=>{if(token===epoch)emission.feed(pcm,sr);},onProgress:v=>{if(token===epoch){const progress=(i+v)/frames.length;ring.style.setProperty('--p',progress);info.textContent='Transmitindo · '+Math.round(progress*100)+'%';onState?.('progress',progress);}}});
           if(token!==epoch||destroyed){p.stop();return false;}
           player=p;const ok=await p.done;if(token!==epoch||!ok)return false;
           if(player===p)player=null;
@@ -88,11 +89,11 @@ export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, g
         info.textContent='Som transmitido · aguardando resposta';result=true;
         return true;
       }catch(e){if(token===epoch){info.textContent=e.message;toast(e.message,'err');}return false;}
-      finally{if(token===epoch){playing=false;player=null;ring.classList.remove('live');ring.querySelector('.emit-core').replaceChildren(svgIcon('play',26));onState?.(result?'sent':'interrupted');}}
+      finally{if(token===epoch){emission.stop();playing=false;player=null;ring.classList.remove('live');ring.querySelector('.emit-core').replaceChildren(svgIcon('play',26));onState?.(result?'sent':'interrupted');}}
     };
     ring.onclick=()=>{if(playing){stopAll();ring.classList.remove('live');ring.querySelector('.emit-core').replaceChildren(svgIcon('play',26));info.textContent='Transmissão interrompida';onState?.('interrupted');}else if(onRequestSound)onRequestSound();else void startSound();};
     return h('div', { class: 'tx-sound' },
-      ring,
+      h('div',{class:'spectrum-wrap emission-panel'},emission.canvas,ring),
       profilesPanel(pills(Object.keys(PROFILES).map((id) => ({ value: id, label: PROFILE_NAMES[id] })), profile, (v) => { stopAll();profile = v; prefs.profile = v; savePrefs(); upd(); mark(); })),
       h('div', { class: 'row center' }, info,
         h('button',{class:'icon-btn',title:'Baixar gravação WAV para rádio ou fita','aria-label':'Baixar gravação WAV',onclick:async e=>{
