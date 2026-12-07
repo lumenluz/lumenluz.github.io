@@ -1,5 +1,6 @@
 // LUMEN — ponte entre o modem (puro) e a Web Audio API do navegador.
 import { modulate, AutoDemodulator, Demodulator } from './modem.js';
+import {loadDiscoveryCodec,encodeDiscovery,createDiscoveryDecoder} from './discovery-codec.js';
 
 let sharedCtx = null;
 // Safari/iOS can change audio routing when the microphone opens. This is a hint, not a guarantee.
@@ -35,7 +36,9 @@ export function microphoneError(e) {
 export async function playPacket(bytes, profileId, { volume = 0.7, repeat = 1, onProgress } = {}) {
   const ctx = audioContext();
   await runningContext(ctx);
-  const samples = modulate(bytes, profileId, ctx.sampleRate, { volume, repeat });
+  let samples;
+  if(profileId==='ggwave'){try{samples=encodeDiscovery(await loadDiscoveryCodec(),bytes,ctx.sampleRate,volume);}catch{samples=modulate(bytes,'normal',ctx.sampleRate,{volume,repeat});}}
+  else samples=modulate(bytes,profileId,ctx.sampleRate,{volume,repeat});
   const buffer = ctx.createBuffer(1, samples.length, ctx.sampleRate);
   buffer.copyToChannel(samples, 0);
   const src = ctx.createBufferSource();
@@ -136,6 +139,8 @@ export class MicReceiver {
       this.source = ctx.createMediaStreamSource(stream);
       const newDemod=()=>{const d=profileId==='auto'?new AutoDemodulator(ctx.sampleRate,this.h):new Demodulator(ctx.sampleRate,profileId,this.h);if(this.sensitivity)d.setSensitivity(this.sensitivity);return d;};
       this.demod=newDemod();
+      let gg=null;if(this.h.discovery){try{gg=await loadDiscoveryCodec();}catch{gg=null;}check();}
+      const resetDiscovery=()=>{this.discovery?.destroy();this.discovery=null;if(gg){try{this.discovery=createDiscoveryDecoder(gg,ctx.sampleRate,this.h.onPacket);}catch{gg=null;}}};resetDiscovery();
       const raw=stream.getAudioTracks()[0]?.getSettings?.()||{};
       const settings={echoCancellation:raw.echoCancellation,noiseSuppression:raw.noiseSuppression,autoGainControl:raw.autoGainControl,channelCount:raw.channelCount};
       let total=0,lastReport=0,energy=0,count=0,paused=false,first;
@@ -145,8 +150,8 @@ export class MicReceiver {
         first();total+=samples.length;for(const x of samples){energy+=x*x;count++;}
         if(total-lastReport>=ctx.sampleRate/4){this.h.onCapture?.({samples:total,sampleRate:ctx.sampleRate,rms:Math.sqrt(energy/Math.max(1,count)),settings});lastReport=total;energy=count=0;}
         if(this.h.suspendDecoding?.()){paused=true;return;}
-        if(paused){paused=false;this.demod=newDemod();}
-        this.demod.push(samples);
+        if(paused){paused=false;this.demod=newDemod();resetDiscovery();}
+        this.demod.push(samples);try{this.discovery?.push(samples);}catch{this.discovery?.destroy();this.discovery=null;}
       };
       try {
         if (!ctx.audioWorklet) throw new Error('sem AudioWorklet');
@@ -176,7 +181,7 @@ export class MicReceiver {
 
   stop() {
     this.generation++;
-    this.running = false;
+    this.running = false;this.discovery?.destroy();this.discovery=null;
     if (this.node?.port) this.node.port.onmessage = null;
     if (this.node && 'onaudioprocess' in this.node) this.node.onaudioprocess = null;
     for (const n of [this.source, this.node, this.mute]) { try { n?.disconnect(); } catch { /* ok */ } }

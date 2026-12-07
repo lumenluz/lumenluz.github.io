@@ -111,3 +111,8 @@ A revisão de UI não integra o protocolo experimental de pagamento; confirmaç�
 ### Discovery research — GGWave, test only
 - Compare the official MIT binding against normal/robust LUMEN with identical ASCII payloads (12/46 bytes), clean PCM, low volume, reverberation, clipping and voice-band filtering. These are simulated scenarios, not phone or radio certification; no silent switch of codecs and no consensus/key/packet change. Measure time, complete payload and wrong decoding. Candidate must first pass clean round-trip and physical tests. Preserve archival radio/K7 modem.
 - PR 17 browser run 47717153122 failed because the fixed universe intercepted clicks on Retomar. Move notice inside universe stacking context; rerun actual click, not a forced click.
+
+### Experimental GGWave pairing (separate branch)
+- First comparison: 10/10 each codec; GGWave FAST 3.63 s vs normal LUMEN 5.30 s for 46 ASCII bytes. Not evidence of higher reliability. On this branch `?codec=ggwave` enables a dual decoder and preferred GGWave discovery, with native robust fallback. Existing payment and archival paths remain unchanged. CRC and existing nonce/session checks must pass. Shorter acceptance retry is experimental. Validate actual binary data, Web Audio integration, and physical devices. No mainnet.
+
+- First binary round trip failed at 44.1 kHz (job 146300833584). This is not evidence of a single root cause. Try strict Base64 plus CRC framing, fixed internal 48 kHz and streaming resampling; require byte equality across 48/44.1/32 kHz and actual GGWave reception on both virtual peers. Text encoding adds overhead; rerun latency measurements on real frames. Never merge this experiment just because the ASCII benchmark passed.
