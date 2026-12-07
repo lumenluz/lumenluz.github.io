@@ -33,3 +33,14 @@ Na sessão rápida, o recibo usa Schnorr BIP-340 com separação de domínio e v
 ## Validação
 
 O job `offline-payment` usa a interface compilada, duas carteiras independentes, rede desativada e PCM por canais virtuais de microfone. Cobre pagamento com origem compartilhada, pagamento pendente com reabertura do PWA, reconciliação por dados importados, interrupção e reenvio. O intervalo de ponta a ponta no teste soma descoberta e autorização até registro, descontando o tempo de digitação humana. Os contadores de CPU e heap são do renderizador Chromium. Ensaios de latência, aquecimento e confiabilidade com dois aparelhos físicos em modo avião seguem como condição de liberação para campo.
+
+| Ensaio local | Resultado |
+| --- | --- |
+| Moedas compartilhadas, primeira tentativa | 11,76 s de ponta a ponta, 8,01 s de áudio, 4 quadros |
+| Reenvio após interrupção | 12,39 s de ponta a ponta, mesma transação registrada, 8,01 s de áudio entregue pela bancada |
+| Perda do quadro do pagamento e de um fragmento | 38,25 s de ponta a ponta, 19,31 s de áudio entregue pela bancada, recuperação seletiva e conciliação após reabrir |
+| Renderizador no ensaio sem perda | 1,16 s de tarefas no remetente e 0,90 s no destinatário. Heap JS ao concluir de 8,3 e 10,5 MiB |
+| PWA | Atualização da versão publicada com blocos e chaves mantidos no IndexedDB e localStorage. Reabertura offline e liberação de câmera verificadas |
+| Núcleo e matriz PCM | 22 verificações do núcleo e 1.200 casos PCM corretos na matriz da semente `454029774` |
+
+As execuções virtuais também perderam quadros sem perda injetada. Os resultados acima são medições de casos individuais. A variação de fita de +3% no FSK rápido falhou na semente `2445513261`, tanto na base publicada quanto na implementação desta branch. Com a semente `1208109478`, a suíte `npm test` passou.
