@@ -67,6 +67,7 @@ try{
  await b.p.waitForFunction(()=>{const e=document.querySelector('.product-receive');return e?.dataset.peerDetected==='true'&&e.dataset.phase==='payment'&&e.dataset.linkPhase==='connected';},{},{timeout:25000});
  if(ofdm)for(const d of [a,b])assert.equal(await d.p.locator('.conversation-flow').getAttribute('data-ofdm-received'),'true','both peers must actually decode OFDM');
  assert.equal(await a.p.locator('.product-send').getAttribute('data-phase'),'amount');
+ if(full)assert.equal(await a.p.locator('.product-send').getAttribute('data-payment-codec'),'ofdm-full','single lost probe must not silently downgrade full OFDM');
  assert.equal(await b.p.locator('.product-receive').getAttribute('data-phase'),'payment');
  assert.equal(await b.p.locator('.conversation-content>.tx:visible').count(),0);
  assert.equal(await b.p.locator('.conversation-content>.rx:visible').count(),1);
