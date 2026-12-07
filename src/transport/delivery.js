@@ -34,6 +34,46 @@ export function sharedCoinKeys(chain,wallet,locator,needed){
  }
  return null;
 }
+// Exponential locator, bounded to 11 hashes so the announcement fits 128 B
+// including OFDM wrapper. These hashes are hints, not trust anchors.
+export function paymentLocator(chain){
+ const loc=chain.locator(3);
+ return loc.length<=11?loc:[...loc.slice(0,10),loc.at(-1)];
+}
+function tipHeight(chain,locator){
+ if(!locator?.length||locator[0].length!==8)return -1;
+ return chain.best.findIndex(h=>h.slice(0,16)===toHex(locator[0]));
+}
+function maturityHeight(chain,coin){
+ if(!coin||!Number.isInteger(coin.height))return Infinity;
+ return coin.height+(coin.coinbase?Math.max(0,chain.net.coinbaseMaturity-1):0);
+}
+// Only truncate proofs for a receiver whose advertised tip is an ancestor
+// of our active chain. Every included block still undergoes normal consensus.
+function prefixProof(chain,fork,target,maxBytes=24000){
+ if(!Number.isInteger(target)||fork<0||target>chain.height)return null;
+ const blocks=[];let bytes=0;
+ for(let h=fork+1;h<=target;h++){
+   const b=chain.entryAt(h)?.bytes;if(!b)return null;
+   if(bytes+b.length+4>maxBytes)return null;
+   blocks.push(b);bytes+=b.length+4;
+ }
+ return {fork,blocks,complete:true,targetHeight:Math.max(fork,target),minimal:true};
+}
+export function paymentFunding(chain,wallet,locator,needed){
+ const shared=sharedCoinKeys(chain,wallet,locator,needed);if(shared)return {keys:shared,kind:'shared'};
+ const fork=tipHeight(chain,locator);
+ if(fork<0||!Number.isSafeInteger(needed)||needed<=0)return null;
+ const coins=wallet.coins(chain).spendable.filter(c=>Number.isFinite(maturityHeight(chain,c))).sort((a,b)=>maturityHeight(chain,a)-maturityHeight(chain,b)||b.value-a.value);
+ let total=0,target=fork;const keys=new Set(),addresses=new Set();
+ for(const c of coins){
+   if(addresses.has(c.addrHex))continue;
+   addresses.add(c.addrHex);keys.add(c.key);total+=c.value;target=Math.max(target,maturityHeight(chain,c));
+   if(total>=needed){const proof=prefixProof(chain,fork,target);return proof?{keys,kind:'prefix',proof}:null;}
+   if(keys.size>=50)break;
+ }
+ return null;
+}
 // All carriers share this planner. Only omit blocks when every input of the
 // single signed transaction is already mature in the advertised shared prefix.
 // Otherwise preserve existing dependencies and proof, including on retransmit.
@@ -42,8 +82,11 @@ export function paymentEnvelope(chain,locator,txidHex,bytes){
  const height=sharedHeight(chain,locator);
  const compact=height>=0&&txs.length===1&&decodeTx(txs[0]).tx.inputs.every(i=>
    knownMatureCoin(chain,chain.utxo.get(outKey(toHex(i.prevTxid),i.prevIndex)),height));
- const proof=compact?{blocks:[],complete:true,sharedHeight:height}:
-   locator?chain.blocksAfterLocator(locator,24000):{blocks:[],complete:true};
+ const fork=tipHeight(chain,locator);
+ const target=txs.length===1?Math.max(fork,...decodeTx(txs[0]).tx.inputs.map(i=>maturityHeight(chain,chain.utxo.get(outKey(toHex(i.prevTxid),i.prevIndex))))):Infinity;
+ const minimal=compact?null:prefixProof(chain,fork,target);
+ const proof=compact?{blocks:[],complete:true,sharedHeight:height}:minimal||
+   (locator?chain.blocksAfterLocator(locator,24000):{blocks:[],complete:true});
  return {packet:encodePayment(txs,proof.blocks),proof,compact};
 }
 export async function handlePacket(ctx, bytes, origin) {

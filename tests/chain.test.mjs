@@ -10,7 +10,7 @@ import { encodeTx, txidOf, sighash, decodeTx } from '../src/core/tx.js';
 import { wotsSign } from '../src/core/wots.js';
 import { encodeLocator, encodeBlocks, encodeTxPacket, encodePayment, encodeReceiveCode, decodePacket } from '../src/core/packets.js';
 import { toHex, fromHex } from '../src/core/bytes.js';
-import { sharedCoinKeys, paymentEnvelope, handlePacket, sharedHeight } from '../src/transport/delivery.js';
+import { sharedCoinKeys, paymentEnvelope, handlePacket, sharedHeight, paymentFunding, paymentLocator } from '../src/transport/delivery.js';
 
 const NET = { ...NETWORKS.teste, powLimitBits: 8, coinbaseMaturity: 3 }; // rápido para teste
 
@@ -353,6 +353,29 @@ await test('pagamento compacto: não omite prova de moeda nova ou imatura no pre
  const tx=await P.wallet.pay(P.chain,await Q.wallet.newAddress(),COIN,1000);await P.chain.addTx(tx.bytes);
  const env=paymentEnvelope(P.chain,loc,tx.txidHex,tx.bytes);assert.equal(env.compact,false);assert.ok(env.proof.blocks.length>0);
  assert.equal((await handlePacket({chain:Q.chain},env.packet,'som')).status,'aceita');
+});
+await test('prova mínima: receptor na gênese valida moeda madura sem receber toda a cadeia',async()=>{
+ const P=await device('min-proof'),Q=await device('min-proof-peer');await mine(P,18);Q.now=P.now;
+ const loc=paymentLocator(Q.chain),amount=COIN,fee=1000;
+ const plan=paymentFunding(P.chain,P.wallet,loc,amount+fee);
+ assert.equal(plan.kind,'prefix');assert.equal(plan.proof.targetHeight,NET.coinbaseMaturity);
+ const tx=await P.wallet.pay(P.chain,await Q.wallet.newAddress(),amount,fee,{eligibleKeys:plan.keys});
+ assert.equal((await P.chain.addTx(tx.bytes)).status,'aceita');
+ const env=paymentEnvelope(P.chain,loc,tx.txidHex,tx.bytes);
+ const old=encodePayment(P.chain.packageFor(tx.txidHex),P.chain.blocksAfterLocator(loc,24000).blocks);
+ assert.ok(env.proof.minimal);assert.equal(env.proof.blocks.length,NET.coinbaseMaturity);
+ assert.equal((await handlePacket({chain:Q.chain},env.packet,'som')).status,'aceita');
+ assert.equal(Q.wallet.balance(Q.chain).incoming,amount);assert.ok(env.packet.length<old.length);
+ console.log('      MINIMUM PROOF',env.packet.length,'bytes vs',old.length,'bytes; blocks',env.proof.blocks.length,'vs',P.chain.height);
+});
+await test('localizador esparso encontra ancestral depois de mineração independente',async()=>{
+ const P=await device('loc-payer'),Q=await device('loc-peer',7);await mine(P,7);await sync(P,Q);
+ await mine(P,4);await mine(Q,5);
+ const loc=paymentLocator(Q.chain);assert.ok(loc.length<=11);assert.ok(sharedHeight(P.chain,loc)>=3);
+ const plan=paymentFunding(P.chain,P.wallet,loc,COIN+1000);assert.equal(plan.kind,'shared');
+ const tx=await P.wallet.pay(P.chain,await Q.wallet.newAddress(),COIN,1000,{eligibleKeys:plan.keys});
+ await P.chain.addTx(tx.bytes);const env=paymentEnvelope(P.chain,loc,tx.txidHex,tx.bytes);
+ assert.equal(env.compact,true);assert.equal((await handlePacket({chain:Q.chain},env.packet,'luz')).status,'aceita');
 });
 console.log(`\n${passed} testes passaram.`);
 

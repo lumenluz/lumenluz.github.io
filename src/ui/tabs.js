@@ -1,7 +1,7 @@
 import {diag} from '../transport/diagnostics.js';
 import {AcousticLink,readLink} from '../transport/link.js';
 import {ofdmEnabled,fullOfdmEnabled} from '../transport/ofdm-discovery.js';
-import {handlePacket,directProofStatus,sharedCoinKeys,paymentEnvelope} from '../transport/delivery.js';
+import {handlePacket,directProofStatus,paymentFunding,paymentEnvelope,paymentLocator} from '../transport/delivery.js';
 import {materialIcon} from './material-icon.js';
 // LUMEN v0.2 — as cinco telas sobre a Cadeia de Luz. Pouca palavra, dado preciso.
 import { h, svgIcon, toast, copyText, downloadBlob, pickFile, fmtTime, fmtDuration } from './dom.js';
@@ -291,7 +291,7 @@ export function sendTab(ctx, refresh, cleanup) {
     const token=epoch;
     const destText = await addressToText(dest);
     if(closed||token!==epoch)return;
-    const shared=v=>sharedCoinKeys(chain,wallet,destLoc,v+FEE);
+    const shared=v=>paymentFunding(chain,wallet,destLoc,v+FEE)?.keys||null;
     const compatible=v=>!!shared(v)||!directFull()||destOrigin!=='som'||directProofStatus(chain,destLoc).ok;
     const showSync=()=>toast('Este valor precisa de moedas ainda desconhecidas pelo destino. Sincronize a cadeia ou escolha um valor menor. Nada foi assinado.','info',7000);
     let authorizing=false,signed=false;
@@ -486,7 +486,7 @@ export function receiveTab(ctx, refresh, cleanup) {
       finally{wave.stop();if(live()){busy=false;linkPlayer=null;await listen();}}
     };
     const listening=rx.startListening(),addrs=await wallet.receiveAddresses(chain,1);
-    if(!live())return;announceAddress=addrs[0].slice();addressPacket=encodeReceiveCode(addrs,directFull()?chain.locator(4).slice(0,1):chain.locator(4));
+    if(!live())return;announceAddress=addrs[0].slice();addressPacket=encodeReceiveCode(addrs,directFull()?paymentLocator(chain):chain.locator(4));
     const ready=await listening;if(!live())return;
     root.dataset.keepTransfer='true';root.dataset.linkPhase='direct';
     announce.hidden=false;retryListen.hidden=ready;
@@ -501,7 +501,7 @@ export function receiveTab(ctx, refresh, cleanup) {
     stage.mount(panel);stage.show('manual','Receber','',panel);stage.extra.append(changeChannel(chooseReceive));
     const addrs=await wallet.receiveAddresses(chain,1);if(!live())return;
     const text=await addressToText(addrs[0]);if(!live())return;
-    codeTx=makeTransmitter(encodeReceiveCode(addrs,chain.locator(4)),{filename:'lumen-endereco',guided:true,initialMode:mode==='cam'?'luz':mode==='file'?'som':'texto'});
+    codeTx=makeTransmitter(encodeReceiveCode(addrs,paymentLocator(chain)),{filename:'lumen-endereco',guided:true,initialMode:mode==='cam'?'luz':mode==='file'?'som':'texto'});
     const code=codeTx.el;code.querySelector('.channel-alternatives')?.remove();
     const scan=h('button',{class:'material-command channel-shortcut',title:mode==='cam'?'Ler pagamento por QR':mode==='file'?'Ler gravação':'Colar pagamento','aria-label':mode==='cam'?'Ler pagamento por QR':mode==='file'?'Ler gravação':'Colar pagamento'},materialIcon(mode==='cam'?'camera':mode==='file'?'file':'text',32));
     scan.onclick=()=>{

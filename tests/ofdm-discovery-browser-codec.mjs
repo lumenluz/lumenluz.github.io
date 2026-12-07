@@ -52,3 +52,12 @@ assert.equal(directProofStatus(chain,[new Uint8Array(8)]).reason,'different-chai
 assert.equal(directProofStatus(chain,[]).reason,'unknown-tip');
 chain.blocksAfterLocator=()=>({fork:0,blocks:[],complete:false});assert.equal(directProofStatus(chain,[tip]).reason,'incomplete-proof');
 console.log('DIRECT PREFLIGHT: shared tip, unknown tip, divergent tip and incomplete proof');
+
+const locator11=Array.from({length:11},(_,i)=>Uint8Array.from({length:8},(_,j)=>(i*31+j)&255));
+const sparse=encodeReceiveCode([addr],locator11);
+for(const rate of [44100,48000]){
+ const got=[],rx=createOfdmDiscoveryDecoder(rate,b=>got.push(b),{full:true});
+ const wave=encodeOfdmDiscovery(sparse,rate,.8,true);
+ for(let i=0;i<wave.length;i+=1024)rx.push(wave.subarray(i,i+1024));rx.push(new Float32Array(rate));rx.destroy();
+ assert.equal(got.length,1);assert.ok(bytesEqual(got[0],sparse));console.log('SPARSE LOCATOR',rate,sparse.length,'bytes',wave.length/rate,'seconds');
+}
