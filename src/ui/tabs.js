@@ -353,8 +353,8 @@ export function sendTab(ctx, refresh, cleanup) {
       onMode:mode=>{endMedia();stage.show('manual','Entregar pagamento',mode==='luz'?'Mostre o QR ao destinatário.':amount,tx.el);}});
     ackRx=makeReceiver({guided:true,discovery:fast,fullOfdm:fast,ignoreSound:()=>tx.isPlaying(),onRepair:async frame=>{await new Promise(r=>setTimeout(r,1100));if(!ended&&!closed&&absoluteTimer)await tx.repair(frame);},onPacket:ackBytes=>{
       if(ended||closed||arrived)return;
-      try{const p=decodePacket(ackBytes);if(p.type!==PKT.ACK||toHex(p.txid)!==txidHex){diag('receipt',{role:'send',matched:false});return;}diag('receipt',{role:'send',matched:true,result:'signal'});
-        arrived=true;record('signal');
+      try{const p=decodePacket(ackBytes);if(![PKT.ACK,PKT.PENDING_ACK].includes(p.type)||toHex(p.txid)!==txidHex){diag('receipt',{role:'send',matched:false});return;}diag('receipt',{role:'send',matched:true,result:'signal'});
+        arrived=true;record(p.type===PKT.PENDING_ACK?'pending-signal':'signal');
       }catch{}
     }});
     const start=async(extended=false)=>{
@@ -422,6 +422,7 @@ export function receiveTab(ctx, refresh, cleanup) {
     let mine = 0;
     for (const o of r.outputs || []) if (wallet.isMine(toHex(o.addr))) mine += o.value;
     if (mine && (r.status === 'aceita' || r.status === 'duplicada' || r.status === 'confirmada')) { success(mine, r.txidHex,origin==='som',profile==='ofdm-full'); return; }
+    if(mine&&r.status==='pendente'&&chain.store.savePending){success(mine,r.txidHex,origin==='som',profile==='ofdm-full',true);return;}
     const why = {
       aceita: 'pagamento válido, mas não é para esta carteira',
       pendente: 'Aguardando validação da rede. O valor ainda não está disponível.',
@@ -512,19 +513,19 @@ export function receiveTab(ctx, refresh, cleanup) {
   };
 
   // sucesso: o valor, a prova, a confirmação ao vivo — e o "recebido" pela luz para quem pagou
-  const success=(value,txidHex,automatic=false,fast=false)=>{
+  const success=(value,txidHex,automatic=false,fast=false,pending=false)=>{
     if(closed||done)return;root.dataset.keepTransfer='true';done=true;stopAll();
     stage=conversationStage(root);
-    const finish=receipt=>{if(closed)return;diag('receipt',{role:'receive',result:receipt});ackTx?.destroy();ackTx=null;ctx.transferRecord={txid:txidHex,value,kind:'recebido',receipt};go('transacao');};
+    const finish=receipt=>{if(closed)return;diag('receipt',{role:'receive',result:receipt});ackTx?.destroy();ackTx=null;ctx.transferRecord={txid:txidHex,value,kind:'recebido',receipt:pending?'pending-local':receipt};go('transacao');};
     if(!automatic){finish('local');return;}
     const wave=outgoingSignal(),signal=wave.el;
-    stage.mount(signal);stage.show('ack','Pagamento recebido','Enviando resposta',signal);
+    stage.mount(signal);stage.show('ack',pending?'Recebido para validação':'Pagamento recebido','Enviando resposta',signal);
     // Exactly one receipt. No microphone, repeating announcement or interactive retry here.
     let player=null,cancelled=false;
     const timer=setTimeout(()=>{if(!closed&&!cancelled)finish('local');},10000);
     cleanup.add(()=>{cancelled=true;clearTimeout(timer);player?.stop();wave.stop();});
     void (async()=>{try{await new Promise(r=>setTimeout(r,1000));if(closed||cancelled)return;
-      player=await playPacket(encodeAck(fromHexStr(txidHex)),fast?'ofdm-full':'rapido',{volume:.8,onWave:(pcm,sr)=>{if(!closed&&!cancelled)wave.feed(pcm,sr);}});
+      player=await playPacket(encodeAck(fromHexStr(txidHex),pending),fast?'ofdm-full':'rapido',{volume:.8,onWave:(pcm,sr)=>{if(!closed&&!cancelled)wave.feed(pcm,sr);}});
       if(closed||cancelled){player.stop();return;}
       const ok=await player.done;if(!closed&&!cancelled){clearTimeout(timer);finish(ok?'sent':'local');}
     }catch{if(!closed&&!cancelled){clearTimeout(timer);finish('local');}}})();
