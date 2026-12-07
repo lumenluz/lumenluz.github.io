@@ -3,6 +3,10 @@ import {chromium} from 'playwright';
 import {createServer} from 'node:http';
 import {readFile,mkdir} from 'node:fs/promises';
 import {resolve,extname} from 'node:path';
+import {Chain} from '../src/core/chain.js';
+import {radioReply,radioRequest} from '../src/transport/radio.js';
+import {decodePacket} from '../src/core/packets.js';
+import {packetArchive} from '../src/transport/archive.js';
 const dist=resolve('dist'),out=resolve('qa-universe');await mkdir(out,{recursive:true});
 const server=createServer(async(req,res)=>{try{
   const path=new URL(req.url,'http://localhost').pathname;
@@ -174,7 +178,7 @@ try{
   for(const [tile,selector] of [['Transferir','.product-send'],['Receber','.product-receive'],['Scan · cadeia e confirmações','.screen.chain']]){
    if(tile.startsWith('Scan'))await openCommand(tile);else await p.locator('.universe-dock').getByRole('button',{name:tile,exact:true}).click();
    await p.locator(selector).waitFor();
-   if(tile==='Receber'||tile==='Transferir'){await p.locator('.channel-choice').waitFor();assert.equal(await p.locator('.channel-choice button').count(),4);assert.equal(await p.locator('.channel-choice').innerText(),'');}
+   if(tile==='Receber'||tile==='Transferir'){await p.locator('.channel-choice').waitFor();assert.equal(await p.locator('.channel-choice button').count(),5);assert.equal(await p.locator('.channel-choice').innerText(),'');}
    if(tile.startsWith('Scan')){
     await p.locator('.scan-history>summary').click();
     assert.match(await p.locator('.product-confirmations').innerText(),/Ainda não há transferências/);
@@ -261,8 +265,28 @@ try{
  await mediaCheck('camera-live',()=>window.qaMedia.tracks.some(t=>t.kind==='video'&&t.readyState==='live'));
  await ap.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
  await ap.waitForFunction(()=>window.qaMedia.tracks.every(t=>t.readyState==='ended'));
+ const beforeRadio=await ap.evaluate(()=>window.qaMedia.requests);
+ await ap.locator('.universe-dock').getByRole('button',{name:'Receber',exact:true}).click();
+ await ap.locator('.channel-choice').getByRole('button',{name:'Rádio',exact:true}).click();
+ await ap.getByRole('heading',{name:'Estação de rádio'}).waitFor();
+ assert.equal(await ap.evaluate(()=>window.qaMedia.requests),beforeRadio,'radio needs an explicit listening gesture');
+ await ap.getByText('Sincronização por rádio pendente',{exact:true}).waitFor();
+ await ap.getByRole('button',{name:'Escutar rádio',exact:true}).click();
+ await mediaCheck('radio-listening',()=>document.querySelector('.radio-antenna')?.dataset.signal==='listening'&&window.qaMedia.tracks.some(t=>t.kind==='audio'&&t.readyState==='live'));
+ await ap.getByRole('button',{name:'Parar escuta',exact:true}).click();
+ await ap.waitForFunction(()=>window.qaMedia.tracks.every(t=>t.readyState==='ended'));
+ const station=await new Chain().init();
+ const reply=radioReply(station,decodePacket(radioRequest(station)).hashes).packet;
+ const wav=await packetArchive(reply,{repeat:1});
+ await ap.getByText('Importar pacote ou gravação',{exact:true}).click();
+ const [radioFile]=await Promise.all([ap.waitForEvent('filechooser'),ap.locator('.radio-station').getByText('.wav · .mp3 · gravação',{exact:true}).click()]);
+ await radioFile.setFiles({name:'estacao.wav',mimeType:'audio/wav',buffer:Buffer.from(await wav.blob.arrayBuffer())});
+ await ap.getByText('Sincronizado com a ponta anunciada · #0',{exact:true}).waitFor();
+ await ap.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
+ await ap.waitForFunction(()=>document.querySelector('.universe-radio')?.dataset.synchronized==='true');
  assert.deepEqual(ae,[]);
  await audio.close();
  console.log('✓ Browser media: decoded stable QR, legacy audio, and microphone and camera release.');
+ console.log('✓ Radio: explicit capture and release, WAV decoding, verified local tip and antenna on the home screen.');
  console.log('✓ Compiled app: fresh wallet, PIN, real local genesis, full viewport at four sizes, deep zoom, return to wallet, offline navigation');
 }finally{clearTimeout(deadline);await browser.close();await new Promise(r=>server.close(r));}

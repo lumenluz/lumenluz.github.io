@@ -4,6 +4,7 @@ import {ofdmEnabled,fullOfdmEnabled,OFDM_FRAME_BYTES} from '../transport/ofdm-di
 import {acousticPayment,handlePacket,paymentFunding,paymentEnvelope,paymentLocator} from '../transport/delivery.js';
 import {createReceiptKey,signReceipt,verifyReceipt} from '../transport/payment-session.js';
 import {materialIcon} from './material-icon.js';
+import {radioStation} from './radio-station.js';
 // LUMEN v0.2 — as cinco telas sobre a Cadeia de Luz. Pouca palavra, dado preciso.
 import { h, svgIcon, toast, copyText, downloadBlob, pickFile, fmtTime, fmtDuration } from './dom.js';
 import { makeTransmitter, makeReceiver } from './channels.js';
@@ -243,10 +244,14 @@ function directAudio(){return new URLSearchParams(location.search).get('flow')==
 function directFull(){return directAudio()&&fullOfdmEnabled();}
 const audioGuard = () => new Promise(resolve => setTimeout(resolve, 500));
 function channelChoice(onChoose){
- const options=[['mic','Som','sound'],['cam','QR','light'],['file','Gravação','file'],['text','Texto','text']];
- return h('div',{class:'channel-choice',role:'group','aria-label':'Meios de conexão'},...options.map(([mode,label,icon])=>h('button',{class:'material-command channel-choice-symbol',type:'button',title:label,'aria-label':label,'data-channel':mode,onclick:()=>onChoose(mode)},materialIcon(icon,42))));
+ const options=[['mic','Som','sound'],['cam','QR','light'],['file','Gravação','file'],['text','Texto','text'],['radio','Rádio','radio']];
+ return h('div',{class:'channel-choice',role:'group','aria-label':'Meios de conexão'},...options.map(([mode,label,icon])=>h('button',{class:'material-command channel-choice-symbol',type:'button',title:label,'aria-label':label,'data-channel':mode,onclick:()=>mode==='radio'?go('radio'):onChoose(mode)},materialIcon(icon,42))));
 }
 function changeChannel(onChoose){return h('button',{class:'material-command channel-shortcut',title:'Trocar meio de conexão','aria-label':'Trocar meio de conexão',onclick:onChoose},svgIcon('chain',26));}
+
+export function radioTab(ctx, refresh, cleanup) {
+  return radioStation(ctx, cleanup, { fee: FEE, authorize: title => askPin(ctx.wallet, title, cleanup) });
+}
 
 export function sendTab(ctx, refresh, cleanup) {
   const { chain, wallet } = ctx;

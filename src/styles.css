@@ -895,3 +895,22 @@ body.single-return .top .net{font-size:10px}
 
 /* Outbound PCM shares the receiver's quiet spectrum language. */
 .product-shell .emission-panel,.emission-panel{position:relative;width:100%;max-width:390px;display:grid;place-items:center;background:transparent;border:0;border-radius:0;box-shadow:none;animation:none;height:clamp(132px,26vh,224px);overflow:hidden}.emission-panel .emission-wave{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.emission-panel .emission-glyph,.emission-panel .emit{position:relative;z-index:1}.product-shell .emission-panel .emit{width:94px;height:94px}.product-shell .emission-panel .emit-core{width:66px;height:66px}.emission-glyph{display:grid;place-items:center;width:76px;height:76px;border-radius:50%;background:radial-gradient(circle at 35% 25%,#4b4b42,#161a1c 78%);box-shadow:inset 0 1px #c6bfa43b,0 5px 20px #0005}.conversation-flow[data-phase=choice] .tx-sound .emit{pointer-events:none;opacity:.45}
+
+.universe-tools .universe-radio{position:relative;width:48px;height:48px;min-height:44px;padding:7px;border-radius:17px;background:linear-gradient(145deg,#333638e8,#181b1fe8)}
+.universe-radio::after{content:'';position:absolute;top:7px;right:7px;width:6px;height:6px;border-radius:50%;background:#ceaa60}
+.universe-radio[data-synchronized=true]::after{background:#83c6a3}
+.radio-station{padding:16px 12px 32px;min-width:0}
+.radio-status{display:flex;align-items:center;gap:14px;padding:14px;border:1px solid #b6aa8629;border-radius:14px;background:#191c20c9}
+.radio-status [role=status]{margin:0;line-height:1.4}
+.radio-antenna{display:grid;place-items:center;flex:0 0 44px;height:44px;color:#ceaa60}
+.radio-antenna[data-signal=signal],.radio-antenna[data-signal=decoded],.radio-antenna[data-signal=transmitting]{color:#83c6a3}
+.radio-sync{font-size:12px;color:#ceaa60}
+.radio-status[data-synchronized=true] .radio-sync{color:#83c6a3}
+.radio-station .radio-actions,.radio-outgoing:not([hidden]){display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.radio-outgoing .tx{flex-basis:100%;min-width:0}
+.radio-station .scan-option[open]{display:grid;gap:12px}
+.radio-station .code,.radio-station .amount{max-width:100%}
+.radio-station .amount{width:10ch}
+.radio-station .link{min-height:44px}
+@media(max-width:359px){.universe-tools .universe-radio{width:44px;height:44px}}
+@media(max-height:480px) and (orientation:landscape){.channel-choice{grid-template-columns:repeat(5,minmax(52px,80px))}}
