@@ -141,7 +141,7 @@ export function drawNoteSeal(canvas, idHex, size = 96) {
 export class Spectrum {
   constructor(canvas){
     this.canvas=canvas;this.g=canvas.getContext('2d');this.levels=new Float32Array(NUM_TONES);this.smooth=new Float32Array(NUM_TONES);
-    this.sr=48000;this.last=0;this.lastSignal=0;this.dead=false;this._raf=requestAnimationFrame(t=>this._draw(t));
+    this.sr=48000;this.last=0;this.lastSignal=0;this.dead=false;this._raf=0;
   }
   feed(mag,rms,frac,best){
     if(!mag?.length)return;this.lastSignal=performance.now();
@@ -152,16 +152,20 @@ export class Spectrum {
       const db=10*Math.log10(m/ref+1e-12);
       this.levels[k]=Math.max(0,Math.min(1,(db+75)/70));
     }
+    if(this.levels.some(level=>level>=.015))this.redraw();
   }
+  redraw(){if(!this.dead&&!document.hidden&&!this._raf)this._raf=requestAnimationFrame(t=>this._draw(t));}
   _draw(t){
-    if(this.dead)return;this._raf=requestAnimationFrame(v=>this._draw(v));
-    if(document.hidden||!this.g||t-this.last<1000/30)return;this.last=t;
+    this._raf=0;
+    if(this.dead||document.hidden||!this.g)return;
+    if(t-this.last<50){this.redraw();return;}this.last=t;
     const c=this.canvas,w=c.clientWidth,h=c.clientHeight;if(w<2||h<2)return;
     const d=Math.min(DPR(),1.5,Math.sqrt(250000/(w*h))),bw=Math.round(w*d),bh=Math.round(h*d);
     if(c.width!==bw||c.height!==bh){c.width=bw;c.height=bh;}
     const g=this.g;g.setTransform(bw/w,0,0,bh/h,0,0);g.clearRect(0,0,w,h);
     let energy=0;for(let k=0;k<NUM_TONES;k++){const v=t-this.lastSignal>350?0:this.levels[k];this.smooth[k]+=(v-this.smooth[k])*.28;energy=Math.max(energy,this.smooth[k]);}
     if(energy<.015)return;
+    this.redraw();
     const cy=h*.5,span=w*.92,left=(w-span)/2,dx=span/(NUM_TONES-1);
     for(let layer=3;layer>=0;layer--){
       const amp=h*(.12+layer*.065),gr=g.createLinearGradient(0,cy-amp,0,cy+amp);
@@ -193,7 +197,7 @@ export function emissionWave(){
       const mag=Math.max(0,a*a+b*b-coeff[k]*a*b),db=10*Math.log10(mag/(ref*ref)+1e-12);
       spectrum.levels[k]=rms<.0001?0:Math.max(0,Math.min(1,(db+75)/70));
     }
-    spectrum.lastSignal=performance.now();canvas.dataset.emitting=String(rms>.0001);
+    spectrum.lastSignal=performance.now();if(rms>.0001)spectrum.redraw();canvas.dataset.emitting=String(rms>.0001);
   };
   return {canvas,feed,stop};
 }

@@ -38,3 +38,21 @@ jobs:
           name: lumen-universo-ao-vivo
           path: dist/
           retention-days: 14
+  browser-compatibility:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [firefox, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm run build
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps ${{ matrix.engine }}
+      - run: node tests/startup-browser.mjs
+        env:
+          LUMEN_STARTUP_BROWSERS: ${{ matrix.engine }}

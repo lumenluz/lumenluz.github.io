@@ -3,7 +3,19 @@ import { modulate, AutoDemodulator, Demodulator } from './modem.js';
 import {diag,packetKind,errorKind} from './diagnostics.js';
 import {ofdmSupported,encodeOfdmDiscovery,createOfdmDiscoveryDecoder} from './ofdm-discovery.js';
 
-let sharedCtx = null;
+let sharedCtx = null, audioUsers = 0, audioIdleTimer;
+export function retainAudio() {
+  clearTimeout(audioIdleTimer);
+  audioUsers++;
+  return () => {
+    if (--audioUsers !== 0) return;
+    audioIdleTimer = setTimeout(() => {
+      if (audioUsers) return;
+      if (sharedCtx?.state === 'running') sharedCtx.suspend().catch(() => {});
+      try { if (navigator.audioSession) navigator.audioSession.type = 'auto'; } catch { /* unsupported */ }
+    }, 1500);
+  };
+}
 // Safari/iOS can change audio routing when the microphone opens. This is a hint, not a guarantee.
 function duplexSession(){try{if(navigator.audioSession)navigator.audioSession.type='play-and-record';}catch{/* unsupported */}}
 function audioContext() {
@@ -19,9 +31,11 @@ async function runningContext(ctx, timeout = 4000) {
     if(ctx.state!=='running')throw new Error('Áudio interrompido. Toque em Ativar som.');
   } finally { clearTimeout(timer); }
 }
-export function unlockSound() {
-  try { duplexSession();return runningContext(audioContext()).then(()=>true,()=>false); }
-  catch { return Promise.resolve(false); }
+export async function unlockSound() {
+  const release = retainAudio();
+  try { duplexSession();await runningContext(audioContext());return true; }
+  catch { return false; }
+  finally { release(); }
 }
 export function microphoneError(e) {
   if (!globalThis.isSecureContext || !navigator.mediaDevices?.getUserMedia) return 'Microfone indisponível neste arquivo/navegador. Abra o LUMEN em HTTPS no Chrome ou Safari.';
@@ -34,7 +48,17 @@ export function microphoneError(e) {
 }
 
 /** Toca um pacote no alto-falante. Retorna { done: Promise, stop(), seconds }. */
-export async function playPacket(bytes, profileId, { volume = 0.7, repeat = 1, onProgress, onWave, strictOfdm = false } = {}) {
+export async function playPacket(bytes, profileId, options = {}) {
+  const release = retainAudio();
+  try {
+    const player = await startPacket(bytes, profileId, options);
+    player.done = player.done.finally(release);
+    return player;
+  } catch (error) { release(); throw error; }
+}
+
+async function startPacket(bytes, profileId, { volume = 0.7, repeat = 1, onProgress, onWave, strictOfdm = false }) {
+  if (strictOfdm && !['ofdm', 'ofdm-full'].includes(profileId)) throw Error('Perfil de som incompatível');
   const ctx = audioContext();
   await runningContext(ctx);
   let samples,actual=profileId;
@@ -140,8 +164,9 @@ export class MicReceiver {
     // AudioContext setup must not prevent the permission prompt.
     duplexSession();
     const request=navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1}});
+    this.releaseAudio=retainAudio();
     let ctx, woke;
-    try {ctx=audioContext();woke=runningContext(ctx);woke.catch(()=>{});}catch(e){request.then(s=>s.getTracks().forEach(t=>t.stop()),()=>{});throw e;}
+    try {ctx=audioContext();woke=runningContext(ctx);woke.catch(()=>{});}catch(e){this.stop();request.then(s=>s.getTracks().forEach(t=>t.stop()),()=>{});throw e;}
     let stream;
     const check = () => { if (token !== this.generation) throw new Error('Escuta cancelada'); };
     try {
@@ -152,9 +177,19 @@ export class MicReceiver {
       await runningContext(ctx);
       check();
       this.source = ctx.createMediaStreamSource(stream);
-      const newDemod=()=>{const d=profileId==='auto'?new AutoDemodulator(ctx.sampleRate,this.h):new Demodulator(ctx.sampleRate,profileId,this.h);if(this.sensitivity)d.setSensitivity(this.sensitivity);return d;};
+      const newDemod=()=>{if(this.h.strictOfdm)return null;const d=profileId==='auto'?new AutoDemodulator(ctx.sampleRate,this.h):new Demodulator(ctx.sampleRate,profileId,this.h);if(this.sensitivity)d.setSensitivity(this.sensitivity);return d;};
       this.demod=newDemod();
-      const resetOfdm=()=>{this.ofdm?.destroy();this.ofdm=null;if(this.h.discovery){if(ofdmSupported(ctx.sampleRate)){try{this.ofdm=createOfdmDiscoveryDecoder(ctx.sampleRate,this.h.onPacket,{full:this.h.fullOfdm===true});diag('decoder',{state:'ready',codec:this.h.fullOfdm?'ofdm-full':'ofdm',sampleRate:ctx.sampleRate});}catch{diag('decoder',{state:'failed',reason:'decoder',sampleRate:ctx.sampleRate});}}else diag('decoder',{state:'unsupported',sampleRate:ctx.sampleRate});}};resetOfdm();
+      const resetOfdm=()=>{
+        this.ofdm?.destroy(); this.ofdm=null;
+        if (this.h.discovery && ofdmSupported(ctx.sampleRate)) {
+          try {
+            this.ofdm=createOfdmDiscoveryDecoder(ctx.sampleRate,this.h.onPacket,{full:this.h.fullOfdm===true,onlyFull:this.h.strictOfdm===true});
+            diag('decoder',{state:'ready',codec:this.h.fullOfdm?'ofdm-full':'ofdm',sampleRate:ctx.sampleRate});
+          } catch { diag('decoder',{state:'failed',reason:'decoder',sampleRate:ctx.sampleRate}); }
+        }
+      };
+      resetOfdm();
+      if (this.h.strictOfdm && !this.ofdm) throw Error('Som indisponível neste aparelho. Tente por QR.');
       const raw=stream.getAudioTracks()[0]?.getSettings?.()||{};
       const settings={echoCancellation:raw.echoCancellation,noiseSuppression:raw.noiseSuppression,autoGainControl:raw.autoGainControl,channelCount:raw.channelCount};
       let total=0,lastReport=0,lastLog=-Infinity,energy=0,count=0,paused=false,first;
@@ -165,7 +200,12 @@ export class MicReceiver {
         if(total-lastReport>=ctx.sampleRate/4){const rms=Math.sqrt(energy/Math.max(1,count));this.h.onCapture?.({samples:total,sampleRate:ctx.sampleRate,rms,settings});if(total-lastLog>=ctx.sampleRate*3){lastLog=total;diag('capture',{samples:total,sampleRate:ctx.sampleRate,rms,...settings});}lastReport=total;energy=count=0;}
         if(this.h.suspendDecoding?.()){if(!paused)diag('decoder',{state:'paused'});paused=true;return;}
         if(paused){paused=false;diag('decoder',{state:'resumed'});this.demod=newDemod();resetOfdm();}
-        this.demod.push(samples);try{this.ofdm?.push(samples);}catch{diag('decoder',{state:'failed',reason:'decoder'});this.ofdm?.destroy();this.ofdm=null;}
+        this.demod?.push(samples);
+        try { this.ofdm?.push(samples); }
+        catch {
+          diag('decoder',{state:'failed',reason:'decoder'});this.ofdm?.destroy();this.ofdm=null;
+          if(this.h.strictOfdm){this.stop();this.h.onFatal?.('Som interrompido. Tente novamente.');}
+        }
       };
       try {
         if (!ctx.audioWorklet) throw new Error('sem AudioWorklet');
@@ -200,6 +240,7 @@ export class MicReceiver {
     if (this.node && 'onaudioprocess' in this.node) this.node.onaudioprocess = null;
     for (const n of [this.source, this.node, this.mute]) { try { n?.disconnect(); } catch { /* ok */ } }
     this.stream?.getTracks().forEach(t => t.stop());
+    this.releaseAudio?.();this.releaseAudio=null;
     this.stream = this.source = this.node = this.mute = this.demod = null;
   }
 }

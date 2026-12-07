@@ -45,6 +45,13 @@ try {
   for (const channel of ['QR', 'Texto', 'Gravação', 'Rádio']) {
     const ctx = await browser.newContext({ viewport: { width: 320, height: 568 }, permissions: ['camera'], serviceWorkers: 'block' });
     try {
+      await ctx.addInitScript(() => {
+        const NativeWorker = window.Worker;
+        window.qaWorkers = 0;
+        window.Worker = class extends NativeWorker {
+          constructor(...args) { super(...args); window.qaWorkers++; }
+        };
+      });
       const p = await ctx.newPage();
       const errors = [];
       p.on('pageerror', error => errors.push(error.message));
@@ -128,6 +135,10 @@ try {
       if (channel === 'QR') await p.waitForFunction(() => window.qaCamera?.readyState === 'ended');
       await p.getByRole('button',{name:'Voltar ao saldo'}).click();
       await p.locator('.universe-live').waitFor();
+      if (channel === 'Texto') {
+        await p.waitForTimeout(4500);
+        assert.equal(await p.evaluate(() => window.qaWorkers), 0, 'um pagamento recebido jamais inicia mineração automática');
+      }
       assert.deepEqual(errors, []);
       console.log(`✓ ${channel} chegou ao mesmo comprovante com valor exato e detalhes sob demanda.`);
     } finally { await ctx.close(); }

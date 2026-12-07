@@ -8,7 +8,7 @@
 
 ## Fluxo e garantias
 
-O remetente solicita conexão. O destinatário escuta até a solicitação e responde com o endereço, um localizador reduzido e uma chave efêmera de recibo. Após valor e PIN, o remetente transmite a transação assinada e eventuais dependências não confirmadas. OFDM é preferido, com tentativas limitadas e alternativa FSK. QR, texto e WAV mantêm a opção de transferir a prova de blocos. O endereço cabe em um QR estático. A escuta encerra no resultado ou no cancelamento. Uma tentativa curta sem recibo provoca um reenvio automático da mesma transação em quadros menores, que podem ser recuperados seletivamente.
+O remetente solicita conexão. O destinatário escuta até a solicitação e responde com o endereço, um localizador reduzido e uma chave efêmera de recibo. Após valor e PIN, o remetente transmite a transação assinada e eventuais dependências não confirmadas. A descoberta, os fragmentos, a recuperação e os recibos da opção **Som** usam a mesma versão do OFDM. Um pagamento acima do orçamento de som abre a entrega por QR com a mesma transação assinada. Modos antigos exigem `lab=transport` com um perfil explícito. A estação de rádio e a opção **Gravação** usam seus formatos próprios. A escuta encerra no resultado ou no cancelamento. Uma tentativa curta sem recibo provoca um reenvio automático da mesma transação em quadros menores, que podem ser recuperados seletivamente.
 
 | Estado | Evidência |
 | --- | --- |
@@ -31,6 +31,9 @@ Na sessão rápida, o recibo usa Schnorr BIP-340 com separação de domínio e v
 - Wi-Fi local permite estudar WebRTC DataChannels com sinalização por QR ou por um serviço local, sem internet. LoRa e redes mesh exigem rádios e interfaces externas, pacotes pequenos, segmentação e retransmissão tolerante a atraso. Em uma ponte de rádio ou satélite, o nó pode guardar e repassar pacotes assinados, e o destinatário valida quando reunir a prova necessária. O hardware, a capacidade do meio e uma política clara para agendamento e cancelamento precisam ser ensaiados antes de vincular o transporte à carteira. [RTCDataChannel](https://www.w3.org/TR/webrtc/#rtcdatachannel) · [Meshtastic](https://github.com/meshtastic/firmware)
 
 ## Validação
+
+- `LUMEN_QA_CODEC_CASES=1000000 node tests/quick-transport-lab.mjs` verificou um milhão de pares de quadros digitais, intactos e com alteração de um bit. O ensaio mede a integridade do formato, antes do áudio e da validação de pagamentos.
+- `node tests/ofdm-discovery-browser-codec.mjs` verificou 256 reproduções digitais dos quatro quadros da sessão rápida. Os testes combinam 44,1 e 48 kHz na emissão e recepção, sinal limpo, volume baixo e dois modelos de ruído e eco. O decodificador padrão recusa a descoberta antiga. Microfones, caixas de som e propagação física ainda precisam de bancada.
 
 O job `offline-payment` usa a interface compilada, duas carteiras independentes, rede desativada e PCM por canais virtuais de microfone. Cobre pagamento com origem compartilhada, pagamento pendente com reabertura do PWA, reconciliação por dados importados, interrupção e reenvio. O intervalo de ponta a ponta no teste soma descoberta e autorização até registro, descontando o tempo de digitação humana. Os contadores de CPU e heap são do renderizador Chromium. Ensaios de latência, aquecimento e confiabilidade com dois aparelhos físicos em modo avião seguem como condição de liberação para campo.
 

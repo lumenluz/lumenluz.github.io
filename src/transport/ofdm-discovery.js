@@ -5,8 +5,14 @@ import {decodePacket,PKT} from '../core/packets.js';
 import {isFragmentFrame} from './fragments.js';
 const modules=new Map(),HEADER=5,MAX=128,MODE=16;
 export const OFDM_FRAME_BYTES = 420;
-export function ofdmEnabled(){try{return new URLSearchParams(location.search).get('codec')!=='fsk';}catch{return false;}}
-export function fullOfdmEnabled(){try{return new URLSearchParams(location.search).get('codec')==='ofdm-full';}catch{return false;}}
+export function transportLab(search = globalThis.location?.search ?? '') {
+ const query = new URLSearchParams(search);
+ const codec = query.get('codec');
+ return query.get('lab') === 'transport' && ['fsk','ofdm','ofdm-full'].includes(codec)
+   ? { codec, direct: query.get('flow') === 'direct' } : null;
+}
+export function ofdmEnabled(){return transportLab()?.codec !== 'fsk';}
+export function fullOfdmEnabled(){return transportLab()?.codec === 'ofdm-full';}
 export function ofdmSupported(rate){return (rate===44100||rate===48000)&&typeof WebAssembly!=='undefined'&&!!globalThis.LUMEN_OFDM_WASM?.['encoder-'+rate]&&!!globalThis.LUMEN_OFDM_WASM?.['decoder-'+rate];}
 function instance(kind,rate){
  if(!ofdmSupported(rate))throw Error('Frequência OFDM indisponível');
@@ -46,14 +52,14 @@ export function encodeOfdmDiscovery(bytes,rate,volume=.85,full=false){
  for(let i=0;i<samples.length;i++)samples[i]*=Math.max(0,Math.min(1,volume));
  return samples;
 }
-export function createOfdmDiscoveryDecoder(rate,onPacket,{full=false}={}){
+export function createOfdmDiscoveryDecoder(rate,onPacket,{full=false,onlyFull=false}={}){
  let w=instance('decoder',rate);let block=new Float32Array(w.memory.buffer,w.samples.value,1024);
  return {push(samples){
   if(!w)return;
   for(let pos=0;w&&pos<samples.length;pos+=1024){
    const part=samples.subarray(pos,pos+1024);block.set(part);let off=0;
    while(w&&off<part.length){const n=w.feed(off,part.length-off);if(n<=0||n>part.length-off)throw Error('Decodificação OFDM inválida');off+=n;
-    if(w.events()&(1<<11)){const len=w.payload_length();if(len<0||len>8192)continue;const raw=new Uint8Array(w.memory.buffer,w.payload.value,len);const b=unwrapDiscovery(raw);if(b)onPacket(b,'ofdm');else if(full){const v=unwrapFull(raw);if(v)onPacket(v,'ofdm-full');}}
+    if(w.events()&(1<<11)){const len=w.payload_length();if(len<0||len>8192)continue;const raw=new Uint8Array(w.memory.buffer,w.payload.value,len);const b=onlyFull?null:unwrapDiscovery(raw);if(b)onPacket(b,'ofdm');else if(full){const v=unwrapFull(raw);if(v)onPacket(v,'ofdm-full');}}
    }
   }
  },destroy(){w=null;block=null;}};

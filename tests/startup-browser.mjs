@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { chromium, firefox, webkit } from 'playwright';
+import { chromium, firefox, webkit, devices } from 'playwright';
 import { Chain } from '../src/core/chain.js';
 import { KeyWallet, memoryKeyStore } from '../src/core/keys.js';
 
@@ -156,6 +156,57 @@ async function cachedPublicFiles(browser) {
   } finally { await ctx.close(); }
 }
 
+async function stalledStorage(browser) {
+  const ctx = await browser.newContext();
+  try {
+    const page = await ctx.newPage();
+    await page.clock.install();
+    await page.addInitScript(() => {
+      if (sessionStorage.getItem('qa.stalled')) return;
+      sessionStorage.setItem('qa.stalled', '1');
+      const open = indexedDB.open.bind(indexedDB);
+      indexedDB.open = (name, ...args) => name === 'lumen-teste-1' ? {} : open(name, ...args);
+    });
+    await page.goto(url);
+    await page.getByText('Abrindo o LUMEN…', { exact: true }).waitFor();
+    await page.clock.fastForward(13_000);
+    await page.getByText('A abertura dos dados locais está demorando.', { exact: true }).waitFor();
+    assert.equal(await page.locator('.universe-live').count(), 0);
+    await page.getByRole('button', { name: 'Tentar novamente', exact: true }).click();
+    await page.getByRole('button', { name: 'acender', exact: true }).waitFor();
+  } finally { await ctx.close(); }
+}
+
+async function sameJourney(browser, profile) {
+  const { defaultBrowserType, ...device } = devices[profile];
+  const reference = await readFile(new URL('../dist/index.html', import.meta.url), 'utf8');
+  const build = /<meta name="lumen-build" content="([a-f0-9]+)"/.exec(reference)[1];
+  const ctx = await browser.newContext(device);
+  try {
+    const page = await ctx.newPage();
+    await page.goto(url);
+    assert.equal(await page.locator('meta[name=lumen-build]').getAttribute('content'), build);
+    await page.getByRole('button', { name: 'acender', exact: true }).click();
+    for (const label of ['crie uma senha de 6 números', 'repita a senha']) {
+      await page.getByText(label, { exact: true }).waitFor();
+      for (const digit of '123456') await page.getByRole('button', { name: digit, exact: true }).click();
+    }
+    const rail = page.getByRole('navigation', { name: 'Controles do Universo' });
+    await rail.waitFor();
+    assert.deepEqual(await rail.locator('.material-command').evaluateAll(items => items.map(el => el.getAttribute('aria-label'))),
+      ['Carteira', 'Internet do LUMEN', 'Operações', 'Estação de rádio', 'Mineração']);
+    for (const [label, selector] of [['Transferir', '.product-send'], ['Receber', '.product-receive']]) {
+      await page.getByRole('button', { name: label, exact: true }).click();
+      const choices = page.locator(`${selector} .channel-choice button`);
+      await choices.first().waitFor();
+      assert.deepEqual(await choices.evaluateAll(items => items.map(el => el.getAttribute('aria-label'))), ['Som', 'QR', 'Gravação', 'Texto', 'Rádio']);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+      await page.getByRole('button', { name: 'Voltar ao universo', exact: true }).click();
+    }
+    console.log(`✓ Mesma versão ${build} e mesma navegação em ${profile}.`);
+  } finally { await ctx.close(); }
+}
+
 try {
   const engines = { chromium, firefox, webkit };
   for (const name of (process.env.LUMEN_STARTUP_BROWSERS || 'chromium').split(',')) {
@@ -164,6 +215,9 @@ try {
       for (const version of [1, 2]) await migrate(browser, version);
       await retryStorage(browser);
       await cachedPublicFiles(browser);
+      await stalledStorage(browser);
+      const profiles = { chromium: ['Desktop Chrome', 'Pixel 7'], firefox: ['Desktop Firefox'], webkit: ['iPhone 13'] };
+      for (const profile of profiles[name]) await sameJourney(browser, profile);
       console.log(`✓ ${name} abriu carteiras antigas, recuperou falha de armazenamento e exigiu PIN na PWA offline.`);
     } finally { await browser.close(); }
   }
