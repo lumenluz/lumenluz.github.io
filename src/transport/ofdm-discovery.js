@@ -4,6 +4,7 @@ import {readLink} from './link.js';
 import {decodePacket,PKT} from '../core/packets.js';
 import {isFragmentFrame} from './fragments.js';
 const modules=new Map(),HEADER=5,MAX=128,MODE=16;
+export const OFDM_FRAME_BYTES = 420;
 export function ofdmEnabled(){try{return new URLSearchParams(location.search).get('codec')!=='fsk';}catch{return false;}}
 export function fullOfdmEnabled(){try{return new URLSearchParams(location.search).get('codec')==='ofdm-full';}catch{return false;}}
 export function ofdmSupported(rate){return (rate===44100||rate===48000)&&typeof WebAssembly!=='undefined'&&!!globalThis.LUMEN_OFDM_WASM?.['encoder-'+rate]&&!!globalThis.LUMEN_OFDM_WASM?.['decoder-'+rate];}
@@ -25,12 +26,12 @@ export function unwrapDiscovery(b){
  try{return readLink(body)?body:null;}catch{return null;}
 }
 function validFull(b){
- if(!(b instanceof Uint8Array)||b.length<4||b.length>420)return false;
+ if(!(b instanceof Uint8Array)||b.length<4||b.length>OFDM_FRAME_BYTES)return false;
  try{if(readLink(b))return true;if(isFragmentFrame(b))return b.length>=41&&b[2]===1&&(b[3]===1||b[3]===2);
- const p=decodePacket(b);return [PKT.PAYMENT,PKT.TX,PKT.ACK].includes(p.type)||(p.type===PKT.RECEIVE&&p.addrs.length===1&&p.locator.length>=1&&p.locator.length<=11);}catch{return false;}
+ const p=decodePacket(b);return [PKT.PAYMENT,PKT.TX,PKT.ACK,PKT.PENDING_ACK,PKT.SESSION_HELLO,PKT.SESSION_OFFER,PKT.SESSION_ACK].includes(p.type)||(p.type===PKT.RECEIVE&&p.addrs.length===1&&p.locator.length>=1&&p.locator.length<=11);}catch{return false;}
 }
 export function wrapFull(b){if(!validFull(b))throw Error('Quadro OFDM inválido');return concatBytes(Uint8Array.of(76,79,2),u16be(b.length),b,u32be(crc32(b)));}
-export function unwrapFull(b){if(b.length<9||b[0]!==76||b[1]!==79||b[2]!==2)return null;const n=readU16be(b,3);if(n>420||n+9>b.length)return null;const body=b.slice(5,5+n);return crc32(body)===readU32be(b,5+n)&&validFull(body)?body:null;}
+export function unwrapFull(b){if(b.length<9||b[0]!==76||b[1]!==79||b[2]!==2)return null;const n=readU16be(b,3);if(n>OFDM_FRAME_BYTES||n+9>b.length)return null;const body=b.slice(5,5+n);return crc32(body)===readU32be(b,5+n)&&validFull(body)?body:null;}
 export function encodeOfdmDiscovery(bytes,rate,volume=.85,full=false){
  const w=instance('encoder',rate),data=full?wrapFull(bytes):wrapDiscovery(bytes);
  const chunks=[new Float32Array(Math.round(rate*.25))];

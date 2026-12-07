@@ -9,7 +9,7 @@
 import { toHex, fromHex, toBase64, fromBase64 } from './bytes.js';
 import { generateSeed, seedToPhrase, phraseToSeed, deriveMaster } from './seed.js';
 import { wotsKeygen, wotsSign } from './wots.js';
-import { encodeTx, txidOf, sighash, outKey } from './tx.js';
+import { decodeTx, encodeTx, txidOf, sighash, outKey } from './tx.js';
 
 const EMPTY = () => ({ v: 2, phrase: null, masterHex: null, nextKey: 0, keys: {}, receive: [], sent: [], createdAt: Date.now() });
 
@@ -144,6 +144,10 @@ export class KeyWallet {
   async receiveAddresses(chain, n = 2) {
     const seen = new Set([...chain.utxo.values()].map((u) => u.addrHex));
     for (const m of chain.mempool.values()) for (const o of m.tx.outputs) seen.add(toHex(o.addr));
+    for (const { bytes } of chain.savedPayments.values()) {
+      try { for (const o of decodeTx(bytes).tx.outputs) seen.add(toHex(o.addr)); }
+      catch { /* registro local ilegível */ }
+    }
     const fresh = this.state.receive.filter((h) => !seen.has(h) && !this.state.keys[h]?.used);
     while (fresh.length < n) fresh.push(toHex(await this.newAddress('receber')));
     if (fresh.join() !== this.state.receive.join()) { this.state.receive = fresh; this.save(); }
@@ -220,7 +224,7 @@ export class KeyWallet {
    * Histórico da carteira, lido da cadeia: minerado, recebido e enviado (mais os pendentes).
    * Cada item: { kind, value, fee?, height|null, time, txid, confirmations }
    */
-  history(chain, limit = 60) {
+  history(chain, limit = 60, { includeUnverified = false } = {}) {
     const out = [];
     const classify = (t, height, time) => {
       let inMine = 0, outMine = 0, outOther = 0;
@@ -236,6 +240,16 @@ export class KeyWallet {
       if (inMine) out.push({ ...base, kind: 'enviado', value: outOther, fee: inMine - outMine - outOther });
       else if (outMine) out.push({ ...base, kind: 'recebido', value: outMine });
     };
+    if (includeUnverified) {
+      for (const row of [...chain.savedPayments.values()].reverse()) {
+        if (chain.txLoc.has(row.hex) || chain.mempool.has(row.hex)) continue;
+        let tx;
+        try { ({ tx } = decodeTx(row.bytes)); } catch { continue; }
+        const value = tx.outputs.filter(o => this.isMine(toHex(o.addr))).reduce((sum, o) => sum + o.value, 0);
+        if (value > 0) out.push({ txid: row.hex, value, kind: 'recebido', height: null,
+          validation: chain.pendingTx.has(row.hex) ? 'waiting' : 'rejected' });
+      }
+    }
     for (const m of chain.mempool.values()) classify(m, null, Math.floor(m.t / 1000));
     for (let h = chain.height; h >= 1 && out.length < limit; h--) {
       const e = chain.entryAt(h);

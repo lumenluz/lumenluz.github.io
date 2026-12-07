@@ -45,13 +45,13 @@ function pills(options, value, onChange) {
 
 // ------------------------------------------------------------------ TRANSMISSOR
 
-export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, guided=false, initialProfile, maxRepairs=4, onRequestSound, initialMode='som',fullTransport=false } = {}) {
+export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, guided=false, initialProfile, maxRepairs=4, onRequestSound, initialMode='som',fullTransport=false, soundPacket=packet, fullFrameBytes=360 } = {}) {
   let mode = ['som','luz','texto'].includes(initialMode)?initialMode:'som';
   let profile = PROFILES[initialProfile]?initialProfile:PROFILES[prefs.profile] ? prefs.profile : 'normal';
   let player = null, qr = null, wave=null, epoch=0, playing=false, startSound=null, destroyed=false, transfer=null, repairRounds=0;
-  let fast=fullTransport===true;
-  const segmented=()=>packet.length>360||(!fast&&estimateSeconds(packet.length,profile)>SOUND_MAX_SECONDS);
-  const duration=()=>fast?(segmented()?Math.ceil(packet.length/FRAGMENT_BYTES):1)*4:segmented()?Array.from({length:Math.ceil(packet.length/FRAGMENT_BYTES)},(_,i)=>estimateSeconds(Math.min(FRAGMENT_BYTES,packet.length-i*FRAGMENT_BYTES)+42,profile)+.25).reduce((a,b)=>a+b,0):estimateSeconds(packet.length,profile)+.25;
+  let fast=fullTransport===true, useFragments=false;
+  const segmented=()=>useFragments||soundPacket.length>(fast?fullFrameBytes:360)||(!fast&&estimateSeconds(soundPacket.length,profile)>SOUND_MAX_SECONDS);
+  const duration=()=>fast?(segmented()?Math.ceil(soundPacket.length/FRAGMENT_BYTES):1)*4:segmented()?Array.from({length:Math.ceil(soundPacket.length/FRAGMENT_BYTES)},(_,i)=>estimateSeconds(Math.min(FRAGMENT_BYTES,soundPacket.length-i*FRAGMENT_BYTES)+42,profile)+.25).reduce((a,b)=>a+b,0):estimateSeconds(soundPacket.length,profile)+.25;
   const repair=async frame=>{if(destroyed||playing||!transfer||repairRounds>=maxRepairs)return false;const missing=decodeRepair(frame,transfer);if(!missing?.length)return false;repairRounds++;return startSound(missing);};
   const body = h('div', { class: 'tx-body' });
   const stopAll = () => { epoch++;playing=false;player?.stop();player=null;wave?.stop();qr?.stop();qr=null; };
@@ -60,27 +60,27 @@ export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, g
     const info = h('div', { class: 'meta' });
     const upd = () => {
       const sec=duration();
-      const big=packet.length>MAX_TRANSFER_BYTES;
-      info.textContent=big?'Limite de áudio · use QR ou texto':segmented()?`${Math.ceil(packet.length/FRAGMENT_BYTES)} partes · até ${fmtDuration(sec)}`:fmtDuration(sec);
+      const big=soundPacket.length>MAX_TRANSFER_BYTES;
+      info.textContent=big?'Limite de áudio · use QR ou texto':segmented()?`${Math.ceil(soundPacket.length/FRAGMENT_BYTES)} partes · até ${fmtDuration(sec)}`:fmtDuration(sec);
       info.classList.toggle('warn', big);
     };
     upd();
     const emission=wave=emissionWave();
     const ring = h('button', { class: 'emit', title: 'Tocar','aria-label':'Tocar' }, h('i', { class: 'emit-ring' }), h('i', { class: 'emit-core' }, svgIcon('play', 26)));
-    const mark = () => ring.classList.toggle('off', packet.length>MAX_TRANSFER_BYTES);
+    const mark = () => ring.classList.toggle('off', soundPacket.length>MAX_TRANSFER_BYTES);
     mark();
     startSound=async(indices=null)=>{
       if(destroyed||playing||mode!=='som')return false;
-      if(packet.length>MAX_TRANSFER_BYTES){info.textContent='Limite de áudio · use QR ou texto';info.classList.add('warn');return false;}
+      if(soundPacket.length>MAX_TRANSFER_BYTES){info.textContent='Limite de áudio · use QR ou texto';info.classList.add('warn');return false;}
       if(!indices)repairRounds=0;
       const token=++epoch;playing=true;let result=false;onState?.('sending');
       try{
         const ready=unlockSound();
         info.textContent='Preparando som…';
         if(!await ready){if(token===epoch)info.textContent='Som bloqueado · toque para ativar';return false;}if(token!==epoch)return false;
-        if((segmented()||indices)&&!transfer)transfer=await fragmentPacket(packet);
+        if((segmented()||indices)&&!transfer)transfer=await fragmentPacket(soundPacket);
         if(token!==epoch||destroyed)return false;
-        const frames=transfer?(indices||transfer.frames.map((_,i)=>i)).map(i=>transfer.frames[i]):[packet];
+        const frames=transfer?(indices||transfer.frames.map((_,i)=>i)).map(i=>transfer.frames[i]):[soundPacket];
         ring.classList.add('live');ring.querySelector('.emit-core').replaceChildren(svgIcon('stop',22));
         for(let i=0;i<frames.length;i++){
           if(token!==epoch||destroyed)return false;
@@ -134,7 +134,7 @@ export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, g
     (v) => { mode = v; render();onMode?.(v); });
   const el = h('div', { class: 'tx'+(guided?' guided-channel':'') }, body, guided?h('details',{class:'channel-alternatives'},h('summary',{},'Outros meios'),picker):picker);
   render();
-  return { el, repair, destroy:()=>{destroyed=true;stopAll();}, startSound:()=>mode==='som'&&startSound?startSound():Promise.resolve(false), isPlaying:()=>playing, mode:()=>mode, duration, pause:stopAll, useNative:()=>{fast=false;}, selectQR:()=>{if(!destroyed)picker.querySelector('[aria-label="QR"]')?.click();} };
+  return { el, repair, destroy:()=>{destroyed=true;stopAll();}, startSound:()=>mode==='som'&&startSound?startSound():Promise.resolve(false), isPlaying:()=>playing, mode:()=>mode, duration, pause:stopAll, useNative:()=>{fast=false;}, useFragments:()=>{useFragments=true;}, selectQR:()=>{if(!destroyed)picker.querySelector('[aria-label="QR"]')?.click();} };
 }
 
 // ------------------------------------------------------------------ RECEPTOR

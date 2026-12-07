@@ -1,5 +1,7 @@
 // Local-only, bounded, allowlisted operational metadata. No raw audio, packet bytes,
 // transaction IDs, addresses, secrets, URLs, device IDs, exception text or telemetry.
+import { PKT } from '../core/packets.js';
+
 const KEY='lumen.diagnostic.v1',LIMIT=600;
 const enumFields={
  role:['send','receive'],phase:['channel','discover','manual','amount','prepare','pairing','announce','listen','payment','validate','send','choice','retry','repair','ack'],
@@ -38,5 +40,15 @@ function current(){if(!journal){let store;try{store=globalThis.localStorage;}cat
 export function diag(name,data){try{current().record(name,data);}catch{}}
 export function diagnosticSnapshot(){return current().snapshot();}
 export function clearDiagnostic(){current().clear();}
-export function packetKind(bytes){if(bytes?.[0]!==76)return 'other';if(bytes[1]===68)return 'link';if(bytes[1]===70)return bytes[3]===2?'repair':'fragment';if(bytes[1]===77)return bytes[3]===21?'ack':[16,19,20].includes(bytes[3])?'payment':'other';return 'other';}
+export function packetKind(bytes) {
+  if (bytes?.[0] !== 76) return 'other';
+  if (bytes[1] === 68) return 'link';
+  if (bytes[1] === 70) return bytes[3] === 2 ? 'repair' : 'fragment';
+  if (bytes[1] !== 77) return 'other';
+  const kind = bytes[3];
+  if ([PKT.ACK, PKT.PENDING_ACK, PKT.SESSION_ACK].includes(kind)) return 'ack';
+  if ([PKT.SESSION_HELLO, PKT.SESSION_OFFER].includes(kind)) return 'link';
+  if ([PKT.TX, PKT.PAYMENT, PKT.PAYMENT_PROOF].includes(kind)) return 'payment';
+  return 'other';
+}
 export function errorKind(msg){const x=String(msg||'').toLowerCase();return /crc/.test(x)?'crc':/símbolo/.test(x)?'symbol':/cabeçalho/.test(x)?'header':/sinal perdido/.test(x)?'signal-lost':/autoriz|permission|notallowed/.test(x)?'permission':/amostras/.test(x)?'capture':/indispon|encontrado|suportad/.test(x)?'unavailable':/bloqueado|interrompido/.test(x)?'context':'other';}

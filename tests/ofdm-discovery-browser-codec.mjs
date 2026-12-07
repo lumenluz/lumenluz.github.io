@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import '../src/vendor/ofdm-encoder-44100.js';
 import '../src/vendor/ofdm-decoder-44100.js';
 import '../src/vendor/ofdm-encoder-48000.js';
@@ -10,6 +11,8 @@ import {encodeReceiveCode,encodeAck} from '../src/core/packets.js';
 import {fragmentPacket,FragmentReceiver} from '../src/transport/fragments.js';
 import {wrapFull,unwrapFull} from '../src/transport/ofdm-discovery.js';
 import {bytesEqual} from '../src/core/bytes.js';
+import {decodePacket,encodeSessionHello,encodeSessionOffer,encodeTxPacket} from '../src/core/packets.js';
+import {createReceiptKey,signReceipt,verifyReceipt} from '../src/transport/payment-session.js';
 const pins={44100:{encoder:"f669ef5731c137f3b7c1e69cef87ec34ec33949a",decoder:"5207aa29aa893a4cddf2647b99014569aec25f5d"},48000:{encoder:"e75103a29c315454f6079e7c4554155085e13530",decoder:"80b8df2a1d967320f1bd757c678a2083880163d9"}};
 for(const rate of [44100,48000])for(const kind of ['encoder','decoder']){
  const b=Buffer.from(globalThis.LUMEN_OFDM_WASM[kind+'-'+rate],'base64');
@@ -60,4 +63,32 @@ for(const rate of [44100,48000]){
  const wave=encodeOfdmDiscovery(sparse,rate,.8,true);
  for(let i=0;i<wave.length;i+=1024)rx.push(wave.subarray(i,i+1024));rx.push(new Float32Array(rate));rx.destroy();
  assert.equal(got.length,1);assert.ok(bytesEqual(got[0],sparse));console.log('SPARSE LOCATOR',rate,sparse.length,'bytes',wave.length/rate,'seconds');
+}
+
+globalThis.nobleSchnorr = new Function(`${readFileSync(new URL('../src/vendor/noble-schnorr.js', import.meta.url), 'utf8')}; return nobleSchnorr;`)();
+const session = { ...createReceiptKey(), nonce, address: addr };
+const txid = Uint8Array.from({ length: 32 }, (_, i) => i);
+const receipt = await signReceipt(session, txid, true);
+const parsed = decodePacket(receipt);
+assert.ok(await verifyReceipt(session, parsed));
+assert.ok(!await verifyReceipt(session, { ...parsed, pending: false }));
+assert.ok(!await verifyReceipt(session, { ...parsed, txid: new Uint8Array(32) }));
+assert.ok(!await verifyReceipt({ ...session, address: new Uint8Array(20) }, parsed));
+assert.ok(!await verifyReceipt({ ...session, nonce: new Uint8Array(8) }, parsed));
+assert.ok(!await verifyReceipt({ ...session, ...createReceiptKey() }, parsed));
+const quickFrames = [encodeSessionHello(nonce), encodeSessionOffer(nonce, session.publicKey, addr, locator11.slice(0, 6)),
+  encodeTxPacket(Uint8Array.from({ length: 396 }, (_, i) => (i * 31) % 256)), receipt];
+for (const rate of [44100,48000]) {
+  const decoded = [], rx = createOfdmDiscoveryDecoder(rate, bytes => decoded.push(bytes), { full: true });
+  let airtime = 0;
+  for (const frame of quickFrames) {
+    const wave = encodeOfdmDiscovery(frame, rate, .8, true);
+    airtime += wave.length / rate;
+    for (let i = 0; i < wave.length; i += 1024) rx.push(wave.subarray(i, i + 1024));
+    rx.push(new Float32Array(rate / 2));
+  }
+  rx.destroy();
+  assert.deepEqual(decoded, quickFrames);
+  assert.ok(airtime < 10);
+  console.log('QUICK OFDM', rate, 'Hz', airtime.toFixed(3), 'seconds');
 }

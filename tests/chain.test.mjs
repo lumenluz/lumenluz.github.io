@@ -10,7 +10,7 @@ import { encodeTx, txidOf, sighash, decodeTx } from '../src/core/tx.js';
 import { wotsSign } from '../src/core/wots.js';
 import { encodeLocator, encodeBlocks, encodeTxPacket, encodePayment, encodeReceiveCode, decodePacket } from '../src/core/packets.js';
 import { toHex, fromHex } from '../src/core/bytes.js';
-import { sharedCoinKeys, paymentEnvelope, handlePacket, sharedHeight, paymentFunding, paymentLocator } from '../src/transport/delivery.js';
+import { acousticPayment, sharedCoinKeys, paymentEnvelope, handlePacket, sharedHeight, paymentFunding, paymentLocator } from '../src/transport/delivery.js';
 
 const NET = { ...NETWORKS.teste, powLimitBits: 8, coinbaseMaturity: 3 }; // rápido para teste
 
@@ -383,6 +383,52 @@ await test('localizador compacto conserva pontos úteis para 25 vs 740 blocos',a
  const loc=paymentLocator(receiver);assert.ok(loc.length<=11);
  const common=sharedHeight(sender,loc);assert.ok(common>=10&&common<=25,'must not fall back to genesis');
  assert.equal(sharedHeight(receiver,loc),740);
+});
+
+await test('pagamento acústico em cadeia divergente sobrevive à reabertura sem crédito prematuro', async () => {
+  const payer = await device('payer'), receiver = await device('receiver', 9);
+  await mine(receiver, 2);
+  await mine(payer, 6);
+  const [address] = await receiver.wallet.receiveAddresses(receiver.chain, 1);
+  const tx = await payer.wallet.pay(payer.chain, address, COIN, 1000);
+  assert.equal((await payer.chain.addTx(tx.bytes)).status, 'aceita');
+  const packet = acousticPayment(payer.chain, tx.txidHex, tx.bytes);
+  assert.equal(packet.length, 400);
+  const store = receiver.chain.store;
+  store.persistent = true;
+  const receive = bytes => handlePacket(receiver, bytes, 'som', { retainFor: id => receiver.wallet.isMine(id), expectedAddress: address });
+  assert.equal((await receive(packet)).stored, true);
+  assert.equal((await receive(packet)).status, 'pendente');
+  assert.equal((await store.loadPayments()).length, 1);
+  const reopen = () => new Chain(store, { net: NET, clock: () => payer.now }).init();
+  receiver.chain = await reopen();
+  assert.ok(receiver.chain.pendingTx.has(tx.txidHex));
+  assert.equal(receiver.wallet.balance(receiver.chain).incoming, 0);
+  assert.equal(receiver.wallet.balance(receiver.chain).spendable, 0);
+  assert.equal(receiver.wallet.history(receiver.chain, 10, { includeUnverified: true })[0].validation, 'waiting');
+  assert.notDeepEqual((await receiver.wallet.receiveAddresses(receiver.chain, 1))[0], address, 'a pending payment reserves its receiving address');
+  await receiver.chain.importBlocks(payer.chain.allBlocks());
+  assert.ok(!receiver.chain.pendingTx.has(tx.txidHex));
+  assert.ok(receiver.chain.mempool.has(tx.txidHex));
+  receiver.chain = await reopen();
+  assert.equal(receiver.wallet.balance(receiver.chain).incoming, COIN);
+  await mine(payer, 1);
+  await receiver.chain.importBlocks(payer.chain.allBlocks());
+  assert.equal(receiver.wallet.balance(receiver.chain).spendable, COIN);
+  assert.equal((await store.loadPayments()).length, 0);
+});
+
+await test('falha de gravação não gera recibo pendente; mesmo pacote pode ser recuperado', async () => {
+  const payer = await device('storage-sender'), receiver = await device('storage-receiver');
+  await mine(payer, 4);
+  const tx = await payer.wallet.pay(payer.chain, await receiver.wallet.newAddress(), COIN);
+  const options = { remember: true };
+  const save = receiver.chain.store.savePayment;
+  receiver.chain.store.savePayment = async () => { throw Error('armazenamento indisponível'); };
+  await assert.rejects(receiver.chain.addTx(tx.bytes, options), /armazenamento indisponível/);
+  assert.ok(!receiver.chain.pendingTx.has(tx.txidHex));
+  receiver.chain.store.savePayment = save;
+  assert.equal((await receiver.chain.addTx(tx.bytes, options)).status, 'pendente');
 });
 console.log(`\n${passed} testes passaram.`);
 

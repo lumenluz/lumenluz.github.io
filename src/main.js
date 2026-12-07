@@ -142,6 +142,13 @@ addEventListener('lumen:go', (e) => show(e.detail));
   try { store = indexedDbChainStore(`lumen-${NET.id}`); await store.loadBlocks(); } catch { store = memoryChainStore(); }
   const chain = await new Chain(store).init();
   const wallet = new KeyWallet(localKeyStore());
+  for (const payment of [...(wallet.state.sent || [])].reverse()) {
+    if (chain.txLoc.has(payment.txidHex)) continue;
+    try {
+      const bytes = wallet.sentTx(payment.txidHex);
+      if (bytes) await chain.addTx(bytes, { quiet: true });
+    } catch (error) { console.error(error); }
+  }
   const kv = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* ok */ } } };
   ctx = { chain, wallet, netStatus: null };
   ctx.net = new NostrSync(chain, { store: kv, onStatus: (st) => { ctx.netStatus = st; updateHeader(); dispatchEvent(new CustomEvent('lumen:net', { detail: st })); } });
@@ -184,6 +191,10 @@ addEventListener('lumen:go', (e) => show(e.detail));
   setInterval(() => {
     if (!wallet.exists) return; // trancada também confirma (usa chaves de mineração já preparadas)
     const m = getMiner(ctx);
+    if (activeTransfer) {
+      if (m.running && m.auto) { m.stop(); m.auto = false; updateHeader(); }
+      return;
+    }
     const pending = chain.mempool.size;
     if (pending > lastMempool) m.optOut = false; // pagamento novo: volta a ajudar
     lastMempool = pending;

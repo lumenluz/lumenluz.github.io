@@ -1,5 +1,5 @@
 // Shared decoded packet dispatch: used by UI and the acoustic integration laboratory.
-import {decodePacket,encodePayment,PKT} from '../core/packets.js';
+import {decodePacket,encodePayment,encodeTxPacket,PKT} from '../core/packets.js';
 import {decodeTx,outKey} from '../core/tx.js';
 import {toHex,fromHex} from '../core/bytes.js';
 // Conservative preflight for the experimental direct flow only: no signing when
@@ -94,17 +94,29 @@ export function paymentEnvelope(chain,locator,txidHex,bytes){
    (locator?chain.blocksAfterLocator(locator,24000):{blocks:[],complete:true});
  return {packet:encodePayment(txs,proof.blocks),proof,compact};
 }
-export async function handlePacket(ctx, bytes, origin) {
+
+// The ordinary acoustic exchange transports the signed payment and its unconfirmed
+// parents. Blocks remain available in the full envelope used by QR, text and archive.
+export function acousticPayment(chain, txidHex, bytes) {
+  const txs = chain.packageFor(txidHex);
+  return txs.length > 1 ? encodePayment(txs) : encodeTxPacket(bytes);
+}
+
+export async function handlePacket(ctx, bytes, origin, { retainFor, expectedAddress } = {}) {
   const { chain } = ctx;
   const p = decodePacket(bytes);
   if (p.type === PKT.TX || p.type === PKT.PAYMENT) {
+    let outputs = [];
+    try { outputs = decodeTx(p.tx).tx.outputs; } catch { /* o status da cadeia descreve o erro */ }
+    if (expectedAddress && !outputs.some(o => toHex(o.addr) === toHex(expectedAddress))) {
+      return { kind: 'tx', outputs: [], status: 'inválida', reason: 'Pagamento para outro endereço' };
+    }
+    const remember = !!retainFor && outputs.some(o => retainFor(toHex(o.addr)));
     // dependências não confirmadas primeiro (troco de pagamentos anteriores), o pagamento por último
     // blocos que este aparelho não tinha (moedas mineradas offline por quem pagou) — conferidos um a um
     if (p.blocks?.length) await chain.importBlocks(p.blocks);
-    for (const dep of (p.txs || []).slice(0, -1)) await chain.addTx(dep);
-    const r = await chain.addTx(p.tx);
-    let outputs = [];
-    try { outputs = decodeTx(p.tx).tx.outputs; } catch { /* inválida: o status já diz */ }
+    for (const dep of (p.txs || []).slice(0, -1)) await chain.addTx(dep, { remember });
+    const r = await chain.addTx(p.tx, { remember });
     return { kind: 'tx', outputs, ...r };
   }
   if (p.type === PKT.BLOCKS) {
