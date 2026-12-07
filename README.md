@@ -16,6 +16,10 @@ Uma blockchain pós-quântica que roda inteira no navegador — mineração, car
 
 ---
 
+## Soberania e autonomia
+
+A [carta técnica de autonomia](docs/AUTONOMY-CHARTER.md) define requisitos de lançamento da rede principal: sem autoridade especial do fundador, sem dependências externas obrigatórias e sem alteração unilateral do protocolo. A rede atual continua experimental.
+
 ## Onde estamos
 
 | Fase | O que entrega | Situação |

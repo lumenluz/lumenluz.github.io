@@ -16,8 +16,9 @@ const browser=await chromium.launch({headless:true,args:['--use-fake-device-for-
 const deadline=setTimeout(()=>{console.error('universe browser timeout');process.exit(1);},360000);
 try{
  const ctx=await browser.newContext({viewport:{width:1902,height:857},deviceScaleFactor:1,hasTouch:true,isMobile:false,reducedMotion:'no-preference'});
- await ctx.addInitScript(()=>{localStorage.setItem('lumen.net.v','2');localStorage.setItem('lumen.net.on','0');});
- await ctx.route('**/*',r=>r.request().url().startsWith(url)?r.continue():r.abort());
+ const external=[],sockets=[];
+ await ctx.route('**/*',r=>{if(r.request().url().startsWith(url))return r.continue();external.push(r.request().url());return r.abort();});
+ await ctx.routeWebSocket(/.*/,ws=>{sockets.push(ws.url());ws.close();});
  const p=await ctx.newPage();const errors=[];p.on('pageerror',e=>errors.push(e.message));
  await p.goto(url,{timeout:15000});
  try{await p.getByRole('button',{name:'acender',exact:true}).waitFor({timeout:15000});}catch(e){console.error('STARTUP ERRORS',errors);await p.screenshot({path:out+'/FAILED-startup.png'});throw e;}
@@ -37,6 +38,8 @@ try{
  await p.locator('.universe-live').waitFor({timeout:20000});
  await p.locator('.universe-live').waitFor({timeout:10000});
  await p.getByText('Rede de teste · LMN sem valor',{exact:true}).waitFor();
+ assert.deepEqual(await p.evaluate(()=>[localStorage.getItem('lumen.net.v'),localStorage.getItem('lumen.net.on')]),['3','0']);
+ assert.deepEqual(sockets,[],'fresh wallet must not contact external relays');assert.deepEqual(external,[],'fresh wallet must not request external resources');
  // Regression: check the FIRST entry at the user's desktop size, before any resize.
  // Inspect the backing buffer and rendered pixels, not just the CSS rectangle.
  async function assertScene(name){
