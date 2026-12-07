@@ -1,7 +1,7 @@
 import {diag} from '../transport/diagnostics.js';
 import {AcousticLink,readLink} from '../transport/link.js';
 import {ofdmEnabled,fullOfdmEnabled} from '../transport/ofdm-discovery.js';
-import {handlePacket} from '../transport/delivery.js';
+import {handlePacket,directProofStatus} from '../transport/delivery.js';
 import {materialIcon} from './material-icon.js';
 // LUMEN v0.2 — as cinco telas sobre a Cadeia de Luz. Pouca palavra, dado preciso.
 import { h, svgIcon, toast, copyText, downloadBlob, pickFile, fmtTime, fmtDuration } from './dom.js';
@@ -237,6 +237,9 @@ function conversationStage(root){
 }
 
 function outgoingSignal(){const wave=emissionWave();return {...wave,el:h('div',{class:'link-pulse spectrum-wrap emission-panel'},wave.canvas,h('span',{class:'emission-glyph'},materialIcon('sound',48)))};}
+// Controlled regression comparison. Existing default paths are unchanged.
+function directAudio(){return new URLSearchParams(location.search).get('flow')==='direct';}
+function directFull(){return directAudio()&&fullOfdmEnabled();}
 function channelChoice(onChoose){
  const options=[['mic','Som','sound'],['cam','QR','light'],['file','Gravação','file'],['text','Texto','text']];
  return h('div',{class:'channel-choice',role:'group','aria-label':'Meios de conexão'},...options.map(([mode,label,icon])=>h('button',{class:'material-command channel-choice-symbol',type:'button',title:label,'aria-label':label,'data-channel':mode,onclick:()=>onChoose(mode)},materialIcon(icon,42))));
@@ -259,14 +262,15 @@ export function sendTab(ctx, refresh, cleanup) {
     const stage=conversationStage(root),wave=outgoingSignal(),signal=wave.el,retry=h('button',{class:'cta',hidden:true},'Tentar novamente');
     const live=()=>!closed&&token===epoch&&!paired;
     const finish=(p,origin)=>{if(!live())return;paired=true;root.dataset.keepTransfer='true';clearTimeout(discoveryTimer);dest=p.addrs[0];destLoc=p.locator?.length?p.locator:null;destOrigin=origin;link.stop();rx.destroy();void stepValue();};
-    const rx=makeReceiver({guided:true,initialMode:channel,hidePicker:true,discovery:channel==='mic'&&ofdmEnabled(),fullOfdm:fullOfdmEnabled(),ignoreSound:()=>playing,
+    const rx=makeReceiver({guided:true,initialMode:channel,hidePicker:true,discovery:channel==='mic'&&(!directAudio()||directFull())&&ofdmEnabled(),fullOfdm:fullOfdmEnabled(),ignoreSound:()=>playing,
       onPacket:async(bytes,origin,profile)=>{
         if(!live())return;
-        if(origin==='som'&&link.receive(bytes,profile)){if(profile?.startsWith('ofdm'))root.dataset.ofdmReceived='true';return;}
+        if(origin==='som'&&!directAudio()&&link.receive(bytes,profile)){if(profile?.startsWith('ofdm'))root.dataset.ofdmReceived='true';return;}
         if(readLink(bytes))return;
         const p=decodePacket(bytes);if(p.type!==PKT.RECEIVE)return;
         // QR/text and legacy audio remain usable. The new acoustic path requires READY.
-        if(origin==='som'){link.stop();pairReady=(async()=>{await new Promise(r=>setTimeout(r,900));if(closed||token!==epoch)return;try{const p2=await playPacket(encodePair(p.addrs[0]),'normal',{volume:.8});if(closed||token!==epoch){p2.stop();return;}pairPlayer=p2;await p2.done;}catch{}})();}
+        if(origin==='som'&&directAudio()){if(directFull()&&profile!=='ofdm-full'){toast('Sinal incompatível com este modo.','err');return;}destFast=directFull();root.dataset.paymentCodec=destFast?'ofdm-full':'fsk';if(destFast)root.dataset.ofdmReceived='true';pairReady=new Promise(resolve=>setTimeout(resolve,2500));}
+        if(origin==='som'&&!directAudio()){link.stop();pairReady=(async()=>{await new Promise(r=>setTimeout(r,900));if(closed||token!==epoch)return;try{const p2=await playPacket(encodePair(p.addrs[0]),'normal',{volume:.8});if(closed||token!==epoch){p2.stop();return;}pairPlayer=p2;await p2.done;}catch{}})();}
         finish(p,origin);
       }});
     link=new AcousticLink({role:'send',preferred:fullOfdmEnabled()?'ofdm-full':ofdmEnabled()?'ofdm':'normal',quality:()=>rx.quality(),
@@ -287,6 +291,9 @@ export function sendTab(ctx, refresh, cleanup) {
     const token=epoch;
     const destText = await addressToText(dest);
     if(closed||token!==epoch)return;
+    const compatible=()=>!directFull()||destOrigin!=='som'||directProofStatus(chain,destLoc).ok;
+    const showSync=()=>{const stage=conversationStage(root),panel=h('div',{class:'center-panel'},h('p',{},'As carteiras precisam compartilhar a mesma cadeia antes deste pagamento. Sincronize pelo Scan, inclusive por QR ou arquivo, e tente novamente. Nenhuma transação foi assinada.'),h('button',{class:'cta',onclick:chooseDest},'Voltar'));stage.mount(panel);stage.show('retry','Sincronização necessária','',panel);};
+    if(!compatible()){showSync();return;}
     let authorizing=false,signed=false;
     const input = h('input', { class: 'amount', inputmode: 'decimal', placeholder: '0', autocomplete: 'off' });
     const sign = h('button', { class: 'cta reveal' }, svgIcon('shield', 18), 'Enviar');
@@ -304,9 +311,11 @@ export function sendTab(ctx, refresh, cleanup) {
     sign.onclick = async () => {
       const v = read();
       if (closed||authorizing||signed||!(v > 0 && v + FEE <= avail)) return;
+      if(!compatible()){showSync();return;}
       authorizing=true;sign.disabled=true;
       try{
         if (!(await askPin(wallet, `Enviar ${fmtLMN(v)} LMN`,cleanup))||closed||token!==epoch)return;
+        if(!compatible()){showSync();return;}
         sign.classList.add('busy'); sign.replaceChildren(h('i', { class: 'spinner' }), 'assinando');
         const { bytes, txidHex } = await wallet.pay(chain, dest, v, FEE);
         signed=true;
@@ -428,6 +437,7 @@ export function receiveTab(ctx, refresh, cleanup) {
 
   const chooseReceive=()=>{generation++;stopAll();delete root.dataset.keepTransfer;delete root.dataset.linkPhase;stage=conversationStage(root);const panel=channelChoice(mode=>{void (mode==='mic'?stepWait():stepManual(mode)).catch(e=>{if(!closed)toast(e.message,'err');});});stage.mount(panel);stage.show('channel','Receber','',panel);};
   const stepWait=async()=>{
+    if(directAudio())return stepDirect();
     void unlockSound();
     delete root.dataset.keepTransfer;stopAll();const token=++generation;stage=conversationStage(root);
     const live=()=>!closed&&!done&&token===generation;
@@ -448,6 +458,40 @@ export function receiveTab(ctx, refresh, cleanup) {
     retry.onclick=()=>{if(live()&&!link.closed&&!paired){void rx.startListening().then(ok=>{if(ok&&live()){retry.hidden=true;arm(120000);link.retry();}});}else void stepWait();};
     stage.extra.append(retry,changeChannel(chooseReceive));
     const ready=await listening;if(live()){if(ready){arm(120000);receiveAbsolute=setTimeout(expire,600000);link.start();}else{stage.show('prepare','Ative o microfone','',rx.el);retry.hidden=false;}}
+  };
+
+  // Explicit half-duplex baseline: one address emission per gesture, then listen.
+  // No PROBE/REPLY/OFFER/ACCEPT/READY, no autonomous announcement loop.
+  const stepDirect=async()=>{
+    void unlockSound();stopAll();delete root.dataset.keepTransfer;
+    const token=++generation;stage=conversationStage(root);
+    const live=()=>!closed&&!done&&token===generation;
+    const wave=outgoingSignal(),signal=wave.el;
+    const announce=h('button',{class:'cta',hidden:true},'Emitir endereço');
+    const retryListen=h('button',{class:'link',hidden:true},'Ativar escuta');
+    let addressPacket=null,busy=false;
+    const listen=async()=>{if(!live())return false;stage.show('prepare','Preparando recebimento','',rx.el);
+      const ok=rx.isListening()||await rx.startListening();if(!live())return false;
+      retryListen.hidden=ok;announce.hidden=!addressPacket;
+      stage.show(ok?'payment':'retry',ok?'Aguardando pagamento':'Ative o microfone','',rx.el);return ok;};
+    rx=makeReceiver({guided:true,hidePicker:true,discovery:directFull(),fullOfdm:directFull(),onPacket:accept,autoRepair:true,maxRepairs:2,
+      ignoreSound:()=>busy,onState:(event,progress)=>{if(!live())return;if(event==='fragment')stage.show('payment','Recebendo pagamento',Math.round(progress*100)+'%',rx.el);if(event==='repair')stage.show('repair','Recuperando sinal','',rx.el);}});
+    stage.mount(signal,rx.el);stage.show('prepare','Preparando recebimento','',rx.el);
+    stage.extra.append(announce,retryListen,changeChannel(chooseReceive));
+    cleanup.add(()=>wave.stop());retryListen.onclick=()=>void listen();
+    announce.onclick=async()=>{if(!live()||busy||!addressPacket)return;
+      busy=true;announce.hidden=true;retryListen.hidden=true;if(!directFull())rx.pause();stage.show('announce','Emitindo endereço','',signal);
+      try{const p=await playPacket(addressPacket,directFull()?'ofdm-full':'normal',{volume:.8,onWave:(pcm,sr)=>{if(live())wave.feed(pcm,sr);}});
+        if(!live()){p.stop();return;}linkPlayer=p;await p.done;
+      }catch{if(live())toast('Não foi possível emitir o endereço','err');}
+      finally{wave.stop();if(live()){busy=false;linkPlayer=null;await listen();}}
+    };
+    const listening=rx.startListening(),addrs=await wallet.receiveAddresses(chain,1);
+    if(!live())return;announceAddress=addrs[0].slice();addressPacket=encodeReceiveCode(addrs,directFull()?chain.locator(4).slice(0,1):chain.locator(4));
+    const ready=await listening;if(!live())return;
+    root.dataset.keepTransfer='true';root.dataset.linkPhase='direct';
+    announce.hidden=false;retryListen.hidden=ready;
+    stage.show('payment','Endereço pronto','Emita quando o outro aparelho estiver escutando.',rx.el);
   };
 
   const stepManual=async(mode)=>{

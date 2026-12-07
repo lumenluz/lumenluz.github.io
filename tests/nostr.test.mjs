@@ -183,7 +183,13 @@ await test('relay com limite de taxa recusa blocos: o app reenvia e ninguém fic
   N.sync = new NostrSync(N.chain, { relays: ['wss://falso'], WebSocketImpl: fakeWebSocket(r2), store: kv(), gapMs: 2, repairMs: 200, okTimeoutMs: 300 });
   N.sync.start();
   assert.ok(await waitFor(() => N.chain.tipHex === M.chain.tipHex, 60000), `N parou na altura ${N.chain.height} de ${M.chain.height}`);
+  // Receiving a block and processing the publisher's OK are separate async events.
+  // Keep the exact count assertion, but wait for the actual acknowledgement state.
+  assert.ok(await waitFor(() => M.sync.stats.published >= 9, 30000), `relay confirmou apenas ${M.sync.stats.published} de 9 publicações`);
   assert.equal(M.sync.stats.published, 9, 'só conta como publicado o que o relay confirmou');
+  for (const hex of M.chain.best.slice(1)) {
+    assert.ok(M.sync.published.has(hex), 'cada bloco precisa de confirmação de publicação');
+  }
   M.sync.destroy(); N.sync.destroy();
 });
 
