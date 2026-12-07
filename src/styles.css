@@ -917,3 +917,10 @@ body.single-return .top .net{font-size:10px}
 @media(prefers-reduced-motion:reduce){.record-success .record-mark,.record-success .record-mark:after{animation:none}.record-success .record-mark:after{opacity:0}.home-net-switch i{transition:none}}
 @media(max-width:359px){.home-net-control,.home-share-control{font-size:10px;padding:4px 6px;gap:4px}}
 @media(max-height:480px) and (orientation:landscape){.universe-access{display:flex}.transfer-notice{top:112px}.conversation-flow{gap:9px}}
+
+/* Keep the exploration hit target below the new always-visible home controls. */
+.universe-live .universe-exploration{top:max(206px,calc(env(safe-area-inset-top) + 190px))}
+@media(max-height:480px) and (orientation:landscape){
+ .universe-live .universe-exploration{top:max(132px,calc(env(safe-area-inset-top) + 118px))}
+ .universe-live .universe-controls{position:absolute;right:52px;top:0;margin-top:0;grid-template-columns:repeat(4,44px)}
+}

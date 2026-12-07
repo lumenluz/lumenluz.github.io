@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {chromium} from 'playwright';
 import {createServer} from 'node:http';
 import {readFile,mkdir,writeFile} from 'node:fs/promises';
@@ -40,7 +41,7 @@ try{
    const n=++from.frames,key=frame.phase==='send'?'payment':frame.linkPhase;
    const target=direct?from.name==='A'&&key==='payment':from.name==='B'&&['announce','ready'].includes(key)||from.name==='A'&&['accept','payment'].includes(key);
    const drop=target&&!lost.has(key);if(drop)lost.add(key);
-   traces.push({from:from.name,n,seconds:frame.seconds,phase:frame.phase,linkPhase:frame.linkPhase,drop,key});console.log('WIRE',JSON.stringify(traces.at(-1)));
+   traces.push({from:from.name,n,seconds:frame.seconds,phase:frame.phase,linkPhase:frame.linkPhase,drop,key,waveHash:createHash('sha256').update(frame.pcm).digest('hex')});console.log('WIRE',JSON.stringify(traces.at(-1)));
    if(!drop)await to.p.evaluate(f=>window.qaReceiveWave(f),frame);
  });
  for(const d of [a,b]){
@@ -111,7 +112,11 @@ try{
  if(direct){assert.equal(traces.filter(x=>x.phase==='announce').length,1,'one destination announcement');assert.equal(traces.filter(x=>x.phase==='pairing').length,0,'no handshake');if(directFull){assert.equal(traces.find(x=>x.phase==='announce').seconds,traces.find(x=>x.phase==='ack').seconds,'same short waveform for address and receipt');}}else assert.ok(lost.has('announce')&&lost.has('accept')&&lost.has('ready'),'lost initial probe, acceptance and readiness must recover');
  assert.ok(lost.has('payment'),'payment fragment lost');
  if(full){const payment=traces.filter(x=>x.phase==='send'),ack=traces.filter(x=>x.phase==='ack');assert.ok(payment.length>0&&payment.every(x=>x.seconds<4),'payment must actually use short OFDM frames');assert.ok(ack.length===1&&ack[0].seconds<4,'receipt must use OFDM');}
- assert.ok(traces.filter(x=>x.from==='B'&&!x.drop).length>=3,'discovery, repair, ACK');
+ const lostPayment=traces.find(x=>x.drop&&x.key==='payment');
+ const replayed=traces.some(x=>!x.drop&&x.from===lostPayment?.from&&x.key==='payment'&&x.waveHash===lostPayment.waveHash);
+ const repaired=traces.some(x=>x.from==='B'&&x.phase==='repair'&&!x.drop);
+ assert.ok(replayed||repaired,'the dropped payment waveform must be replayed or requested through selective repair');
+ assert.ok(traces.filter(x=>x.from==='B'&&!x.drop).length>=2,'discovery and ACK required');
  await a.p.screenshot({path:out+'/browser-sent-receipt.png',fullPage:true});
  await b.p.screenshot({path:out+'/browser-payment-received.png',fullPage:true});
  assert.deepEqual(errors,[]);
