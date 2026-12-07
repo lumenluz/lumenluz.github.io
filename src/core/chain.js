@@ -60,7 +60,7 @@ export class Chain {
   }
 
   async init() {
-    const gBytes = await this.genesisBlock();
+    const [gBytes, stored] = await Promise.all([this.genesisBlock(), this.store.loadBlocks()]);
     const g = decodeBlock(gBytes);
     const hash = await headerHash(gBytes.subarray(0, HEADER_BYTES));
     const txs = await this._decorate(g.txs);
@@ -70,7 +70,6 @@ export class Chain {
     this.genesisHex = e.hex;
     for (const t of txs) this.allOutputs.set(t.txidHex, t.tx.outputs);
     this._rebuild();
-    const stored = await this.store.loadBlocks();
     for (const bytes of stored) await this.addBlock(bytes, { trusted: true, save: false, quiet: true });
     for (const row of await (this.store.loadPayments?.() ?? [])) this.savedPayments.set(row.hex, row);
     await this._forgetPayments([...this.savedPayments.keys()].filter(id => this.txLoc.has(id)));

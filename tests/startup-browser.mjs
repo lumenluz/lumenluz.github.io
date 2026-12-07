@@ -59,8 +59,14 @@ async function migrate(browser, version) {
     await page.goto(url);
     await page.getByRole('status').filter({ hasText: 'Feche as outras abas ou janelas do LUMEN' }).waitFor();
     assert.ok(await page.getByRole('button', { name: 'Voltar ao universo' }).isDisabled());
-    await legacy.close();
     await pinScreen(page).waitFor();
+    if (version === 1) {
+      for (const digit of '123456') await page.getByRole('button', { name: digit, exact: true }).click();
+      await page.locator('.startup').waitFor();
+      assert.equal(await page.locator('.universe-live').count(), 0, 'a valid PIN cannot bypass chain startup');
+    }
+    await legacy.close();
+    if (version === 2) await pinScreen(page).waitFor();
     assert.equal(await page.evaluate(key => localStorage.getItem(key), walletKey), walletRecord);
     const records = await page.evaluate(() => new Promise((resolve, reject) => {
       const open = indexedDB.open('lumen-teste-1');
@@ -73,7 +79,7 @@ async function migrate(browser, version) {
       };
     }));
     assert.deepEqual(records, { version: 3, tables: ['blocks', 'payments'], blocks: [initialBlock] });
-    for (const digit of '123456') await page.getByRole('button', { name: digit, exact: true }).click();
+    if (version === 2) for (const digit of '123456') await page.getByRole('button', { name: digit, exact: true }).click();
     await page.locator('.universe-live').waitFor();
     await page.evaluate(key => {
       localStorage.setItem(key, 'diagnóstico antigo');

@@ -6,7 +6,7 @@ import {resolve,extname} from 'node:path';
 const dist=resolve('dist'),out=resolve(process.env.LUMEN_QA_OUTPUT||'qa-acoustic');await mkdir(out,{recursive:true});
 const server=createServer(async(req,res)=>{try{const p=new URL(req.url,'http://localhost').pathname,file=resolve(dist,'.'+(p==='/'?'/index.html':p));if(!file.startsWith(dist+'/'))throw Error('path');res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.webmanifest':'application/manifest+json','.svg':'image/svg+xml'})[extname(file)]||'application/octet-stream');res.end(await readFile(file));}catch{res.writeHead(404);res.end();}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://localhost:'+server.address().port;const codec=process.env.LUMEN_DISCOVERY_CODEC,directFull=codec==='direct-ofdm',direct=codec==='direct'||directFull,full=codec==='ofdm-full'||directFull,ofdm=codec==='ofdm'||full;
-const quick=codec==='quick',quickLoss=process.env.LUMEN_QUICK_LOSS,quickShared=process.env.LUMEN_QUICK_SHARED==='1';
+const quick=codec==='quick',quickLoss=process.env.LUMEN_QUICK_LOSS,quickShared=process.env.LUMEN_QUICK_SHARED==='1',quickLate=process.env.LUMEN_QUICK_LATE==='1';
 const browser=await chromium.launch({headless:true,args:['--autoplay-policy=no-user-gesture-required','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
 const deadline=setTimeout(()=>{console.error('acoustic browser deadline');process.exit(1);},840000);
 const traces=[],errors=[];let a,b;
@@ -91,14 +91,28 @@ try{
      const before=await snapshot();
      return async()=>{const after=await snapshot();return {taskSeconds:after.TaskDuration-before.TaskDuration,heapMiB:after.JSHeapUsedSize/1048576};};
    }));
-   await b.p.locator('.universe-dock').getByRole('button',{name:'Receber',exact:true}).click();
-   await b.p.locator('.channel-choice').getByRole('button',{name:'Som',exact:true}).click();
-   await b.p.getByText('Pronto para receber',{exact:true}).waitFor();
+   const listen = async () => {
+     await b.p.locator('.universe-dock').getByRole('button',{name:'Receber',exact:true}).click();
+     await b.p.locator('.channel-choice').getByRole('button',{name:'Som',exact:true}).click();
+     await b.p.getByText('Pronto para receber',{exact:true}).waitFor();
+     assert.equal(await b.p.getByRole('button',{name:'Som compatível',exact:true}).count(),0);
+   };
+   if(!quickLate)await listen();
    await a.p.locator('.universe-dock').getByRole('button',{name:'Transferir',exact:true}).click();
-   const started=performance.now();
+   let started=performance.now();
    await a.p.locator('.channel-choice').getByRole('button',{name:'Som',exact:true}).click();
+   if(quickLate){
+     await a.p.getByText('Som sem resposta',{exact:true}).waitFor({timeout:20000});
+     assert.equal(traces.length,2,'a missed pairing uses only two short probes');
+     assert.ok(traces.every(frame=>frame.seconds<2));
+     await listen();
+     started=performance.now();
+     await a.p.getByRole('button',{name:'Tentar novamente',exact:true}).click();
+   }
    await a.p.locator('input.amount').fill('5');
    const connected=performance.now();
+   const firstProbe = traces.find(frame=>frame.from==='A'&&frame.phase==='pairing'&&frame.at>=started);
+   assert.ok(firstProbe && firstProbe.at-started>=1800 && firstProbe.at-started<6000,'the short signal starts about two seconds after the gesture');
    assert.equal(await a.p.locator('.product-send').getAttribute('data-payment-codec'),'ofdm-full');
    await a.p.getByRole('button',{name:'assinar',exact:true}).click();
    for(const digit of '12345')await a.p.locator('.pin-sheet').getByRole('button',{name:digit,exact:true}).click();
@@ -107,6 +121,7 @@ try{
    if(quickLoss==='1'){
      await a.p.getByText('Enviando pagamento',{exact:true}).waitFor();
      await a.p.getByRole('button',{name:'Tocar',exact:true}).click();
+     assert.equal(await a.p.getByRole('button',{name:'Tentar som compatível',exact:true}).count(),0);
      await a.p.getByRole('button',{name:'Reenviar mesmo pagamento',exact:true}).click();
    }
    // Include the bounded recovery window when a shard itself needs retransmission.
@@ -115,9 +130,15 @@ try{
    const renderer=await Promise.all(metrics.map(snapshot=>snapshot()));
    const txid=await a.p.locator('.transaction-record').getAttribute('data-txid');
    assert.equal(txid,await b.p.locator('.transaction-record').getAttribute('data-txid'));
+   assert.equal(await a.p.locator('.transaction-record h2').innerText(),quickShared?'Validado no destino':'Entregue para validação');
+   assert.equal(await a.p.locator('.record-proof').evaluate(element=>element.open),false);
+   assert.equal(await a.p.locator('.transaction-record-state').isVisible(),false);
+   await a.p.getByText('Detalhes da transação',{exact:true}).click();
    assert.match(await a.p.locator('.transaction-record-state').innerText(),quickShared?/validado no destino/:/validação pendente no destino/);
-   assert.match(await b.p.locator('.transaction-record h2').innerText(),quickShared?/Pagamento recebido/:/Aguardando validação/);
-   assert.equal(await b.p.locator('.record-balance strong').innerText(),'0 LMN');
+   assert.equal(await a.p.locator('.record-proof code').innerText(),txid);
+   await a.p.getByText('Detalhes da transação',{exact:true}).click();
+   assert.match(await b.p.locator('.transaction-record h2').innerText(),quickShared?/Pagamento recebido|Incluído em bloco/:/Aguardando validação/);
+   assert.equal(await b.p.locator('.record-value').innerText(),quickShared?'+5 LMN':'5 LMN');
    for(const d of [a,b])assert.ok(await d.p.evaluate(()=>window.qaCaptureTracks.length>0&&window.qaCaptureTracks.every(t=>t.readyState==='ended')));
    const payment=traces.filter(x=>x.phase==='send');
    const minimumFrames=quickLoss==='auto'?4:quickLoss==='1'?2:1;
@@ -129,15 +150,19 @@ try{
    const firstExchange=traces.find(x=>x.from==='A'&&x.phase==='pairing').seconds+
      traces.find(x=>x.from==='B'&&x.phase==='announce').seconds+payment[0].seconds+traces.find(x=>x.phase==='ack').seconds;
    assert.ok(firstExchange<10,'common waveform budget before retransmission');
+   await b.p.screenshot({path:out+'/browser-payment-received.png'});
    if(!quickShared){
+     await b.p.getByRole('button',{name:'Voltar ao saldo',exact:true}).click();
+     assert.equal(await b.p.locator('.universe-balance-value').textContent(),'0,00');
      await importBlocks();
      const row=b.p.locator('.product-confirmation').filter({hasText:'Pagamento recebido'});
      await row.waitFor();
      assert.equal(await row.locator('code').textContent(),txid);
    }
    assert.deepEqual(errors,[]);
-   console.log('QUICK PAYMENT',JSON.stringify({elapsed,emitted,firstExchange,quickLoss,quickShared,frames:traces.length,renderer}));
-   await writeFile(out+'/browser-quick.json',JSON.stringify({passed:true,elapsed,emitted,firstExchange,quickLoss,quickShared,renderer,traces},null,2));
+   const firstSignalDelay=(firstProbe.at-started)/1000;
+   console.log('QUICK PAYMENT',JSON.stringify({elapsed,emitted,firstExchange,firstSignalDelay,quickLoss,quickShared,quickLate,frames:traces.length,renderer}));
+   await writeFile(out+'/browser-quick.json',JSON.stringify({passed:true,elapsed,emitted,firstExchange,firstSignalDelay,quickLoss,quickShared,quickLate,renderer,traces},null,2));
  } else {
  await a.p.locator('.universe-dock').getByRole('button',{name:'Transferir',exact:true}).click();
  await a.p.locator('.channel-choice').getByRole('button',{name:'Som',exact:true}).click();
@@ -185,9 +210,12 @@ try{
  await b.p.locator('.transaction-record[data-kind="recebido"]').waitFor({timeout:180000});
  await a.p.locator('.transaction-record[data-kind="enviado"]').waitFor({timeout:35000});
  assert.match(await b.p.locator('.record-value').innerText(),/\+5/);
- for(const d of [a,b])await d.p.locator('.record-balance').getByText('Saldo disponível',{exact:true}).waitFor();
  assert.equal(await a.p.locator('.transaction-record').getAttribute('data-txid'),await b.p.locator('.transaction-record').getAttribute('data-txid'));
+ assert.equal(await a.p.locator('.transaction-record h2').innerText(),'Recebimento sinalizado');
+ assert.equal(await a.p.locator('.transaction-record-state').isVisible(),false);
+ await a.p.getByText('Detalhes da transação',{exact:true}).click();
  assert.match(await a.p.locator('.transaction-record-state').innerText(),/não autenticado/);
+ await a.p.getByText('Detalhes da transação',{exact:true}).click();
  const framesAtEnd=traces.length;await new Promise(r=>setTimeout(r,8000));
  assert.equal(traces.length,framesAtEnd,'no sound after terminal records');
  for(const d of [a,b]){assert.equal(await d.p.locator('.conversation-flow,.rx,.tx').count(),0,'no communication UI remains');assert.ok(await d.p.evaluate(()=>window.qaCaptureTracks.length>0&&window.qaCaptureTracks.every(t=>t.readyState==='ended')),'all captured microphone tracks must end');}

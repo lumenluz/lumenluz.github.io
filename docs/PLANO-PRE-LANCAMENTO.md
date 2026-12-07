@@ -7,14 +7,14 @@ Este roteiro complementa os [critérios de lançamento comercial](RELEASE-GATES.
 | Pedido | Situação e evidência |
 | --- | --- |
 | Corrigir a primeira tela antiga que ficava em “Acendendo a cadeia…” | Publicado. O Chromium reproduziu o bloqueio do IndexedDB, orientou a fechar a aba antiga e retomou a abertura. Ainda falta conferir os navegadores e aparelhos do relato. |
-| Exigir login e limpar a sessão ao sair | Publicado. A reabertura exige PIN. O app remove dados temporários e guarda só arquivos públicos no cache offline. A carteira cifrada e a cadeia são persistentes. O histórico geral pertence ao navegador. |
+| Exigir login e limpar a sessão ao sair | A reabertura exige PIN. Em carteiras existentes o teclado aparece enquanto a cadeia é conferida. A carteira fica disponível quando a verificação termina. O cache offline guarda os arquivos públicos. A carteira cifrada e a cadeia são persistentes. O histórico geral pertence ao navegador. |
 | Endereço, segredo, envio e recebimento na carteira | O fluxo de carteira exige desbloqueio e as ações sensíveis exigem PIN. A cobertura exata de todos os canais ainda depende de Bluetooth e da entrega por endereço via internet. |
 | Rádio interestadual, QR e som no envio e recebimento | QR, som e estação de rádio com equipamento externo estão publicados. Rádio foi validado por WAV e áudio virtual. Distância, cobertura, latência e retransmissão física ainda precisam de bancada e campo. |
 | Bluetooth no envio e recebimento | Pendente. O compartilhamento de um arquivo pelo sistema operacional pode oferecer Bluetooth. O pagamento bidirecional pela PWA ainda precisa de protocolo e testes com aparelhos compatíveis. |
 | Envio e recebimento pela internet por endereço de carteira | Parcial. A sincronização opt-in propaga dados assinados por relays. O fluxo dedicado de entrega e confirmação por endereço ainda precisa de implementação e testes. |
 | Antena amarela sem sincronização e botão para desligar internet | A entrega de conectividade adiciona o interruptor no Universo e o indicador de ponta verificada. Uma conexão aberta ou um WAV importado não deixam verde o indicador geral. Os cenários de conexão e desligamento são exercitados com relays simulados. |
-| Sucesso minimalista e intuitivo | Parcial. Há avisos curtos e estados distintos de entrega, pendência e confirmação. Falta unificar a apresentação em todos os canais e testar a compreensão desses símbolos com pessoas. |
-| Pagamento em modo avião, com meta de cerca de dez segundos | Parcial. A referência em microfones virtuais registrou 11,76 s na primeira tentativa com cadeia compartilhada. Medir em dois celulares físicos e sob perdas continua obrigatório. [Evidências de pagamento offline](OFFLINE-PAYMENT.md) |
+| Sucesso minimalista e intuitivo | O comprovante terminal mostra símbolo, valor exato e estado. Identificador e evidências ficam em detalhes. A mesma apresentação é testada por som, QR, texto, gravação e rádio. A compreensão dos símbolos ainda precisa de ensaio com pessoas. |
+| Pagamento em modo avião, com meta de cerca de dez segundos | O fluxo padrão agenda o primeiro sinal cerca de dois segundos após o toque e conserva o protocolo rápido nas tentativas seguintes. O ensaio com receptor atrasado mede o atraso inicial e a recuperação. Tempo total, cobertura e envelhecimento do hardware seguem na homologação física. [Evidências de pagamento offline](OFFLINE-PAYMENT.md) |
 | Tradução e globo no topo | Pendente. Falta catálogo multilíngue, seleção persistente, revisão de termos financeiros e testes de idiomas com leitura da direita para a esquerda. |
 | Mineração democrática para celulares básicos e avançados | A mineração local e o ajuste de dificuldade estão implementados. Faltam medições de participação, desempenho, consumo, temperatura e concentração de recompensas em aparelhos de diferentes capacidades. |
 | Quantidade minerada e quanto resta no Scan público | Publicado. A consulta identifica rede, altura e hash. Teste com um bloco que criou 17 LMN confirmou a emissão efetiva. A consulta reflete os blocos verificados localmente ou por arquivo. |
@@ -39,11 +39,15 @@ A luz do Universo indica evidência recente de uma ponta coincidente. Por intern
 
 **Migração e reabertura da carteira.** Uma aba antiga pode manter o IndexedDB aberto durante a migração. O LUMEN exibe instruções e continua quando a conexão antiga fecha. Em caso de erro de acesso no navegador, a tela permite repetir a abertura. O teste `node tests/startup-browser.mjs` cobre bases antigas v1 e v2, preservação de registros, PIN após recarga e retorno pelo navegador, limpeza de diagnóstico e reabertura offline. A causa nos aparelhos do relato ainda precisa de diagnóstico.
 
+Com a migração mantida bloqueada por 1,8 s, três reaberturas por versão mediram a chegada do teclado PIN. As medianas do Chromium foram de 1,98 s para 0,15 s no perfil desktop e de 2,22 s para 0,46 s no perfil móvel com CPU emulada a 4× de lentidão. A verificação da cadeia acontece em paralelo ao PIN. O ensaio usa um servidor local e o perfil móvel usa emulação de navegador.
+
 **Cache offline.** O service worker guarda três arquivos públicos de uma versão validada e usa o cache dessa versão se a abertura online falhar. Respostas de navegação e endereços com parâmetros ficam fora do cache do app. O diagnóstico passa a durar apenas pela sessão e é limpo ao trancar. Endereços compartilhados, arquivos exportados e histórico geral dependem do navegador e do sistema operacional.
 
 ## Conferência pública da emissão
 
 O Scan em `/#scan` abre a consulta pública da emissão sem desbloquear a carteira. A altura e o hash identificam a cadeia que o navegador conferiu. Um arquivo `.lumen` exportado de **Sincronizar blocos** pode ser verificado nessa tela. Os blocos importados ficam apenas na sessão da consulta pública. A emissão de cada bloco é o maior valor entre zero e a diferença entre a coinbase e as taxas. O restante a minerar é a soma das recompensas futuras válidas pela programação de consenso.
+
+O número de blocos minerados corresponde à altura da cadeia ativa, com zero na gênese. O Universo reserva os cubos para blocos aceitos e representa o trabalho em andamento por pontos de luz. A regressão compara a contagem com o arquivo da cadeia exportado e com o Scan público após importação.
 
 ## Canais de envio e recebimento
 

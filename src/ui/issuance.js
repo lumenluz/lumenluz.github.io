@@ -5,8 +5,8 @@ import { decodePacket, PKT } from '../core/packets.js';
 export function issuancePanel(chain) {
   const { mined, remaining, unclaimed, cap } = chain.issuance();
   const amount = (value, label) => h('div', {}, h('b', {}, `${fmtLMN(value)} LMN`), h('span', {}, label));
-  return h('section', { class: 'panel issuance', 'aria-label': 'Emissão verificada' },
-    h('div', { class: 'stats' }, amount(mined, 'Minerados'), amount(remaining, 'Restam a minerar')),
+  return h('section', { class: 'panel issuance', 'aria-label': 'Emissão verificada', 'data-block-count': chain.height },
+    h('div', { class: 'stats' }, h('div',{}, h('b',{},chain.height.toLocaleString('pt-BR')),h('span',{},'Blocos minerados')), amount(mined, 'Emitidos'), amount(remaining, 'Restam a minerar')),
     h('p', { class: 'whisper' }, `Cadeia verificada neste aparelho · ${chain.net.id} · bloco #${chain.height.toLocaleString('pt-BR')}`),
     h('details', { class: 'scan-option' }, h('summary', {}, 'Conferir cálculo'),
       h('p', {}, 'Minerados soma as novas moedas de cada bloco. Taxas reaproveitam moedas existentes.'),
