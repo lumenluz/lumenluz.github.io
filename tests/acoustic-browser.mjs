@@ -44,7 +44,7 @@ try{
    if(!drop)await to.p.evaluate(f=>window.qaReceiveWave(f),frame);
  });
  for(const d of [a,b]){
-   await d.p.goto(url+(ofdm?'/?codec=ofdm':''));await d.p.getByRole('button',{name:'acender',exact:true}).click();
+   await d.p.goto(url+(ofdm?'/?codec=ofdm':'/?codec=fsk'));await d.p.getByRole('button',{name:'acender',exact:true}).click();
    for(let i=0;i<2;i++){await d.p.getByText(i?'repita a senha':'crie uma senha de 6 números',{exact:true}).waitFor();for(const digit of '123456')await d.p.getByRole('button',{name:digit,exact:true}).click();}
    await d.p.locator('.universe-live').waitFor();
  }
@@ -54,8 +54,10 @@ try{
  await a.p.locator('.main-mine').click();
  await a.p.waitForFunction(()=>document.querySelector('.main-mine')?.getAttribute('aria-pressed')==='false');
  await a.p.locator('.universe-dock').getByRole('button',{name:'Transferir',exact:true}).click();
+ await a.p.locator('.channel-choice').getByRole('button',{name:'Som',exact:true}).click();
  await a.p.waitForFunction(()=>document.querySelector('.rx-body')?.dataset.micState==='active');
  await b.p.locator('.universe-dock').getByRole('button',{name:'Receber',exact:true}).click();
+ await b.p.locator('.channel-choice').getByRole('button',{name:'Som',exact:true}).click();
  await b.p.waitForFunction(()=>document.querySelector('.rx-body')?.dataset.micState==='active');
  await b.p.waitForFunction(()=>document.querySelector('.product-receive')?.dataset.phase==='announce',{},{timeout:15000});
  assert.equal(await b.p.locator('.conversation-content>.link-pulse:visible').count(),1);

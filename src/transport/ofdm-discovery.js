@@ -2,7 +2,7 @@
 import {crc32,concatBytes,u16be,u32be,readU16be,readU32be} from '../core/bytes.js';
 import {readLink} from './link.js';
 const modules=new Map(),HEADER=5,MAX=128,MODE=16;
-export function ofdmEnabled(){try{return new URLSearchParams(location.search).get('codec')==='ofdm';}catch{return false;}}
+export function ofdmEnabled(){try{return new URLSearchParams(location.search).get('codec')!=='fsk';}catch{return false;}}
 export function ofdmSupported(rate){return (rate===44100||rate===48000)&&typeof WebAssembly!=='undefined'&&!!globalThis.LUMEN_OFDM_WASM?.['encoder-'+rate]&&!!globalThis.LUMEN_OFDM_WASM?.['decoder-'+rate];}
 function instance(kind,rate){
  if(!ofdmSupported(rate))throw Error('Frequência OFDM indisponível');

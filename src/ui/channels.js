@@ -43,8 +43,8 @@ function pills(options, value, onChange) {
 
 // ------------------------------------------------------------------ TRANSMISSOR
 
-export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, guided=false, initialProfile, maxRepairs=4, onRequestSound } = {}) {
-  let mode = 'som';
+export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, guided=false, initialProfile, maxRepairs=4, onRequestSound, initialMode='som' } = {}) {
+  let mode = ['som','luz','texto'].includes(initialMode)?initialMode:'som';
   let profile = PROFILES[initialProfile]?initialProfile:PROFILES[prefs.profile] ? prefs.profile : 'normal';
   let player = null, qr = null, epoch=0, playing=false, startSound=null, destroyed=false, transfer=null, repairRounds=0;
   const segmented=()=>packet.length>360||estimateSeconds(packet.length,profile)>SOUND_MAX_SECONDS;
@@ -135,8 +135,8 @@ export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, g
 
 // ------------------------------------------------------------------ RECEPTOR
 
-export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,onSignal,onMode,onState,guided=false,maxRepairs=4,discovery=false }) {
-  let mode = 'mic';
+export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,onSignal,onMode,onState,guided=false,maxRepairs=4,discovery=false,initialMode='mic',hidePicker=false }) {
+  let mode = ['mic','cam','file','text'].includes(initialMode)?initialMode:'mic';
   let profile = PROFILES[prefs.profile] ? prefs.profile : 'normal';
   const fragments=new FragmentReceiver();let repairTimer=null,repairPlayer=null,repairCount=0,destroyed=false,queue=Promise.resolve(),starting=null;
   let mic = null, cam = null, spectrum = null, startListening=null, generation=0;
@@ -224,20 +224,22 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
     };
     btn.onclick = async () => {
       if (cam) { stopAll(); btn.classList.remove('live'); return; }
+      const token=generation;let candidate;
       try {
-        cam = new CameraReceiver({
+        cam = candidate = new CameraReceiver({
           video,
           onProgress: (n, t) => { setProg(n / t); setStatus(`${n} / ${t}`, 'live'); },
           onPacket: (bytes) => { setProg(1); setStatus('recebido por luz · completo', 'ok'); deliver(bytes, 'luz'); },
         });
-        try { await cam.start(devId); } catch { await cam.start(); } // câmera salva sumiu: volta ao padrão
+        try { await candidate.start(devId); } catch { if(destroyed||token!==generation||cam!==candidate){candidate.stop();return;}await candidate.start(); } // câmera salva sumiu: volta ao padrão
+        if(destroyed||token!==generation||cam!==candidate){candidate.stop();return;}
         btn.classList.add('live');
         setStatus('', 'live');
         swap.style.display = (await CameraReceiver.cameras()).length > 1 ? '' : 'none';
-      } catch (e) { cam = null; btn.classList.remove('live'); setStatus(`toque para ligar a câmera · ${e.message}`, 'warn'); }
+      } catch (e) { candidate?.stop();if(token===generation&&cam===candidate){cam = null; btn.classList.remove('live'); setStatus(`toque para ligar a câmera · ${e.message}`, 'warn');} }
     };
     // Liga sozinha (um toque a menos). Se o navegador exigir toque, o botão continua ali.
-    requestAnimationFrame(() => { if (video.isConnected && !cam) btn.click(); });
+    requestAnimationFrame(() => { if (!destroyed&&video.isConnected && !cam) btn.click(); });
     return h('div', {}, h('div', { class: 'cam-wrap' }, video, h('div', { class: 'cam-frame' }), btn), h('div', { class: 'row center' }, swap));
   };
 
@@ -287,7 +289,7 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
   const snapshot=()=>({sampleRate:measured.sampleRate,samples:measured.samples,levelDbfs:measured.rms>0?Math.round(20*Math.log10(measured.rms)):null,toneFraction:performance.now()-lastTone<2500?Number(measured.toneFraction.toFixed(2)):null,profile:measured.profile||null,packets:measured.packets||0,settings:measured.settings||{},status:measured.status||'',lastError:measured.lastError||''});
   const refreshDiagnostic=()=>{const d=snapshot();reading.textContent='Amostras: '+d.samples+' · '+d.sampleRate+' Hz\nNível: '+(d.levelDbfs===null?'sem sinal':d.levelDbfs+' dBFS')+'\nPerfil: '+(d.profile||'não detectado')+'\nPacotes válidos: '+d.packets+'\n'+(d.lastError||d.status);};
   const diagnostic=h('details',{class:'audio-diagnostic',ontoggle:()=>{if(diagnostic.open)refreshDiagnostic();}},h('summary',{},'Diagnóstico de áudio'),reading,h('button',{class:'link',onclick:refreshDiagnostic},'Atualizar leitura'),h('button',{class:'link',onclick:()=>downloadBlob(new Blob([JSON.stringify(snapshot(),null,2)],{type:'application/json'}),'lumen-diagnostico.json')},'Exportar diagnóstico'));
-  const el = h('div', { class: 'rx'+(guided?' guided-channel':'') }, body, bar, status, guided?h('details',{class:'channel-alternatives'},h('summary',{},'Outros meios'),picker,diagnostic):picker);
+  const el = h('div', { class: 'rx'+(guided?' guided-channel':'') }, body, bar, status, hidePicker?diagnostic:guided?h('details',{class:'channel-alternatives'},h('summary',{},'Outros meios'),picker,diagnostic):picker);
   render();
   return { el, destroy:()=>{destroyed=true;stopAll();}, startListening:()=>mode==='mic'&&startListening?startListening():Promise.resolve(false), isListening:()=>!!mic?.running,pause:()=>{stopAll();body.querySelector('.listen')?.classList.remove('live');},selectFile:()=>{if(!destroyed)picker.querySelector('[aria-label="Gravação"]')?.click();},quality:()=>({...measured,toneFraction:performance.now()-lastTone<2500?measured.toneFraction:0}) };
 }

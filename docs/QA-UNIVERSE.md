@@ -118,3 +118,6 @@ A revisão de UI não integra o protocolo experimental de pagamento; confirmaç�
 
 ### OFDM browser integration, experimental
 - Opt-in ?codec=ofdm only. QPSK short/normal, native modules at 44.1/48 kHz; dual receive with native FSK and native fallback on retry/unsupported WASM or sample rate. Existing discovery frames with CRC and nonce checks. Native signed payments, ACKs, archive and QR unchanged. Offline single HTML embeds all modules; no external requests. CSP permits WASM compilation only, not general unsafe-eval. Require exact binary round trips at both rates and evidence of both peers decoding OFDM in the browser fault-injection test. Physical phones and dependency provenance remain open. Not approved for public deployment.
+
+### Channel selection / combined testnet candidate
+Four accessible symbols before media activation. Receiver shows receive code before scan/import. OFDM first on supported rates, native fallback; ?codec=fsk preserves original path. Bluetooth/IR not shipped. Camera cancellation invalidates pending permission results. Includes autonomy v3. Full regressions and physical validation required; no mainnet authorization.

@@ -79,10 +79,10 @@ try{
  const hideExplore=async()=>{const el=p.locator('.universe-exploration');if(await el.evaluate(e=>e.open))await el.locator('summary').click();};
  await assertIconHome();
  await p.locator('.universe-dock').getByRole('button',{name:'Transferir',exact:true}).click();
- await p.locator('.product-send .rx').waitFor();
+ await p.locator('.product-send .channel-choice').waitFor();
  await p.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
  await p.locator('.universe-dock').getByRole('button',{name:'Receber',exact:true}).click();
- await p.locator('.product-receive .tx').waitFor({state:'attached'});
+ await p.locator('.product-receive .channel-choice').waitFor();
  await p.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
  await p.locator('.universe-live').waitFor();
 
@@ -163,7 +163,7 @@ try{
   for(const [tile,selector] of [['Transferir','.product-send'],['Receber','.product-receive'],['Scan · cadeia e confirmações','.screen.chain']]){
    if(tile.startsWith('Scan'))await openCommand(tile);else await p.locator('.universe-dock').getByRole('button',{name:tile,exact:true}).click();
    await p.locator(selector).waitFor();
-   if(tile==='Receber')await p.locator('.product-receive .tx').waitFor({state:'attached'});
+   if(tile==='Receber'||tile==='Transferir'){await p.locator('.channel-choice').waitFor();assert.equal(await p.locator('.channel-choice button').count(),4);assert.equal(await p.locator('.channel-choice').innerText(),'');}
    if(tile.startsWith('Scan')){
     await p.locator('.scan-history>summary').click();
     assert.match(await p.locator('.product-confirmations').innerText(),/Ainda não há transferências/);
@@ -213,11 +213,15 @@ try{
    try{await ap.waitForFunction(condition,{},{timeout:15000});}
    catch(e){console.error('AUDIO DIAGNOSTIC '+name+' '+JSON.stringify(await ap.evaluate(()=>({requests:window.qaMedia.requests,mediaErrors:window.qaMedia.errors,played:window.qaMedia.played,tracks:window.qaMedia.tracks.map(t=>({state:t.readyState,muted:t.muted,enabled:t.enabled})),hardware:document.querySelector('.rx-body')?.dataset.micState,status:document.querySelector('.rx .status')?.textContent,secure:isSecureContext,activation:navigator.userActivation?.hasBeenActive,transmit:document.querySelector('.tx .meta')?.textContent}))),ae);await ap.screenshot({path:out+'/FAILED-'+name+'.png',fullPage:true});throw e;}
  };
+ await ap.locator('.channel-choice').waitFor();assert.deepEqual(await ap.evaluate(()=>[window.qaMedia.requests,window.qaMedia.played]),[0,0]);
+ await ap.locator('.channel-choice').getByRole('button',{name:'Som',exact:true}).click();
  await mediaCheck('send-listening',()=>window.qaMedia.requests===1&&window.qaMedia.tracks.some(t=>t.readyState==='live')&&document.querySelector('.rx-body')?.dataset.micState==='active');
  await ap.screenshot({path:out+'/sound-send-listening.png',fullPage:true});
  await ap.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
  await ap.waitForFunction(()=>window.qaMedia.tracks.every(t=>t.readyState==='ended'));
  await ap.locator('.universe-dock').getByRole('button',{name:'Receber',exact:true}).click();
+ await ap.locator('.channel-choice').waitFor();assert.deepEqual(await ap.evaluate(()=>[window.qaMedia.requests,window.qaMedia.played]),[1,0]);
+ await ap.locator('.channel-choice').getByRole('button',{name:'Som',exact:true}).click();
  await mediaCheck('receive-playing',()=>window.qaMedia.requests===2&&window.qaMedia.played>0&&window.qaMedia.tracks.some(t=>t.readyState==='live')&&document.querySelector('.rx-body')?.dataset.micState==='active');
  await ap.screenshot({path:out+'/sound-receive-active.png',fullPage:true});
  await ap.getByRole('button',{name:'Voltar ao universo',exact:true}).click();

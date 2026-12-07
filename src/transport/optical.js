@@ -85,6 +85,7 @@ export class CameraReceiver {
     this.assembler = new FrameAssembler(onPacket, onProgress);
     this.onText = onText;
     this.running = false;
+    this.generation=0;
     this.canvas = document.createElement('canvas');
   }
 
@@ -98,13 +99,17 @@ export class CameraReceiver {
    * ao mesmo tempo (é o que deixa o pagamento chegar sem segundo passo). 'trocar câmera' muda.
    */
   async start(deviceId, facing = 'user') {
+    this.stop();const token=this.generation;
     const video = deviceId
       ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
       : { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } };
-    this.stream = await navigator.mediaDevices.getUserMedia({ video });
+    const stream=await navigator.mediaDevices.getUserMedia({ video });
+    if(token!==this.generation){stream.getTracks().forEach(t=>t.stop());throw Error('Câmera cancelada');}
+    this.stream=stream;
     this.deviceId = this.stream.getVideoTracks()[0]?.getSettings?.().deviceId;
     // foco contínuo onde o aparelho deixar (celulares Android)
     try { await this.stream.getVideoTracks()[0].applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch { /* ok */ }
+    if(token!==this.generation)throw Error('Câmera cancelada');
     this.video.srcObject = this.stream;
     this.video.setAttribute('playsinline', '');
     await this.video.play();
@@ -114,8 +119,9 @@ export class CameraReceiver {
         if (formats.includes('qr_code')) this.detector = new window.BarcodeDetector({ formats: ['qr_code'] });
       } catch { /* usa jsQR */ }
     }
+    if(token!==this.generation)throw Error('Câmera cancelada');
     this.running = true;
-    this._loop();
+    this._loop(token);
   }
 
   async _scan() {
@@ -151,11 +157,11 @@ export class CameraReceiver {
     return res?.data || null;
   }
 
-  async _loop() {
-    while (this.running) {
+  async _loop(token) {
+    while (this.running&&token===this.generation) {
       try {
         const text = await this._scan();
-        if (text) { this.onText?.(text); this.assembler.push(text); }
+        if (text&&this.running&&token===this.generation) { this.onText?.(text); this.assembler.push(text); }
       } catch (e) { console.warn(e); }
       // ~10 leituras por segundo no máximo: mais que isso só trava o aparelho (o QR muda 5×/s)
       await new Promise((r) => setTimeout(r, 70));
@@ -163,8 +169,9 @@ export class CameraReceiver {
   }
 
   stop() {
-    this.running = false;
+    this.generation++;this.running = false;
     this.stream?.getTracks().forEach((t) => t.stop());
+    if(this.video.srcObject===this.stream)this.video.srcObject=null;
     this.stream = null;
   }
 }

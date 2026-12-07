@@ -873,3 +873,5 @@ body.single-return .top .net{font-size:10px}
 .transfer-background[hidden]{display:none!important}
 
 .universe-live .transfer-notice{z-index:30;pointer-events:auto}
+
+.channel-choice{display:grid;grid-template-columns:repeat(2,minmax(70px,110px));gap:clamp(18px,5vw,32px);justify-content:center;align-items:center;width:100%;padding:clamp(20px,8vh,65px) 0}.product-shell .channel-choice-symbol.material-command{width:100%;aspect-ratio:1;min-height:70px;border-radius:30%;padding:14px;background:linear-gradient(145deg,#2c302f,#171b1c 75%);box-shadow:inset 0 1px 0 #bdb8a326,0 10px 24px #0004;color:#d7d0bf}.manual-channel-panel{width:100%;max-width:390px;min-width:0;display:grid;justify-items:center;gap:16px}.manual-channel-panel>.tx,.manual-channel-panel>.rx{width:100%;min-width:0;margin:0;background:none;border:0;padding:0}.conversation-flow[data-phase=channel]{align-content:center;min-height:min(64vh,510px)}@media(max-height:480px) and (orientation:landscape){.channel-choice{grid-template-columns:repeat(4,minmax(56px,88px));gap:14px;padding:12px 0}.conversation-flow[data-phase=channel]{min-height:0}}
