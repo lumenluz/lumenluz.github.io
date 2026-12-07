@@ -1,6 +1,16 @@
 // Shared decoded packet dispatch: used by UI and the acoustic integration laboratory.
 import {decodePacket,PKT} from '../core/packets.js';
 import {decodeTx} from '../core/tx.js';
+import {toHex} from '../core/bytes.js';
+// Conservative preflight for the experimental direct flow only: no signing when
+// the receiver's advertised tip is not on our active chain, or proof is incomplete.
+export function directProofStatus(chain,locator){
+ if(!locator?.length||locator[0].length!==8)return {ok:false,reason:'unknown-tip'};
+ const proof=chain.blocksAfterLocator([locator[0]],24000);
+ if(chain.best[proof.fork]?.slice(0,16)!==toHex(locator[0]))return {ok:false,reason:'different-chain'};
+ if(!proof.complete)return {ok:false,reason:'incomplete-proof'};
+ return {ok:true,proof};
+}
 export async function handlePacket(ctx, bytes, origin) {
   const { chain } = ctx;
   const p = decodePacket(bytes);

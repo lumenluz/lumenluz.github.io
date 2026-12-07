@@ -38,3 +38,17 @@ for(const rate of [44100,48000]){
  let result;for(let i=0;i<transfer.frames.length;i++){assert.ok(bytesEqual(got[i],frames[i]));const r=await collector.push(got[i]);if(r.packet)result=r.packet;}
  assert.ok(bytesEqual(result,payload));assert.ok(bytesEqual(got.at(-1),frames.at(-1)));console.log('FULL OFDM fragments and ACK',rate,'Hz',got.length);
 }
+
+import {directProofStatus} from '../src/transport/delivery.js';
+const tip=Uint8Array.of(1,2,3,4,5,6,7,8),directAddress=encodeReceiveCode([addr],[tip]),directAck=encodeAck(new Uint8Array(32));
+for(const rate of [44100,48000]){
+ const frames=[directAddress,directAck],got=[],rx=createOfdmDiscoveryDecoder(rate,b=>got.push(b),{full:true});
+ const lengths=[];for(const frame of frames){const wave=encodeOfdmDiscovery(frame,rate,.8,true);lengths.push(wave.length);for(let i=0;i<wave.length;i+=1024)rx.push(wave.subarray(i,i+1024));rx.push(new Float32Array(rate));}
+ rx.destroy();assert.equal(got.length,2);assert.ok(got.every((x,i)=>bytesEqual(x,frames[i])));assert.equal(lengths[0],lengths[1]);assert.ok(lengths[0]/rate<2);console.log('DIRECT OFDM address and receipt',rate,lengths[0]/rate);
+}
+const chain={best:['0102030405060708'+'0'.repeat(48)],blocksAfterLocator:()=>({fork:0,blocks:[],complete:true})};
+assert.ok(directProofStatus(chain,[tip]).ok);
+assert.equal(directProofStatus(chain,[new Uint8Array(8)]).reason,'different-chain');
+assert.equal(directProofStatus(chain,[]).reason,'unknown-tip');
+chain.blocksAfterLocator=()=>({fork:0,blocks:[],complete:false});assert.equal(directProofStatus(chain,[tip]).reason,'incomplete-proof');
+console.log('DIRECT PREFLIGHT: shared tip, unknown tip, divergent tip and incomplete proof');
