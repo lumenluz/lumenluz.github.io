@@ -317,7 +317,9 @@ async function pagedHistory(browser) {
     for (const digit of '123456') await page.getByRole('button', { name: digit, exact: true }).click();
     await page.locator('.universe-live').waitFor();
     assert.deepEqual(await page.evaluate(() => window.qaBlockPages), [64, 64, 3]);
-    assert.equal(await page.locator('.universe-canvas').getAttribute('data-chain-height'), '0');
+    const painted = page.locator('.universe-canvas[data-chain-height]');
+    await painted.waitFor();
+    assert.equal(await painted.getAttribute('data-chain-height'), '0');
   } finally { await ctx.close(); }
 }
 
