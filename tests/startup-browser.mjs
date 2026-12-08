@@ -225,8 +225,9 @@ async function stalledLockedStorage(browser) {
     assert.equal(await page.evaluate(() => window.qaChainOpens), 0, 'o PIN não espera pelos dados locais');
     await page.getByRole('button', { name: '1', exact: true }).click();
     assert.equal(await page.locator('.pin-dots .on').count(), 1);
-    for (const digit of '23456') await page.keyboard.press(digit);
-    await page.waitForFunction(() => window.qaChainOpens === 1);
+    for (const digit of '23456') await page.getByRole('button', { name: digit, exact: true }).click();
+    await page.locator('.startup').waitFor();
+    assert.equal(await page.evaluate(() => window.qaChainOpens), 1);
     await page.clock.fastForward(13_000);
     await page.getByText('A abertura dos dados locais está demorando.', { exact: true }).waitFor();
     await retry.click();
