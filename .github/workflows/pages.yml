@@ -24,7 +24,12 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm install --no-save --package-lock=false playwright@1.56.1
-      - run: npx playwright install --with-deps chromium
+      - name: Instalar e iniciar o Chromium
+        run: |
+          npx playwright install chromium
+          if ! node --input-type=module -e 'import { chromium } from "playwright"; const browser = await chromium.launch(); await browser.close();'; then
+            npx playwright install-deps chromium
+          fi
       - run: node tests/startup-browser.mjs
       - run: node tests/universe-browser.mjs
       - run: node tests/receive-channels-browser.mjs
