@@ -112,6 +112,7 @@ try{
      const {encodeBlocks}=await import('../src/core/packets.js');
      await b.p.goto(url+'/#cadeia');
      await b.p.reload();
+     await b.p.getByRole('button',{name:'acender',exact:true}).click();
      for(const digit of '123456')await b.p.getByRole('button',{name:digit,exact:true}).click();
      await b.p.locator('.product-command-menu > summary').click();
      await b.p.locator('.product-command').getByText('Scan · cadeia e confirmações',{exact:true}).click();
