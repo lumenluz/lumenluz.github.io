@@ -29,6 +29,7 @@ await simulate({name:'clean'});
 for(const kind of Object.values(LINK))await simulate({name:'lost '+kind,drops:[kind]});
 await simulate({name:'two lost probes',drops:[LINK.PROBE,LINK.PROBE]});
 await simulate({name:'browser fault pattern',drops:[LINK.PROBE,LINK.ACCEPT,LINK.READY]});
+await simulate({name:'three lost readiness frames retain the negotiated OFDM codec',drops:[LINK.READY,LINK.READY,LINK.READY]});
 await simulate({name:'old peer fallback',legacy:true});
 
 await simulate({name:'v1 browser fault pattern',mode:'ofdm',drops:[LINK.PROBE,LINK.ACCEPT,LINK.READY]});
