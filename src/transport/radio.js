@@ -5,7 +5,7 @@ import { headerHash, HEADER_BYTES } from '../core/block.js';
 import { handlePacket, paymentLocator } from './delivery.js';
 import { MAX_TRANSFER_BYTES } from './fragments.js';
 
-export const RADIO_BATCH_BYTES = 1800;
+export const RADIO_BATCH_BYTES = 8192;
 export const RADIO_FILE_BYTES = MAX_TRANSFER_BYTES;
 const RADIO_HEADER_BYTES = 42;
 
@@ -19,7 +19,7 @@ export function radioRequest(chain, cursor) {
 }
 
 export function radioReply(chain, hashes, maxBytes = RADIO_BATCH_BYTES) {
-  if (!hashes.length || hashes.length > 11 || hashes.at(-1).length !== 8 ||
+  if (!hashes.length || hashes.at(-1).length !== 8 ||
       toHex(hashes.at(-1)) !== chain.genesisHex.slice(0, 16)) throw Error('Pedido de blocos de outra rede ou inválido');
   const { blocks } = chain.blocksAfterLocator(hashes, maxBytes - RADIO_HEADER_BYTES);
   const batch = [];
@@ -43,12 +43,17 @@ export async function radioImport(ctx, bytes, origin) {
     const counts = await ctx.chain.importBlocks(packet.blocks);
     const tip = { hex: toHex(packet.tip), height: packet.height };
     const valid = !counts['inválido'] && !counts['órfão'];
-    const last = packet.blocks.at(-1);
     let cursor = null;
-    if (valid && last) {
-      const hex = toHex(await headerHash(last.subarray(0, HEADER_BYTES)));
-      const entry = ctx.chain.entries.get(hex);
-      if (entry?.status === 'valid' && bytesEqual(entry.bytes, last)) cursor = { hex, height: entry.height, target: tip.hex };
+    if (!counts['inválido']) {
+      for (let i = packet.blocks.length - 1; i >= 0; i--) {
+        const blk = packet.blocks[i];
+        const hex = toHex(await headerHash(blk.subarray(0, HEADER_BYTES)));
+        const entry = ctx.chain.entries.get(hex);
+        if (entry?.status === 'valid' && bytesEqual(entry.bytes, blk)) {
+          cursor = { hex, height: entry.height, target: tip.hex };
+          break;
+        }
+      }
     }
     return { kind: 'station-blocks', counts, tip, valid, cursor };
   }
