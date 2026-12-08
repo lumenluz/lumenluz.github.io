@@ -5,7 +5,7 @@ import { headerHash, HEADER_BYTES } from '../core/block.js';
 import { handlePacket, paymentLocator } from './delivery.js';
 import { MAX_TRANSFER_BYTES } from './fragments.js';
 
-export const RADIO_BATCH_BYTES = 8192;
+export const RADIO_BATCH_BYTES = 1800;
 export const RADIO_FILE_BYTES = MAX_TRANSFER_BYTES;
 const RADIO_HEADER_BYTES = 42;
 
