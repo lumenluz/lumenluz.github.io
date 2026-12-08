@@ -250,8 +250,11 @@ try{
    Object.defineProperty(document,'hidden',{configurable:true,value:true});
    document.dispatchEvent(new Event('visibilitychange'));
  });
- assert.equal(await p.evaluate(()=>window.qaMiningWorkers.active),0,'mineração pausa ao sair do primeiro plano');
+ assert.equal(await p.evaluate(()=>window.qaMiningWorkers.active),1,'mineração continua em segundo plano até o usuário desligar');
  await p.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));});
+ assert.equal(await mine.getAttribute('aria-pressed'),'true');
+ await mine.click();
+ await p.waitForFunction(()=>window.qaMiningWorkers.active===0);
  assert.equal(await mine.getAttribute('aria-pressed'),'false');
  await p.screenshot({path:out+'/universe-after-mining-no-blocks.png'});
  assert.equal(await p.locator('.screen.mine,.screen.home,.product-dock:visible').count(),0,'duplicate screens absent');
