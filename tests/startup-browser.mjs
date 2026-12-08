@@ -196,7 +196,7 @@ async function stalledStorage(browser) {
   } finally { await ctx.close(); }
 }
 
-async function stalledLockedStorage(browser) {
+async function stalledLockedStorage(browser, engine) {
   const ctx = await browser.newContext({ viewport: { width: 1087, height: 772 } });
   try {
     await ctx.addInitScript(({ walletKey, walletRecord }) => {
@@ -212,7 +212,10 @@ async function stalledLockedStorage(browser) {
       };
     }, { walletKey, walletRecord });
     const page = await ctx.newPage();
-    await page.clock.install();
+    // Keep WebKit's native timers during the PIN computation. Its virtual clock can
+    // delay delivery of a WebCrypto result after a large time jump.
+    const simulateClock = engine !== 'webkit';
+    if (simulateClock) await page.clock.install();
     await page.goto(url);
     await openPin(page);
     const retry = page.getByRole('button', { name: 'Tentar novamente' });
@@ -221,14 +224,15 @@ async function stalledLockedStorage(browser) {
     assert.equal(await page.locator('.pin-dots .on').count(), 1);
     await page.keyboard.press('Backspace');
     assert.equal(await page.locator('.pin-dots .on').count(), 0);
-    await page.clock.fastForward(4 * 60_000);
+    if (simulateClock) await page.clock.fastForward(4 * 60_000);
     assert.equal(await page.evaluate(() => window.qaChainOpens), 0, 'o PIN não espera pelos dados locais');
     await page.getByRole('button', { name: '1', exact: true }).click();
     assert.equal(await page.locator('.pin-dots .on').count(), 1);
     for (const digit of '23456') await page.getByRole('button', { name: digit, exact: true }).click();
-    await page.locator('.startup').waitFor();
+    try { await page.locator('.startup').waitFor({ timeout: 15_000 }); }
+    catch (error) { console.error('PIN startup state:', await page.locator('main.view').innerText()); throw error; }
     assert.equal(await page.evaluate(() => window.qaChainOpens), 1);
-    await page.clock.fastForward(13_000);
+    if (simulateClock) await page.clock.fastForward(13_000);
     await page.getByText('A abertura dos dados locais está demorando.', { exact: true }).waitFor();
     await retry.click();
     await openPin(page);
@@ -327,7 +331,7 @@ try {
       await retryStorage(browser);
       await cachedPublicFiles(browser, name);
       await stalledStorage(browser);
-      await stalledLockedStorage(browser);
+      await stalledLockedStorage(browser, name);
       await pinRecovery(browser);
       const profiles = { chromium: ['Desktop Chrome', 'Pixel 7'], firefox: ['Desktop Firefox'], webkit: ['iPhone 13'] };
       for (const profile of profiles[name]) await sameJourney(browser, profile);
