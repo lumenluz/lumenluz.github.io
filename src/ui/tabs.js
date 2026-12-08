@@ -11,7 +11,7 @@ import { makeTransmitter, makeReceiver } from './channels.js';
 import {unlockSound,playPacket,retainAudio} from '../transport/audio.js';
 import { drawNoteSeal, Constellation, MinerOrb, logoSVG, celebrate,emissionWave } from './visual.js';
 import { addressToText, shortHex } from '../core/address.js';
-import { decodePacket, encodeReceiveCode, encodePayment, encodeLocator, encodeBlocks, encodeAck, encodePair, encodeSessionHello, encodeSessionOffer, PKT } from '../core/packets.js';
+import { decodePacket, encodeReceiveCode, encodePayment, encodeLocator, encodeBlocks, encodeAck, encodePair, encodeSessionHello, encodeSessionOffer, encodeSessionAckSeen, PKT } from '../core/packets.js';
 import { decodeTx } from '../core/tx.js';
 import { toHex, fromBase64, textDecoder, bytesEqual, randomBytes } from '../core/bytes.js';
 import { COIN, fmtLMN, parseLMN, blockReward } from '../core/params.js';
@@ -281,6 +281,9 @@ function directAudio(){return transportLab()?.direct === true;}
 function directFull(){return directAudio()&&fullOfdmEnabled();}
 const audioGuard = () => new Promise(resolve => setTimeout(resolve, 500));
 const SOUND_START_DELAY = 2000;
+const SOUND_RECEIPT_ECHO_DELAY = 2100;
+const SOUND_RECEIPT_RETRY_DELAY = 5000;
+const SOUND_RECEIPT_WAIT = 17000;
 function channelChoice(onChoose){
  const options=[['mic','Som','sound'],['cam','QR','light'],['file','Gravação','file'],['text','Texto','text'],['radio','Rádio','radio']];
  return h('div',{class:'channel-choice',role:'group','aria-label':'Meios de conexão'},...options.map(([mode,label,icon])=>h('button',{class:'material-command channel-choice-symbol',type:'button',title:label,'aria-label':label,'data-channel':mode,onclick:()=>mode==='radio'?go('radio'):onChoose(mode)},materialIcon(icon,42))));
@@ -451,9 +454,9 @@ export function sendTab(ctx, refresh, cleanup) {
     const allowSound = !!session || !quickAudio();
     diag('session',{role:'send',kind:'payment',bytes:soundPacket.length,proofBlocks:session?0:proof.blocks.length,chainHeight:chain.height,codec:fast?'ofdm-full':'fsk'});const amount=fmtLMN(value)+' LMN';
     const stage=conversationStage(root);
-    let ended=false,arrived=false,waitTimer=null,absoluteTimer=null,starting=false,tx,ackRx,allowLong=false,autoRetried=false;
-    const endMedia=()=>{clearTimeout(waitTimer);clearTimeout(absoluteTimer);waitTimer=null;absoluteTimer=null;tx?.pause();ackRx?.pause();};
-    const record=(receipt)=>{if(ended||closed)return;ended=true;endMedia();tx.destroy();ackRx.destroy();ctx.transferRecord={txid:txidHex,value,kind:'enviado',receipt};go('transacao');};
+    let ended=false,arrived=false,waitTimer=null,absoluteTimer=null,starting=false,tx,ackRx,allowLong=false,autoRetried=false,echoPlayer=null,echoTimer=null;
+    const endMedia=()=>{clearTimeout(waitTimer);clearTimeout(absoluteTimer);clearTimeout(echoTimer);waitTimer=null;absoluteTimer=null;echoPlayer?.stop();tx?.pause();ackRx?.pause();};
+    const record=(receipt)=>{if(ended||closed)return;ended=true;endMedia();tx.destroy();ackRx.destroy();ctx.transferRecord={txid:txidHex,value,kind:'enviado',receipt,channel:session?'som':undefined};go('transacao');};
     const retry=h('button',{class:'cta',hidden:true,onclick:()=>{void unlockSound();void start(allowLong);}},'Reenviar mesmo pagamento');
     const native=h('button',{class:'link',hidden:true,onclick:()=>{tx.useNative();fast=false;void start(false);}},'Tentar som compatível');
     const qr=h('button',{class:'link',onclick:()=>{endMedia();tx.selectQR();stage.show('manual','Mostre o QR','O outro aparelho deve escolher Receber por QR.',tx.el);long.hidden=true;retry.hidden=true;}},'Enviar por QR');
@@ -472,7 +475,7 @@ export function sendTab(ctx, refresh, cleanup) {
           tx.useFragments();
           void start();
         } else failure('Nenhum recibo chegou. Você pode reenviar o mesmo pagamento.');
-      }, short ? 8000 : session && fast ? 25000 : 70000);
+      }, short ? SOUND_RECEIPT_WAIT : session && fast ? 25000 : 70000);
     };
     tx=makeTransmitter(packet,{filename:'lumen-pagamento',guided:true,initialMode:origin==='texto'?'texto':origin==='luz'||!allowSound?'luz':'som',initialProfile:'rapido',fullTransport:fast,strictOfdm:!!session,allowSound,maxRepairs:2,soundPacket,fullFrameBytes:session?OFDM_FRAME_BYTES:360,onRequestSound:()=>void start(allowLong),
       onState:event=>{if(ended||closed||arrived)return;if(event==='sending'){clearTimeout(waitTimer);stage.show('send','Enviando pagamento',amount,tx.el);}if(event==='sent')wait();if(event==='interrupted')failure('O som foi interrompido.');},
@@ -485,7 +488,23 @@ export function sendTab(ctx, refresh, cleanup) {
         if(ended||closed||arrived)return;
         const pending=p.pending||p.type===PKT.PENDING_ACK;
         diag('receipt',{role:'send',matched:true,result:pending?'pending':'signal'});
-        arrived=true;record(session?(pending?'pending-session':'validated-session'):(pending?'pending-signal':'signal'));
+        arrived=true;
+        if (!session) { record(pending?'pending-signal':'signal'); return; }
+        const receipt = pending ? 'pending-session' : 'validated-session';
+        clearTimeout(waitTimer);
+        clearTimeout(absoluteTimer);
+        stage.show('receipt-return', 'Recibo validado', amount, ackRx.el);
+        // The first copy can decode while the recipient is still playing the second.
+        echoTimer = setTimeout(async () => {
+          echoTimer = setTimeout(() => record(receipt), 4500);
+          try {
+            const player = await playPacket(encodeSessionAckSeen(p.signature), 'ofdm-full', { strictOfdm: true, volume: .8 });
+            if (ended || closed) { player.stop(); return; }
+            echoPlayer = player;
+            await player.done;
+          } catch { /* The signed receipt is already validated. */ }
+          finally { record(receipt); }
+        }, SOUND_RECEIPT_ECHO_DELAY);
       }catch{}
     }});
     const start=async(extended=false)=>{
@@ -534,9 +553,9 @@ export function receiveTab(ctx, refresh, cleanup) {
   let stage=null;
   const seen = new Set();
   let codeTx = null, rx = null, eye = null, ackTx = null, done = false, closed=false, generation=0, processing=0,announceTimer=null,announceAddress=null,paired=false,link=null,linkPlayer=null,linkPlaying=false,receiveTimer=null,receiveAbsolute=null;
-  let receiptSession = null;
+  let receiptSession = null, onReceiptReturn = null;
   cleanup.add(()=>{closed=true;generation++;});
-  const stopAll = () => { clearTimeout(receiveTimer);clearTimeout(receiveAbsolute);link?.stop();link=null;linkPlayer?.stop();linkPlayer=null;linkPlaying=false;receiptSession=null;clearTimeout(announceTimer);announceTimer=null;announceAddress=null;paired=false;root.dataset.peerDetected='false';codeTx?.destroy(); codeTx = null; rx?.destroy(); rx = null; eye?.stop(); eye = null; ackTx?.destroy(); ackTx = null; };
+  const stopAll = () => { clearTimeout(receiveTimer);clearTimeout(receiveAbsolute);link?.stop();link=null;linkPlayer?.stop();linkPlayer=null;linkPlaying=false;receiptSession=null;onReceiptReturn=null;clearTimeout(announceTimer);announceTimer=null;announceAddress=null;paired=false;root.dataset.peerDetected='false';codeTx?.destroy(); codeTx = null; rx?.destroy(); rx = null; eye?.stop(); eye = null; ackTx?.destroy(); ackTx = null; };
   cleanup.add(stopAll);
 
   const accept = async (bytes, origin, profile) => {
@@ -643,8 +662,9 @@ export function receiveTab(ctx, refresh, cleanup) {
         if (event === 'repair') stage.show('repair', 'Recuperando sinal', '', rx.el);
       },
       onPacket: async (bytes, origin, profile) => {
-        if (!live() || origin !== 'som' || profile !== 'ofdm-full' || readLink(bytes)) return;
+        if (closed || token !== generation || origin !== 'som' || profile !== 'ofdm-full' || readLink(bytes)) return;
         const packet = decodePacket(bytes);
+        if (done) { if (packet.type === PKT.SESSION_ACK_SEEN) onReceiptReturn?.(packet.tag); return; }
         if (packet.type === PKT.SESSION_HELLO) await answer(packet);
         if (receiptSession && (packet.type === PKT.TX || packet.type === PKT.PAYMENT)) await accept(bytes, origin, profile);
       }
@@ -748,22 +768,72 @@ export function receiveTab(ctx, refresh, cleanup) {
     if(mode!=='cam')panel.append(h('button',{class:'material-command channel-shortcut',title:'Copiar endereço','aria-label':'Copiar endereço',onclick:()=>copyText(text)},svgIcon('copy',22)));
   };
 
-  // sucesso: o valor, a prova, a confirmação ao vivo — e o "recebido" pela luz para quem pagou
+  const receiveSoundReceipt = (value, txidHex, pending, session) => {
+    clearTimeout(receiveTimer);
+    clearTimeout(receiveAbsolute);
+    stage = conversationStage(root);
+    const wave = outgoingSignal();
+    const title = pending ? 'Pagamento guardado' : 'Pagamento recebido';
+    stage.mount(wave.el);
+    stage.show('ack', title, 'Enviando recibo', wave.el);
+    let active = true, retryTimer;
+    const stop = () => { active = false; clearTimeout(deadline); clearTimeout(retryTimer); wave.stop(); };
+    const finish = receipt => {
+      if (!active || closed) return;
+      stop();
+      stopAll();
+      diag('receipt', { role: 'receive', result: receipt === 'heard' ? 'sent' : 'local' });
+      ctx.transferRecord = { txid: txidHex, value, kind: 'recebido', receipt, channel: 'som' };
+      go('transacao');
+    };
+    const deadline = setTimeout(() => finish('receipt-unanswered'), 24000);
+    cleanup.add(stop);
+    void (async () => {
+      try {
+        const ack = await signReceipt(session, fromHexStr(txidHex), pending);
+        const tag = decodePacket(ack).signature.subarray(0, 16);
+        onReceiptReturn = returned => { if (bytesEqual(returned, tag)) finish('heard'); };
+        const send = async (retry) => {
+          if (!active) return;
+          linkPlaying = true;
+          stage.show('ack', title, retry ? 'Reenviando recibo' : 'Enviando recibo', wave.el);
+          try {
+            const player = await playPacket(ack, 'ofdm-full', { volume: .8, strictOfdm: true, repeat: 2, onWave: (pcm, rate) => active && wave.feed(pcm, rate) });
+            if (!active) { player.stop(); return; }
+            linkPlayer = player;
+            await player.done;
+          } catch { /* Leave room for another attempt if this playback fails. */ }
+          if (!active) return;
+          linkPlaying = false;
+          linkPlayer = null;
+          stage.show('receipt-wait', title, 'Aguardando retorno', wave.el);
+          retryTimer = setTimeout(() => {
+            if (retry) finish('receipt-unanswered');
+            else void send(true);
+          }, SOUND_RECEIPT_RETRY_DELAY);
+        };
+        await audioGuard();
+        await send(false);
+      } catch { finish('receipt-unanswered'); }
+    })();
+  };
+
   const success=(value,txidHex,automatic=false,fast=false,pending=false,session=null)=>{
-    if(closed||done)return;root.dataset.keepTransfer='true';done=true;stopAll();
+    if(closed||done)return;root.dataset.keepTransfer='true';done=true;
+    if (session) { receiveSoundReceipt(value, txidHex, pending, session); return; }
+    stopAll();
     stage=conversationStage(root);
     const finish=receipt=>{if(closed)return;diag('receipt',{role:'receive',result:receipt});ackTx?.destroy();ackTx=null;ctx.transferRecord={txid:txidHex,value,kind:'recebido',receipt:pending?'pending-local':receipt};go('transacao');};
     if(!automatic){finish('local');return;}
     const wave=outgoingSignal(),signal=wave.el;
     stage.mount(signal);stage.show('ack',pending?'Pagamento guardado':'Pagamento recebido','Enviando recibo',signal);
-    // One logical receipt, with two OFDM copies inside a bounded playback.
     let player=null,cancelled=false;
     const timer=setTimeout(()=>{if(!closed&&!cancelled)finish('local');},10000);
     cleanup.add(()=>{cancelled=true;clearTimeout(timer);player?.stop();wave.stop();});
     void (async()=>{try{
-      const txid=fromHexStr(txidHex),ack=session?await signReceipt(session,txid,pending):encodeAck(txid,pending);
-      await new Promise(r=>setTimeout(r,session?500:1000));if(closed||cancelled)return;
-      player=await playPacket(ack,fast?'ofdm-full':'rapido',{volume:.8,strictOfdm:!!session,repeat:session&&fast?2:1,onWave:(pcm,sr)=>{if(!closed&&!cancelled)wave.feed(pcm,sr);}});
+      const ack=encodeAck(fromHexStr(txidHex),pending);
+      await new Promise(r=>setTimeout(r,1000));if(closed||cancelled)return;
+      player=await playPacket(ack,fast?'ofdm-full':'rapido',{volume:.8,onWave:(pcm,sr)=>{if(!closed&&!cancelled)wave.feed(pcm,sr);}});
       if(closed||cancelled){player.stop();return;}
       const ok=await player.done;if(!closed&&!cancelled){clearTimeout(timer);finish(ok?'sent':'local');}
     }catch{if(!closed&&!cancelled){clearTimeout(timer);finish('local');}}})();

@@ -28,7 +28,7 @@ export function describePaymentRecord(record, chain, published = false) {
     const amount = `${outgoing ? '−' : validated ? '+' : ''}${fmtLMN(record.value)} LMN`;
     const conf = confirmationLabel(chain, record.txid);
     if (included) return { status: 'included', title: conf, icon: 'check', amount, evidence: 'Validado neste aparelho', ledger };
-    if (outgoing && published && validated) return { status: 'published', title: 'Publicado', icon: 'send', amount, evidence: 'Recebido por um relay', ledger: conf };
+    if (outgoing && published && validated) return { status: 'published', title: 'Publicado', icon: 'send', amount, evidence: 'Recebido por um relay', ledger: conf, confirmation: conf };
     if (outgoing && validated) return { status: 'queued', title: 'Aguardando publicação', icon: 'clock', amount, evidence: 'Pagamento assinado', ledger: conf };
     if (validated) return { status: 'received', title: conf, icon: 'clock', amount, evidence: 'Pagamento recebido', ledger };
     return { status: 'review', title: pending ? 'Aguardando validação' : 'Fora da cadeia atual', icon: 'clock', amount,
@@ -41,5 +41,8 @@ export function describePaymentRecord(record, chain, published = false) {
         : pending ? ['waiting', 'Aguardando validação', 'clock', 'Dados guardados · valor indisponível']
           : ['rejected', 'Validação recusada', 'close', 'Valor indisponível'];
   const sign = outgoing ? '−' : validated ? '+' : '';
-  return { status, title, icon, evidence, ledger, amount: `${sign}${fmtLMN(record.value)} LMN` };
+  const acoustic = record.channel === 'som';
+  return { status, title, icon, ledger, amount: `${sign}${fmtLMN(record.value)} LMN`,
+    evidence: record.receipt === 'receipt-unanswered' ? `${evidence} · recibo sem retorno` : evidence,
+    confirmation: acoustic && (validated || pending) ? `${confirmationLabel(chain, record.txid)} na cadeia local` : '' };
 }

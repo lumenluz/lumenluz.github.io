@@ -13,6 +13,7 @@ const server=createServer(async(req,res)=>{try{const p=new URL(req.url,'http://l
 await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://localhost:'+server.address().port;const codec=process.env.LUMEN_DISCOVERY_CODEC,directFull=codec==='direct-ofdm',direct=codec==='direct'||directFull,full=codec==='ofdm-full'||directFull,ofdm=codec==='ofdm'||full;
 const quick=codec==='quick',quickLoss=process.env.LUMEN_QUICK_LOSS,quickShared=process.env.LUMEN_QUICK_SHARED==='1',quickLate=process.env.LUMEN_QUICK_LATE==='1';
 const dropOffers=quick&&process.env.LUMEN_QUICK_DROP_OFFERS==='1';
+const dropReceipt=quick&&process.env.LUMEN_QUICK_DROP_RECEIPT;
 const browser=await chromium.launch({headless:true,args:['--autoplay-policy=no-user-gesture-required','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
 const deadline=setTimeout(()=>{console.error('acoustic browser deadline');process.exit(1);},840000);
 const traces=[],errors=[];let a,b;
@@ -76,13 +77,15 @@ try{
    return{ctx,p,name,frames:0};
  };
  a=await setup('A');b=await setup('B');
- const lost=new Set();let discardedOffers=0;
+ const lost=new Set();let discardedOffers=0,discardedReceipts=0;
  for(const [from,to] of [[a,b],[b,a]])await from.p.exposeFunction('qaForwardWave',async frame=>{
    const n=++from.frames,key=frame.phase==='send'?'payment':frame.linkPhase;
    const target=quick?['1','auto'].includes(quickLoss)&&from.name==='A'&&key==='payment':direct?from.name==='A'&&key==='payment':from.name==='B'&&['announce','ready'].includes(key)||from.name==='A'&&['accept','payment'].includes(key);
    const lostOffer=dropOffers&&from.name==='B'&&frame.phase==='announce'&&discardedOffers<2;
    if(lostOffer)discardedOffers++;
-   const drop=lostOffer||target&&!lost.has(key);if(drop)lost.add(key);
+   const lostReceipt=from.name==='B'&&frame.phase==='ack'&&(dropReceipt==='all'||(dropReceipt==='1'&&!discardedReceipts));
+   if(lostReceipt)discardedReceipts++;
+   const drop=lostOffer||lostReceipt||target&&!lost.has(key);if(drop)lost.add(key);
    const discardFirstCopy=quick&&quickLoss==='1'&&from.name==='B'&&frame.phase==='ack';
    traces.push({from:from.name,n,seconds:frame.seconds,phase:frame.phase,linkPhase:frame.linkPhase,drop,key,discardFirstCopy,at:performance.now()});console.log('WIRE',JSON.stringify(traces.at(-1)));
    if(!drop)await to.p.evaluate(f=>window.qaReceiveWave(f),{...frame,discardFirstCopy});
@@ -173,17 +176,30 @@ try{
      assert.equal(await a.p.getByRole('button',{name:'Tentar som compatível',exact:true}).count(),0);
      await a.p.getByRole('button',{name:'Reenviar mesmo pagamento',exact:true}).click();
    }
+   const senderRecord=a.p.locator('.transaction-record[data-kind="enviado"]');
+   const recipientRecord=b.p.locator('.transaction-record[data-kind="recebido"]');
+   if(dropReceipt==='all'){
+     await recipientRecord.waitFor({timeout:35000});
+     await b.p.getByText('Detalhes da transação',{exact:true}).click();
+     assert.match(await recipientRecord.locator('.transaction-record-state').innerText(),/recibo sem retorno/);
+     await a.p.getByText('Entrega não confirmada',{exact:true}).waitFor({timeout:65000});
+     assert.equal(await senderRecord.count(),0);
+     assert.ok(await a.p.getByRole('button',{name:'Reenviar mesmo pagamento',exact:true}).isVisible());
+     assert.equal(await a.p.getByRole('button',{name:'Tentar som compatível',exact:true}).count(),0);
+     await a.p.getByRole('button',{name:'Ver registro',exact:true}).click();
+   }
    // Include the bounded recovery window when a shard itself needs retransmission.
-   await Promise.all([a.p.locator('.transaction-record[data-kind="enviado"]').waitFor({timeout:75000}),b.p.locator('.transaction-record[data-kind="recebido"]').waitFor({timeout:75000})]);
+   await Promise.all([senderRecord.waitFor({timeout:dropReceipt==='1'?35000:75000}),recipientRecord.waitFor({timeout:75000})]);
    const elapsed=(connected-started+performance.now()-authorized)/1000;
    const renderer=await Promise.all(metrics.map(snapshot=>snapshot()));
    const txid=await a.p.locator('.transaction-record').getAttribute('data-txid');
    assert.equal(txid,await b.p.locator('.transaction-record').getAttribute('data-txid'));
-   assert.equal(await a.p.locator('.transaction-record h2').innerText(),quickShared?'Validado no destino':'Entregue para validação');
+   assert.equal(await a.p.locator('.transaction-record h2').innerText(),dropReceipt==='all'?'Entrega a confirmar':quickShared?'Validado no destino':'Entregue para validação');
+   for(const d of [a,b])assert.equal(await d.p.locator('.record-confirmations').innerText(),'0 confirmações na cadeia local');
    assert.equal(await a.p.locator('.record-proof').evaluate(element=>element.open),false);
    assert.equal(await a.p.locator('.transaction-record-state').isVisible(),false);
    await a.p.getByText('Detalhes da transação',{exact:true}).click();
-   assert.match(await a.p.locator('.transaction-record-state').innerText(),quickShared?/validado no destino/:/validação pendente no destino/);
+   assert.match(await a.p.locator('.transaction-record-state').innerText(),dropReceipt==='all'?/entrega ainda não confirmada/:quickShared?/validado no destino/:/validação pendente no destino/);
    assert.equal(await a.p.locator('.record-proof code').innerText(),txid);
    await a.p.getByText('Detalhes da transação',{exact:true}).click();
    assert.match(await b.p.locator('.transaction-record h2').innerText(),quickShared?/Pagamento recebido|Incluído em bloco/:/Aguardando validação/);
@@ -193,7 +209,15 @@ try{
    const minimumFrames=quickLoss==='auto'?4:quickLoss==='1'?2:1;
    assert.ok(payment.length >= minimumFrames && payment.length <= 10, 'bounded payment frames and recovery');
    assert.ok(payment.every(x=>x.seconds<4));
-   assert.equal(traces.filter(x=>x.phase==='ack').length,1);
+   const receipts=traces.filter(x=>x.phase==='ack');
+   assert.ok(receipts.length>=1&&receipts.length<=2,'at most one retry of the signed receipt');
+   if(dropReceipt)assert.equal(receipts.length,2);
+   assert.equal(traces.filter(x=>x.phase==='receipt-return').length,dropReceipt==='all'?0:1);
+   if(dropReceipt==='1'){
+     assert.equal(discardedReceipts,1,'the complete first receipt is lost');
+     assert.equal(payment.length,1,'recover the receipt without retransmitting the transaction');
+   }
+   if(dropReceipt==='all')assert.equal(discardedReceipts,2);
    if(quickLoss==='1')assert.ok(traces.some(x=>x.discardFirstCopy&&x.seconds>3),'second acoustic copy recovers the missing receipt');
    const emitted=traces.filter(x=>!x.drop).reduce((sum,x)=>sum+x.seconds,0);
    const firstExchange=traces.find(x=>x.from==='A'&&x.phase==='pairing').seconds+
@@ -210,8 +234,8 @@ try{
    }
    assert.deepEqual(errors,[]);
    const firstSignalDelay=(firstProbe.at-started)/1000;
-   console.log('QUICK PAYMENT',JSON.stringify({elapsed,emitted,firstExchange,firstSignalDelay,quickLoss,quickShared,quickLate,discardedOffers,frames:traces.length,renderer}));
-   await writeFile(out+'/browser-quick.json',JSON.stringify({passed:true,elapsed,emitted,firstExchange,firstSignalDelay,quickLoss,quickShared,quickLate,discardedOffers,renderer,traces},null,2));
+   console.log('QUICK PAYMENT',JSON.stringify({elapsed,emitted,firstExchange,firstSignalDelay,quickLoss,quickShared,quickLate,discardedOffers,discardedReceipts,frames:traces.length,renderer}));
+   await writeFile(out+'/browser-quick.json',JSON.stringify({passed:true,elapsed,emitted,firstExchange,firstSignalDelay,quickLoss,quickShared,quickLate,discardedOffers,discardedReceipts,renderer,traces},null,2));
  } else {
  await a.p.locator('.universe-dock').getByRole('button',{name:'Transferir',exact:true}).click();
  await a.p.locator('.channel-choice').getByRole('button',{name:'Som',exact:true}).click();
