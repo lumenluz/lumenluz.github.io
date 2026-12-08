@@ -370,6 +370,20 @@ await test('recuperação de armazenamento: assinatura alterada não vira bloco 
   assert.equal(recovered.height,P.chain.height-1);assert.ok(!recovered.txLoc.has(tx.txidHex));
 });
 
+await test('a fila confere novamente a assinatura se os bytes do pagamento mudarem', async () => {
+  const sender = await device('mempool-validation'), recipient = await device('mempool-recipient');
+  await mine(sender, 5);
+  const { bytes, txidHex } = await sender.wallet.pay(sender.chain, await recipient.wallet.newAddress(), COIN);
+  assert.equal((await sender.chain.addTx(bytes)).status, 'aceita');
+  await sender.chain._revalidateMempool();
+  assert.ok(sender.chain.mempool.has(txidHex));
+  const { tx } = decodeTx(bytes);
+  tx.inputs[0].sig[40] ^= 1;
+  bytes.set(encodeTx(tx));
+  await sender.chain._revalidateMempool();
+  assert.equal(sender.chain.mempool.has(txidHex), false);
+});
+
 await test('isolamento prolongado: três ilhas com blocos concorrentes reconciliam todo o UTXO',async()=>{
   const P=await device('island-1'),Q=await device('island-2',7),R=await device('island-3',13);
   await mine(P,5);await sync(P,Q);await sync(P,R);

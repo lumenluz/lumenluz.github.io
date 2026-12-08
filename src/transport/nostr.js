@@ -21,6 +21,10 @@ import { freshTipMatches, INTERNET_EVIDENCE_MS } from './sync-evidence.js';
 export const RELAYS = ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net'];
 export const KIND_BLOCK = 4747;
 export const KIND_TX = 4748;
+const PARENT_BATCH_SIZE = 32;
+const PARENT_BATCH_INTERVAL = 25;
+const PARENT_REPLY_TIMEOUT = 8_000;
+const HEIGHT_RETRY_INTERVAL = 8_000;
 
 function schnorrLib() {
   const s = globalThis.nobleSchnorr?.schnorr;
@@ -55,7 +59,18 @@ export class NostrSync {
     this.conns = new Map();
     this.known = new Set();      // blocos/transações que já vieram ou já foram publicados
     this.requested = new Set();  // pais já pedidos
+    this.parentQueue = new Set();
+    this.parentRequest = null;
+    this.parentTimer = null;
+    this.parentSequence = 0;
+    this.reportedHeight = 0;
+    this.lastHeightRequested = 0;
+    this.preferHeight = true;
+    this.heightRetry = null;
+    this.heightRetryDelay = HEIGHT_RETRY_INTERVAL;
     this.queue = [];
+    this.blockQueue = [];
+    this.applyingBlocks = false;
     this.stats = { received: 0, accepted: 0, published: 0 };
     this.running = false;
     const saved = store?.get('lumen.nostr.sk');
@@ -114,12 +129,15 @@ export class NostrSync {
     // não responde nada há 3 ciclos está morta: reabre.
     for (const c of [...this.conns.values()]) {
       if (c.state === 'conectado' && now - (c.lastMsg || 0) > this.repairMs * 3) { this.reconnect(); break; }
-      this._send(c, ['REQ', 'lumen', { kinds: [KIND_BLOCK, KIND_TX], '#t': [this.tag], since: Math.floor(now / 1000) - 3 * 3600, limit: 300 }]);
+      this._subscribe(c, Math.floor(now / 1000) - 3 * 3600);
     }
     for (const prevHex of this.chain.orphans.keys()) {
+      if (this.parentQueue.has(prevHex) || this.parentRequest?.hashes.has(prevHex)) continue;
       this.requested.delete(prevHex);
       this._requestParentHex(prevHex);
     }
+    if (!this.parentRequest?.lastHeight) this.lastHeightRequested = this.chain.height;
+    this._scheduleParents();
   }
 
   stop() {
@@ -128,6 +146,17 @@ export class NostrSync {
     this.epoch++;
     this.queue.unshift(...Array.from(this.inflight.values(), pending => pending.q));
     this.inflight.clear();
+    clearTimeout(this.parentTimer);
+    this.parentTimer = null;
+    this.parentQueue.clear();
+    this._endParentRequest();
+    this.reportedHeight = this.lastHeightRequested = 0;
+    this.preferHeight = true;
+    clearTimeout(this.heightRetry);
+    this.heightRetry = null;
+    this.heightRetryDelay = HEIGHT_RETRY_INTERVAL;
+    for (const { hash } of this.blockQueue) this.known.delete(hash);
+    this.blockQueue.length = 0;
     clearInterval(this.timer);
     if (this._wake) {
       document.removeEventListener('visibilitychange', this._wake);
@@ -141,6 +170,7 @@ export class NostrSync {
   }
 
   _disconnect(c) {
+    this._finishParentResponse(c, this.parentRequest?.id);
     clearTimeout(c.retry);
     this.conns.delete(c.url);
     if (!c.ws) return;
@@ -162,13 +192,15 @@ export class NostrSync {
     ws.onopen = () => {
       if (!this._isCurrent(c)) return;
       c.state = 'conectado'; c.attempt = 0; c.lastMsg = Date.now();
-      this._send(c, ['REQ', 'lumen', { kinds: [KIND_BLOCK, KIND_TX], '#t': [this.tag], limit: 500 }]);
+      this._subscribe(c);
+      this._scheduleParents();
       this._status();
     };
     ws.onmessage = (m) => this._onMessage(c, m.data);
     ws.onerror = () => { if (this._isCurrent(c)) { c.state = 'erro'; this._status(); } };
     ws.onclose = () => {
       if (!this._isCurrent(c)) return;
+      this._finishParentResponse(c, this.parentRequest?.id);
       if (c.state !== 'erro') c.state = 'fechado';
       this._status(); this._retry(c);
     };
@@ -185,7 +217,13 @@ export class NostrSync {
     return false;
   }
 
-  _broadcast(msg) { let n = 0; for (const c of this.conns.values()) if (this._send(c, msg)) n++; return n; }
+  _subscribe(connection, since) {
+    const recent = since === undefined ? {} : { since };
+    // Distinct limits in one subscription keep recent payments visible during a block backlog.
+    this._send(connection, ['REQ', 'lumen',
+      { kinds: [KIND_BLOCK], '#t': [this.tag], limit: 500, ...recent },
+      { kinds: [KIND_TX], '#t': [this.tag], limit: 200, ...recent }]);
+  }
 
   get connected() { return [...this.conns.values()].filter((c) => c.state === 'conectado').length; }
 
@@ -214,14 +252,26 @@ export class NostrSync {
     let msg;
     try { msg = JSON.parse(data); } catch { return; }
     if (!Array.isArray(msg)) return;
-    if (msg[0] === 'EOSE' && msg[1] === 'lumen') { this.synced = true; this.publishBacklog(); this._status(); return; }
-    if (msg[0] === 'OK') { this._onOk(msg[1], msg[2], String(msg[3] || '')); return; }
+    if (msg[0] === 'EOSE' && msg[1] === 'lumen') {
+      this.synced = true;
+      for (const prevHex of this.chain.orphans.keys()) this._requestParentHex(prevHex);
+      this._scheduleParents();
+      this.publishBacklog();
+      this._status();
+      return;
+    }
+    if (msg[0] === 'EOSE' || msg[0] === 'CLOSED') { this._finishParentResponse(c, msg[1]); return; }
+    if (msg[0] === 'OK') { this._onOk(c, msg[1], msg[2], String(msg[3] || '')); return; }
     if (msg[0] !== 'EVENT' || !msg[2]) return;
     const ev = msg[2];
     if (ev.kind !== KIND_BLOCK && ev.kind !== KIND_TX) return;
     if (!Array.isArray(ev.tags) || !ev.tags.some((t) => t?.[0] === 't' && t[1] === this.tag)) return;
     const x = ev.tags.find((t) => t?.[0] === 'x')?.[1];
     if (!x) return;
+    if (ev.kind === KIND_BLOCK) {
+      const height = ev.tags.find(t => t?.[0] === 'h')?.[1];
+      if (typeof height === 'string' && /^\d{1,9}$/.test(height)) this.reportedHeight = Math.max(this.reportedHeight, Number(height));
+    }
     if (this.known.has(x) || (ev.kind === KIND_BLOCK && this.chain.entries.has(x))) {
       this.known.add(x);
       if (ev.kind === KIND_BLOCK && x === this.chain.tipHex) await this._verifyTip(c, ev);
@@ -244,18 +294,35 @@ export class NostrSync {
     this.known.add(x);
     this.stats.received++;
     if (ev.kind === KIND_BLOCK) {
-      const r = await this.chain.addBlock(bytes);
-      if (!this._isCurrent(c)) return;
-      if (r.status === 'aceito') this.stats.accepted++;
-      if (r.status === 'órfão') this._requestParent(bytes);
-      if (r.hex === this.chain.tipHex && x === r.hex) await this._verifyTip(c, ev, bytes);
-    } else {
-      const r = await this.chain.addTx(bytes, { remember }).catch(() => null);
-      if (!r || !['aceita', 'pendente', 'duplicada', 'confirmada'].includes(r.status)) this.known.delete(x);
-      if (!this._isCurrent(c)) return;
-      if (r?.status === 'aceita') this.stats.accepted++;
+      this.blockQueue.push({ connection: c, hash: x, event: ev, bytes });
+      if (!this.applyingBlocks) void this._applyIncomingBlocks();
+      return;
     }
+    const r = await this.chain.addTx(bytes, { remember }).catch(() => null);
+    if (!r || !['aceita', 'pendente', 'duplicada', 'confirmada'].includes(r.status)) this.known.delete(x);
+    if (!this._isCurrent(c)) return;
+    if (r?.status === 'aceita') this.stats.accepted++;
     this._status();
+  }
+
+  async _applyIncomingBlocks() {
+    this.applyingBlocks = true;
+    try {
+      while (this.running && this.blockQueue.length) {
+        const { connection, hash, event, bytes } = this.blockQueue.shift();
+        // Admit only one relay block to the chain at once, so local operations can take a turn.
+        const result = await this.chain.addBlock(bytes).catch(() => null);
+        if (!result || result.hex !== hash || result.status === 'inválido') this.known.delete(hash);
+        if (!this._isCurrent(connection)) continue;
+        if (result?.hex === hash && this.chain.entries.has(hash)) this.requested.delete(hash);
+        if (result?.status === 'aceito') this.stats.accepted++;
+        if (result?.tipChanged) this.heightRetryDelay = HEIGHT_RETRY_INTERVAL;
+        if (result?.status === 'órfão') this._requestParent(bytes);
+        if (result?.hex === this.chain.tipHex && hash === result.hex) await this._verifyTip(connection, event, bytes);
+        this._scheduleParents();
+        this._status();
+      }
+    } finally { this.applyingBlocks = false; }
   }
 
   async _verifyTip(c, event, bytes) {
@@ -283,16 +350,19 @@ export class NostrSync {
   }
 
   /** Resposta do relay a uma publicação. Recusado (ex.: limite de taxa) → tenta de novo mais tarde. */
-  _onOk(evId, accepted, message) {
+  _onOk(connection, evId, accepted, message) {
     const p = this.inflight.get(evId);
-    if (!p) return;
-    this.inflight.delete(evId);
+    if (!p || !p.awaiting.delete(connection)) return;
     if (accepted || message.startsWith('duplicate')) {
+      this.inflight.delete(evId);
       if (!this.published.has(p.q.id)) { this.published.add(p.q.id); this.stats.published++; this._savePublished(); }
       this._status();
       return;
     }
-    const wait = message.startsWith('rate-limited') ? 10_000 : 30_000;
+    p.rateLimited ||= message.startsWith('rate-limited');
+    if (p.awaiting.size) return;
+    this.inflight.delete(evId);
+    const wait = p.rateLimited ? 10_000 : 30_000;
     setTimeout(() => { if (this.running && !this.published.has(p.q.id)) this._enqueue(p.q.id, p.q.kind, p.q.tags, p.q.bytes); }, wait);
   }
 
@@ -302,7 +372,83 @@ export class NostrSync {
   _requestParentHex(prevHex) {
     if (this.requested.has(prevHex) || this.chain.entries.has(prevHex)) return;
     this.requested.add(prevHex);
-    this._broadcast(['REQ', `p${this.requested.size}`, { kinds: [KIND_BLOCK], '#t': [this.tag], '#x': [prevHex] }]);
+    this.parentQueue.add(prevHex);
+    this._scheduleParents();
+  }
+
+  _scheduleParents() {
+    if (!this.running || this.parentTimer !== null || this.parentRequest || !this.connected) return;
+    if (!this.parentQueue.size && !this._nextHeightBatch()) return;
+    this.parentTimer = setTimeout(() => {
+      this.parentTimer = null;
+      this._requestParentBatch();
+    }, PARENT_BATCH_INTERVAL);
+  }
+
+  _nextHeightBatch() {
+    const first = this.chain.height + 1;
+    if (first <= this.lastHeightRequested || first > this.reportedHeight) return null;
+    return Math.min(this.reportedHeight, first + PARENT_BATCH_SIZE - 1);
+  }
+
+  _requestParentBatch() {
+    if (!this.running || !this.connected) return;
+    let lastHeight = this.preferHeight ? this._nextHeightBatch() : null;
+    const hashes = new Set();
+    if (!lastHeight) {
+      for (const hex of this.parentQueue) {
+        this.parentQueue.delete(hex);
+        if (!this.chain.entries.has(hex)) hashes.add(hex);
+        if (hashes.size === PARENT_BATCH_SIZE) break;
+      }
+      if (!hashes.size) lastHeight = this._nextHeightBatch();
+    }
+    if (!lastHeight && !hashes.size) return;
+    const id = `parents-${++this.parentSequence}`;
+    const filter = { kinds: [KIND_BLOCK], '#t': [this.tag], limit: 500 };
+    if (lastHeight) {
+      const start = this.chain.height + 1;
+      filter['#h'] = Array.from({ length: lastHeight - start + 1 }, (_, i) => String(start + i));
+    } else filter['#x'] = [...hashes];
+    const request = ['REQ', id, filter];
+    const waiting = new Set([...this.conns.values()].filter(connection => this._send(connection, request)));
+    if (!waiting.size) {
+      for (const hex of hashes) this.parentQueue.add(hex);
+      return;
+    }
+    const timer = setTimeout(() => this._endParentRequest(), PARENT_REPLY_TIMEOUT);
+    if (lastHeight) this.lastHeightRequested = lastHeight;
+    this.preferHeight = !lastHeight;
+    this.parentRequest = { id, hashes, waiting, timer, lastHeight };
+  }
+
+  _finishParentResponse(connection, id) {
+    const request = this.parentRequest;
+    if (!request || request.id !== id || !request.waiting.delete(connection)) return;
+    this._send(connection, ['CLOSE', id]);
+    if (!request.waiting.size) this._endParentRequest();
+  }
+
+  _endParentRequest() {
+    const request = this.parentRequest;
+    if (!request) return;
+    clearTimeout(request.timer);
+    this.parentRequest = null;
+    for (const connection of request.waiting) this._send(connection, ['CLOSE', request.id]);
+    if (this.running && request.lastHeight && this.chain.height < request.lastHeight) this._retryMissingHeights(request.lastHeight);
+    this._scheduleParents();
+  }
+
+  _retryMissingHeights(lastHeight) {
+    clearTimeout(this.heightRetry);
+    this.heightRetry = setTimeout(() => {
+      this.heightRetry = null;
+      if (!this.running || this.lastHeightRequested !== lastHeight || this.chain.height >= lastHeight) return;
+      this.lastHeightRequested = this.chain.height;
+      this.preferHeight = true;
+      this.heightRetryDelay = Math.min(this.repairMs, this.heightRetryDelay * 2);
+      this._scheduleParents();
+    }, this.heightRetryDelay);
   }
 
   // ------------------------------------------------------------ publicar
@@ -346,10 +492,12 @@ export class NostrSync {
     this._draining = true;
     while (this.queue.length && this.running) {
       if (!this.connected) { await new Promise((r) => setTimeout(r, 1000)); continue; }
-      const q = this.queue.shift();
+      const firstPayment = this.queue.findIndex(item => item.kind === KIND_TX);
+      const [q] = this.queue.splice(Math.max(0, firstPayment), 1);
       const epoch = this.epoch;
       const ev = await makeEvent(this.sk, q.kind, q.tags, toBase64(q.bytes));
-      if (epoch === this.epoch && this._broadcast(['EVENT', ev])) this.inflight.set(ev.id, { q, at: Date.now() });
+      const awaiting = epoch === this.epoch ? new Set([...this.conns.values()].filter(connection => this._send(connection, ['EVENT', ev]))) : new Set();
+      if (awaiting.size) this.inflight.set(ev.id, { q, awaiting, at: Date.now() });
       else this.queue.push(q); // ninguém conectado: guarda para depois
       await new Promise((r) => setTimeout(r, this.gapMs)); // respeita o limite de taxa dos relays
     }

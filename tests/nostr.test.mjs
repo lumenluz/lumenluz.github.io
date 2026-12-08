@@ -7,7 +7,7 @@ import { Chain, memoryChainStore } from '../src/core/chain.js';
 import { KeyWallet, memoryKeyStore } from '../src/core/keys.js';
 import { NETWORKS, COIN } from '../src/core/params.js';
 import { encodeBlock, hashMeetsTarget } from '../src/core/block.js';
-import { NostrSync, makeEvent, KIND_BLOCK } from '../src/transport/nostr.js';
+import { NostrSync, makeEvent, KIND_BLOCK, KIND_TX } from '../src/transport/nostr.js';
 import { sha256 } from '../src/core/hash.js';
 import { toHex, fromHex, textEncoder } from '../src/core/bytes.js';
 import { freshTipMatches, INTERNET_EVIDENCE_MS, RADIO_EVIDENCE_MS } from '../src/transport/sync-evidence.js';
@@ -29,6 +29,7 @@ class FakeRelay {
     return true;
   }
   async handle(ws, msg) {
+    if (msg[0] === 'CLOSE') ws.subs.delete(msg[1]);
     if (msg[0] === 'EVENT') {
       const ev = msg[1];
       const id = toHex(await sha256(textEncoder.encode(JSON.stringify([0, ev.pubkey, ev.created_at, ev.kind, ev.tags, ev.content]))));
@@ -36,13 +37,18 @@ class FakeRelay {
       ws._recv(['OK', ev.id, ok, ok ? '' : 'invalid: assinatura']);
       if (!ok) return;
       this.events.push(ev);
-      for (const c of this.clients) for (const [sid, f] of c.subs) if (this.match(f, ev)) c._recv(['EVENT', sid, ev]);
+      for (const c of this.clients) for (const [sid, filters] of c.subs) {
+        if (filters.some(filter => this.match(filter, ev))) c._recv(['EVENT', sid, ev]);
+      }
     }
     if (msg[0] === 'REQ') {
-      const [, sid, f] = msg;
-      ws.subs.set(sid, f);
-      const found = this.events.filter((e) => this.match(f, e)).reverse().slice(0, f.limit ?? 1e9);
-      for (const e of found) ws._recv(['EVENT', sid, e]);
+      const [, sid, ...filters] = msg;
+      ws.subs.set(sid, filters);
+      const found = new Map();
+      for (const filter of filters) {
+        for (const event of this.events.filter(e => this.match(filter, e)).reverse().slice(0, filter.limit ?? 1e9)) found.set(event.id, event);
+      }
+      for (const e of found.values()) ws._recv(['EVENT', sid, e]);
       ws._recv(['EOSE', sid]);
     }
   }
@@ -172,6 +178,45 @@ await test('pagamento publicado chega à mempool dos outros', async () => {
   assert.ok(await waitFor(() => B.chain.txLoc.has(txidHex)), 'confirmado no bloco minerado por C');
 });
 
+await test('um pagamento passa à frente dos blocos e conta o aceite de um segundo relay', async () => {
+  const refusal = new FakeRelay();
+  const acceptance = new FakeRelay();
+  const kinds = [];
+  const ro = refusal.handle.bind(refusal), ao = acceptance.handle.bind(acceptance);
+  let refused = false;
+  refusal.handle = (ws, msg) => {
+    if (msg[0] === 'EVENT' && msg[1].kind === KIND_TX) {
+      refused = true;
+      ws._recv(['OK', msg[1].id, false, 'blocked: política do relay']);
+      return;
+    }
+    return ro(ws, msg);
+  };
+  acceptance.handle = async (ws, msg) => {
+    if (msg[0] === 'EVENT') {
+      kinds.push(msg[1].kind);
+      if (msg[1].kind === KIND_TX) await tick(40);
+    }
+    return ao(ws, msg);
+  };
+  const d = await device('priority', acceptance);
+  await mine(d, 10);
+  const { bytes, txidHex } = await d.wallet.pay(d.chain, await B.wallet.newAddress(), COIN);
+  d.sync.destroy();
+  const relays = ['wss://refusa', 'wss://aceita'];
+  const sockets = new Map([[relays[0], fakeWebSocket(refusal)], [relays[1], fakeWebSocket(acceptance)]]);
+  const socket = function (url) { const Socket = sockets.get(url); return new Socket(url); };
+  d.sync = new NostrSync(d.chain, { relays, WebSocketImpl: socket, store: kv(), gapMs: 80 });
+  d.sync.start();
+  try {
+    assert.ok(await waitFor(() => d.sync.queue.length > 5));
+    assert.equal((await d.chain.addTx(bytes)).status, 'aceita');
+    assert.ok(await waitFor(() => d.sync.published.has(txidHex), 2500));
+    assert.ok(refused);
+    assert.ok(kinds.indexOf(KIND_TX) >= 0 && kinds.indexOf(KIND_TX) < 4);
+  } finally { d.sync.destroy(); }
+});
+
 await test('aparelho que ficou offline minera sozinho e reconcilia ao voltar', async () => {
   C.sync.stop();
   await mine(C, 4); await mine(A, 2);
@@ -184,15 +229,57 @@ await test('aparelho que ficou offline minera sozinho e reconcilia ao voltar', a
   console.log(`      convergiram na altura ${A.chain.height} (galho de C, mais pesado)`);
 });
 
-await test('aparelho novo com relay que só devolve os últimos blocos pede os pais pelo hash', async () => {
-  const D = await device('D', relay, 3);
-  // relay limita a resposta inicial: o resto vem pelos pedidos de pai (#x)
+await test('aparelho novo recupera blocos por altura ou pelo hash do pai com uma consulta temporária', async () => {
   const orig = relay.handle.bind(relay);
-  relay.handle = (ws, msg) => { if (msg[0] === 'REQ' && msg[1] === 'lumen') msg[2].limit = 2; return orig(ws, msg); };
-  D.sync.start();
-  await waitFor(() => D.chain.tipHex === A.chain.tipHex);
-  relay.handle = orig;
-  assert.equal(D.chain.tipHex, A.chain.tipHex);
+  for (const heightLookup of [true, false]) {
+    const D = await device('D', relay, 3);
+    let closed = 0, byHeight = 0, byHash = 0, paymentKinds;
+    relay.handle = (ws, msg) => {
+      if (msg[0] === 'REQ') {
+        if (msg[1] === 'lumen') { msg[2].limit = 2; paymentKinds = msg[3]?.kinds; }
+        else if (ws.subs.size >= 2 && !ws.subs.has(msg[1])) {
+          ws._recv(['CLOSED', msg[1], 'rate-limited: número de consultas']);
+          return;
+        }
+        if (msg[2]['#h']) {
+          byHeight++;
+          if (!heightLookup) msg[2]['#h'] = ['999999'];
+        }
+        if (msg[2]['#x']) byHash++;
+      }
+      if (msg[0] === 'CLOSE' && ws.subs.has(msg[1])) closed++;
+      return orig(ws, msg);
+    };
+    try {
+      D.sync.start();
+      assert.ok(await waitFor(() => D.chain.tipHex === A.chain.tipHex, 5000));
+      assert.ok(await waitFor(() => closed > 0));
+      assert.deepEqual(paymentKinds, [KIND_TX]);
+      assert.ok(byHeight > 0);
+      if (!heightLookup) assert.ok(byHash > 0);
+    } finally { relay.handle = orig; D.sync.destroy(); }
+  }
+});
+
+await test('uma resposta vazia por altura é repetida sem esperar pelo reparo periódico', async () => {
+  const D = await device('retry-height', relay);
+  D.sync.heightRetryDelay = 40;
+  const orig = relay.handle.bind(relay);
+  let attempts = 0;
+  relay.handle = (ws, msg) => {
+    if (msg[0] === 'REQ') {
+      const filter = msg[2];
+      if (msg[1] === 'lumen') filter.limit = 1;
+      if (filter['#x']) filter['#x'] = ['indisponível no relay'];
+      if (filter['#h'] && ++attempts === 1) filter['#h'] = ['999999'];
+    }
+    return orig(ws, msg);
+  };
+  try {
+    D.sync.start();
+    assert.ok(await waitFor(() => D.chain.tipHex === A.chain.tipHex, 3000));
+    assert.ok(attempts >= 2);
+  } finally { relay.handle = orig; D.sync.destroy(); }
 });
 
 await test('relay mentiroso não engana: bloco adulterado é recusado', async () => {

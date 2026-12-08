@@ -65,11 +65,12 @@ export function transactionRecordTab(ctx,refresh,cleanup){
   const heading = h('h2', {'aria-live':'polite'});
   const mark = h('div', {class:'record-mark', 'aria-hidden':'true'});
   const amount = h('strong', {class:'record-value'});
+  const confirmations = h('small', {class:'record-confirmations', hidden:true});
   const evidence = h('p');
   const ledger = h('p');
   const details = h('details', {class:'record-proof'}, h('summary',{}, 'Detalhes da transação'),
     h('div', {class:'transaction-record-state'}, evidence, ledger, h('code',{}, r.txid)));
-  root.append(mark, heading, amount, details,
+  root.append(mark, heading, amount, confirmations, details,
     h('button',{class:'material-command confirmation-action','aria-label':'Voltar ao saldo',title:'Voltar ao saldo',onclick:()=>go('universo')},materialIcon('wallet',32)));
 
   const update = () => {
@@ -80,6 +81,8 @@ export function transactionRecordTab(ctx,refresh,cleanup){
     }
     if (heading.textContent !== next.title) heading.textContent = next.title;
     if (amount.textContent !== next.amount) amount.textContent = next.amount;
+    confirmations.hidden = next.status !== 'published';
+    if (!confirmations.hidden && confirmations.textContent !== next.ledger) confirmations.textContent = next.ledger;
     if (evidence.textContent !== next.evidence) evidence.textContent = next.evidence;
     if (ledger.textContent !== next.ledger) ledger.textContent = next.ledger;
   };

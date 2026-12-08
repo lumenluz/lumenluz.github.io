@@ -130,6 +130,7 @@ async function internetPayment() {
     for (const { socket, event } of publications) socket.send(JSON.stringify(['OK', event.id, true, '']));
     for (const socket of receivers) deliver(socket, payment);
     await sent.getByText('Publicado', { exact: true }).waitFor();
+    await sent.locator('.record-confirmations', { hasText: '0 confirmações' }).waitFor();
     await payee.getByText('+1,25 LMN · 0 confirmações', { exact: true }).waitFor();
     assert.ok(await payee.getByRole('button', { name: 'Copiar endereço' }).isDisabled());
     await payee.getByRole('button', { name: 'Ver transação' }).click();
