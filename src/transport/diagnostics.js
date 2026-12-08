@@ -46,7 +46,7 @@ export function packetKind(bytes) {
   if (bytes[1] === 70) return bytes[3] === 2 ? 'repair' : 'fragment';
   if (bytes[1] !== 77) return 'other';
   const kind = bytes[3];
-  if ([PKT.ACK, PKT.PENDING_ACK, PKT.SESSION_ACK].includes(kind)) return 'ack';
+  if ([PKT.ACK, PKT.PENDING_ACK, PKT.SESSION_ACK, PKT.SESSION_ACK_SEEN].includes(kind)) return 'ack';
   if ([PKT.SESSION_HELLO, PKT.SESSION_OFFER].includes(kind)) return 'link';
   if ([PKT.TX, PKT.PAYMENT, PKT.PAYMENT_PROOF].includes(kind)) return 'payment';
   return 'other';

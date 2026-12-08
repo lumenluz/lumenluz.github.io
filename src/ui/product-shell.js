@@ -81,8 +81,8 @@ export function transactionRecordTab(ctx,refresh,cleanup){
     }
     if (heading.textContent !== next.title) heading.textContent = next.title;
     if (amount.textContent !== next.amount) amount.textContent = next.amount;
-    confirmations.hidden = next.status !== 'published';
-    if (!confirmations.hidden && confirmations.textContent !== next.ledger) confirmations.textContent = next.ledger;
+    confirmations.hidden = !next.confirmation;
+    if (!confirmations.hidden && confirmations.textContent !== next.confirmation) confirmations.textContent = next.confirmation;
     if (evidence.textContent !== next.evidence) evidence.textContent = next.evidence;
     if (ledger.textContent !== next.ledger) ledger.textContent = next.ledger;
   };

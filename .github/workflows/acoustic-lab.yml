@@ -120,6 +120,12 @@ jobs:
             shared: '1'
             loss: '0'
             dropOffers: '1'
+          - scenario: dropped-first-receipt
+            shared: '1'
+            dropReceipt: '1'
+          - scenario: dropped-all-receipts
+            shared: '1'
+            dropReceipt: all
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -127,7 +133,12 @@ jobs:
           node-version: 22
       - run: npm run build
       - run: npm install --no-save --package-lock=false playwright@1.56.1
-      - run: npx playwright install --with-deps chromium
+      - name: Instalar e iniciar o Chromium
+        run: |
+          npx playwright install chromium
+          if ! node --input-type=module -e 'import { chromium } from "playwright"; const browser = await chromium.launch(); await browser.close();'; then
+            npx playwright install-deps chromium
+          fi
       - run: node tests/acoustic-browser.mjs
         env:
           LUMEN_DISCOVERY_CODEC: quick
@@ -135,6 +146,7 @@ jobs:
           LUMEN_QUICK_LOSS: ${{ matrix.loss }}
           LUMEN_QUICK_LATE: ${{ matrix.late }}
           LUMEN_QUICK_DROP_OFFERS: ${{ matrix.dropOffers }}
+          LUMEN_QUICK_DROP_RECEIPT: ${{ matrix.dropReceipt }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

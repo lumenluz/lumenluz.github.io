@@ -11,7 +11,7 @@ import {encodeReceiveCode,encodeAck} from '../src/core/packets.js';
 import {fragmentPacket,FragmentReceiver} from '../src/transport/fragments.js';
 import {wrapFull,unwrapFull} from '../src/transport/ofdm-discovery.js';
 import {bytesEqual} from '../src/core/bytes.js';
-import {decodePacket,encodeSessionHello,encodeSessionOffer,encodeTxPacket} from '../src/core/packets.js';
+import {decodePacket,encodeSessionHello,encodeSessionOffer,encodeSessionAckSeen,encodeTxPacket} from '../src/core/packets.js';
 import {createReceiptKey,signReceipt,verifyReceipt} from '../src/transport/payment-session.js';
 const pins={44100:{encoder:"f669ef5731c137f3b7c1e69cef87ec34ec33949a",decoder:"5207aa29aa893a4cddf2647b99014569aec25f5d"},48000:{encoder:"e75103a29c315454f6079e7c4554155085e13530",decoder:"80b8df2a1d967320f1bd757c678a2083880163d9"}};
 for(const rate of [44100,48000])for(const kind of ['encoder','decoder']){
@@ -77,7 +77,8 @@ assert.ok(!await verifyReceipt({ ...session, address: new Uint8Array(20) }, pars
 assert.ok(!await verifyReceipt({ ...session, nonce: new Uint8Array(8) }, parsed));
 assert.ok(!await verifyReceipt({ ...session, ...createReceiptKey() }, parsed));
 const quickFrames = [encodeSessionHello(nonce), encodeSessionOffer(nonce, session.publicKey, addr, locator11.slice(0, 6)),
-  encodeTxPacket(Uint8Array.from({ length: 396 }, (_, i) => (i * 31) % 256)), receipt];
+  encodeTxPacket(Uint8Array.from({ length: 396 }, (_, i) => (i * 31) % 256)), receipt, encodeSessionAckSeen(parsed.signature)];
+assert.deepEqual(decodePacket(quickFrames.at(-1)).tag, parsed.signature.subarray(0, 16));
 for (const rate of [44100,48000]) {
   const decoded = [], rx = createOfdmDiscoveryDecoder(rate, bytes => decoded.push(bytes), { full: true });
   let airtime = 0;

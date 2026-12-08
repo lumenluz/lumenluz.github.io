@@ -33,11 +33,19 @@ jobs:
       - run: node tests/startup-browser.mjs
       - run: node tests/universe-browser.mjs
       - run: node tests/receive-channels-browser.mjs
+      - name: Conferir recuperação do recibo por som
+        run: node tests/acoustic-browser.mjs
+        env:
+          LUMEN_DISCOVERY_CODEC: quick
+          LUMEN_QUICK_SHARED: '1'
+          LUMEN_QUICK_DROP_RECEIPT: '1'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: universo-evidencias-publicacao
-          path: qa-universe/
+          path: |
+            qa-universe/
+            qa-acoustic/
           if-no-files-found: ignore
       - uses: actions/upload-pages-artifact@v3
         with:

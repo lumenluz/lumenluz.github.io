@@ -12,7 +12,7 @@ import { concatBytes, u16be, readU16be, u32be, readU32be } from './bytes.js';
 
 export const PACKET_VERSION = 2;
 export const PKT = { RECEIVE: 2, TX: 0x10, LOCATOR: 0x11, BLOCKS: 0x12, PAYMENT: 0x13, PAYMENT_PROOF: 0x14, ACK: 0x15, PAIR: 0x16,
-  PENDING_ACK: 0x17, SESSION_HELLO: 0x18, SESSION_OFFER: 0x19, SESSION_ACK: 0x1a, RADIO_BLOCKS: 0x1b };
+  PENDING_ACK: 0x17, SESSION_HELLO: 0x18, SESSION_OFFER: 0x19, SESSION_ACK: 0x1a, RADIO_BLOCKS: 0x1b, SESSION_ACK_SEEN: 0x1c };
 
 const head = (type) => Uint8Array.of(0x4c, 0x4d, PACKET_VERSION, type);
 
@@ -37,6 +37,10 @@ export function encodeSessionOffer(nonce, publicKey, addr, locator) {
 }
 export function encodeSessionAck(txid, pending, signature) {
   return concatBytes(head(PKT.SESSION_ACK), Uint8Array.of(Number(pending)), txid, signature);
+}
+// A short echo of this session's signed receipt closes the audio exchange.
+export function encodeSessionAckSeen(signature) {
+  return concatBytes(head(PKT.SESSION_ACK_SEEN), signature.subarray(0, 16));
 }
 export function encodeLocator(hashes) { return concatBytes(head(PKT.LOCATOR), Uint8Array.of(hashes.length), ...hashes); }
 export function encodeBlocks(blocks) {
@@ -112,6 +116,10 @@ export function decodePacket(u8) {
   if (type === PKT.SESSION_ACK) {
     if (body.length !== 97 || body[0] > 1) throw Error('Recibo inválido');
     return { type, pending: body[0] === 1, txid: body.slice(1, 33), signature: body.slice(33) };
+  }
+  if (type === PKT.SESSION_ACK_SEEN) {
+    if (body.length !== 16) throw Error('Retorno de recibo inválido');
+    return { type, tag: body };
   }
   if (type === PKT.LOCATOR) {
     const n = body[0];
