@@ -40,7 +40,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   let blocks=[],signature='',positions=[],selected=null,cubeBoundary=0;
   const reduced=()=>window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const primary=(route,name,glyph)=>h('button',{class:'material-command analog-key main-'+glyph,'aria-label':name,title:name,onclick:()=>onNavigate(route)},materialIcon(glyph,48));
-  let miningBusy=false, miningError='', miningIntent=0, miningBlend=0, foundAt=0, foundId=null, foundHeight=null;
+  let miningBlend=0, foundAt=0, foundId=null, foundHeight=null;
   const mine=h('button',{class:'material-command main-mine','aria-label':'Mineração','aria-pressed':'false',title:'Iniciar mineração',onclick:()=>void toggleMining()},materialIcon('pickaxe',29));
   const tools=h('nav',{class:'universe-tools','aria-label':'Controles do Universo'},back,internet,commands,radio,mine);
   const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},title,h('div',{class:'universe-balance'},balance,h('small',{},'LMN')),pending,network),tools,verification);
@@ -72,22 +72,18 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   commands.addEventListener('toggle',()=>{if(commands.open)closeWallet();else localBlocks.open=false;});
   async function toggleMining(){
     if(disposed||wallet.locked||document.hidden)return;
-    if(miningBusy){miningIntent++;miningBusy=false;miner.stop();refresh();return;}
     if(miner.running){miner.stop();refresh();return;}
-    miningBusy=true;miningError='';const token=++miningIntent;refresh();
-    try{
-      if(ctx.net?.running&&ctx.net.connected>0&&!ctx.net.synced){
-        for(let i=0;i<40&&!ctx.net.synced;i++){await new Promise(r=>setTimeout(r,500));if(disposed||token!==miningIntent||wallet.locked)return;}
-        if(!ctx.net.synced)throw Error('Sincronize a cadeia antes de minerar');
+    const net = ctx.net;
+    await miner.start({ prepare: async active => {
+      if (net?.running && net.connected > 0 && !net.synced) {
+        for (let i = 0; i < 40 && active() && !net.synced; i++) await new Promise(resolve => setTimeout(resolve, 500));
+        if (active() && !net.synced) throw Error('Sincronize a cadeia antes de minerar');
       }
-      if(disposed||token!==miningIntent||wallet.locked||document.hidden)return;
-      await miner.start();
-    }catch(e){miningError=e.message;miner.stop();}
-    finally{if(token===miningIntent){miningBusy=false;refresh();invalidate();}}
+    } });
   }
   root.lumenOpen=id=>{if(id==='luz'||id==='cofre')toggleWallet(true);else closeWallet();};
   root.append(canvas,top,details,mineState,rewardState,dock,walletPanel);
-  cleanup.add(()=>{miningIntent++;closeWallet();});
+  cleanup.add(closeWallet);
   function refreshConnection() {
     const overRadio = freshTipMatches(chain, ctx.radioEvidence);
     radio.dataset.synchronized = String(overRadio);
@@ -129,8 +125,8 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       invalidate();
     }
     const active=!!(miner.running&&miner.workers?.length);const currentRate=active?Math.round(miner.hashrate||0):0;
-    const pressed=!!(miner.running||miningBusy);mine.setAttribute('aria-pressed',String(pressed));mine.title=pressed?'Pausar mineração':'Iniciar mineração';root.classList.toggle('mining-active',active);
-    const indication=miningError||(active?'Minerando · '+number(currentRate)+' H/s':miningBusy?'Preparando…':miner.running?'Preparando bloco…':'');if(mineState.textContent!==indication)mineState.textContent=indication;
+    mine.setAttribute('aria-pressed',String(miner.running));mine.title=miner.running?'Pausar mineração':'Iniciar mineração';root.classList.toggle('mining-active',active);
+    const indication=miner.error||(active?'Minerando · '+number(currentRate)+' H/s':miner.starting?'Preparando…':miner.running?'Preparando bloco…':'');if(mineState.textContent!==indication)mineState.textContent=indication;
   }
   function resize(){
     if(disposed)return;
@@ -237,7 +233,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const observer=typeof ResizeObserver==='function'?new ResizeObserver(resize):null;observer?.observe(canvas);
   document.addEventListener('visibilitychange',visibility);window.addEventListener('resize',resize);
   cleanup.add(()=>{disposed=true;observer?.disconnect();clearInterval(timer);off();cancelAnimationFrame(raf);window.removeEventListener('resize',resize);document.removeEventListener('visibilitychange',visibility);tex.onload=ring.onload=tex.onerror=ring.onerror=null;tiles.clear();});
-  miner.h={onTemplate:()=>{refresh();invalidate();},onRate:()=>{invalidate();},onFound:(r,tpl)=>{if(r.status==='aceito'){foundAt=performance.now();foundId=r.hex;foundHeight=tpl.height;rewardState.dataset.at=String(foundAt);rewardState.replaceChildren(materialIcon('check',18),h('span',{},'Bloco #'+number(tpl.height)+' minerado'));}refresh();invalidate();},onStop:()=>{refresh();invalidate();}};
+  miner.h={onState:()=>{refresh();invalidate();},onTemplate:()=>{refresh();invalidate();},onRate:()=>{invalidate();},onFound:(r,tpl)=>{if(r.status==='aceito'){foundAt=performance.now();foundId=r.hex;foundHeight=tpl.height;rewardState.dataset.at=String(foundAt);rewardState.replaceChildren(materialIcon('check',18),h('span',{},'Bloco #'+number(tpl.height)+' minerado'));}refresh();invalidate();},onStop:()=>{refresh();invalidate();}};
   cleanup.add(()=>{miner.h={};});
   refresh();requestAnimationFrame(()=>{if(!disposed)resize();});
   return root;
