@@ -29,20 +29,37 @@ export const ADDR_BYTES = 20;
 
 const MAX_STEP = WOTS_W - 1;
 
-/** Função de cadeia F(pubSeed, cadeia, passo, x) = trunc16(SHA-256(0x01 || pubSeed || cadeia || passo || x)). */
-async function chainF(pubSeed, chainIdx, step, x) {
+/** Entrada de F(pubSeed, cadeia, passo, x) = trunc16(SHA-256(0x01 || pubSeed || cadeia || passo || x)). */
+function chainInput(pubSeed, chainIdx) {
   const buf = new Uint8Array(1 + WOTS_N + 2 + WOTS_N);
   buf[0] = 0x01;
   buf.set(pubSeed, 1);
   buf[1 + WOTS_N] = chainIdx;
+  return buf;
+}
+
+function setStep(buf, step, x) {
   buf[2 + WOTS_N] = step;
   buf.set(x, 3 + WOTS_N);
-  return (await sha256(buf)).slice(0, WOTS_N);
 }
 
 async function runChain(x, start, steps, pubSeed, chainIdx) {
+  const buf = chainInput(pubSeed, chainIdx);
   let v = x;
-  for (let j = start; j < start + steps; j++) v = await chainF(pubSeed, chainIdx, j, v);
+  for (let j = start; j < start + steps; j++) {
+    setStep(buf, j, v);
+    v = (await sha256(buf)).subarray(0, WOTS_N);
+  }
+  return v;
+}
+
+function verifyPublicChain(hash, x, start, pubSeed, chainIdx) {
+  const buf = chainInput(pubSeed, chainIdx);
+  let v = x;
+  for (let j = start; j < MAX_STEP; j++) {
+    setStep(buf, j, v);
+    v = hash(buf).subarray(0, WOTS_N);
+  }
   return v;
 }
 
@@ -91,10 +108,13 @@ export async function wotsAddressFromSig(sig, digest) {
   if (sig.length !== SIG_BYTES) throw new Error('Assinatura com tamanho inválido');
   const pubSeed = sig.slice(0, WOTS_N);
   const digits = baseW(digest);
+  // Checking public signatures needs thousands of tiny hashes. The browser build can
+  // use its bundled SHA-256 here without dispatching each step to Web Crypto.
+  const bundledHash = globalThis.nobleSchnorr?.sha256;
   const pk = await Promise.all(
     digits.map((dg, i) => {
       const part = sig.slice(WOTS_N + i * WOTS_N, WOTS_N + (i + 1) * WOTS_N);
-      return runChain(part, dg, MAX_STEP - dg, pubSeed, i);
+      return bundledHash ? verifyPublicChain(bundledHash, part, dg, pubSeed, i) : runChain(part, dg, MAX_STEP - dg, pubSeed, i);
     }),
   );
   return addressFromPk(pubSeed, pk);

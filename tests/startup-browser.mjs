@@ -194,11 +194,12 @@ async function stalledStorage(browser) {
     });
     await page.goto(url);
     await enter(page).click();
-    await page.getByText('Abrindo o LUMEN…', { exact: true }).waitFor();
+    await page.getByText('Lendo dados deste aparelho…', { exact: true }).waitFor();
+    assert.ok(await page.getByRole('button', { name: 'Voltar', exact: true }).isVisible());
     await page.clock.fastForward(13_000);
     await page.getByText('A abertura dos dados locais está demorando.', { exact: true }).waitFor();
     assert.equal(await page.locator('.universe-live').count(), 0);
-    await page.getByRole('button', { name: 'Tentar novamente', exact: true }).click();
+    await page.getByRole('button', { name: 'Voltar', exact: true }).click();
     await page.getByRole('button', { name: 'acender', exact: true }).waitFor();
   } finally { await ctx.close(); }
 }
@@ -236,6 +237,7 @@ async function stalledLockedStorage(browser) {
     try { await page.locator('.startup').waitFor({ timeout: 15_000 }); }
     catch (error) { console.error('PIN startup state:', await page.locator('main.view').innerText()); throw error; }
     assert.equal(await page.evaluate(() => window.qaChainOpens), 1);
+    assert.ok(await page.getByRole('button', { name: 'Voltar', exact: true }).isVisible());
     await page.clock.fastForward(13_000);
     await page.getByText('A abertura dos dados locais está demorando.', { exact: true }).waitFor();
     await retry.click();
@@ -280,6 +282,42 @@ async function pinRecovery(browser) {
     await pin('123456');
     await page.locator('.universe-live').waitFor();
     assert.equal(await page.evaluate(key => localStorage.getItem(key), walletKey), walletRecord);
+  } finally { await ctx.close(); }
+}
+
+async function pagedHistory(browser) {
+  const ctx = await browser.newContext();
+  try {
+    const page = await ctx.newPage();
+    await page.goto(`${url}fixture`);
+    await page.evaluate(({ walletKey, walletRecord, initialBlock }) => new Promise((resolve, reject) => {
+      localStorage.setItem(walletKey, walletRecord);
+      const open = indexedDB.open('lumen-teste-1', 3);
+      open.onupgradeneeded = () => {
+        const blocks = open.result.createObjectStore('blocks', { keyPath: 'hex' });
+        open.result.createObjectStore('payments', { keyPath: 'hex' });
+        blocks.put(initialBlock);
+        // Redundant archived records make the read cross page boundaries without changing the verified tip.
+        for (let i = 1; i <= 130; i++) blocks.put({ ...initialBlock, hex: `archived-${i}`, height: 131 - i });
+      };
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => { open.result.close(); resolve(); };
+    }), { walletKey, walletRecord, initialBlock });
+    await page.addInitScript(() => {
+      window.qaBlockPages = [];
+      const read = IDBObjectStore.prototype.getAll;
+      IDBObjectStore.prototype.getAll = function (...args) {
+        const request = read.apply(this, args);
+        if (this.name === 'blocks') request.addEventListener('success', () => window.qaBlockPages.push(request.result.length));
+        return request;
+      };
+    });
+    await page.goto(url);
+    await openPin(page);
+    for (const digit of '123456') await page.getByRole('button', { name: digit, exact: true }).click();
+    await page.locator('.universe-live').waitFor();
+    assert.deepEqual(await page.evaluate(() => window.qaBlockPages), [64, 64, 3]);
+    assert.equal(await page.locator('.universe-canvas').getAttribute('data-chain-height'), '0');
   } finally { await ctx.close(); }
 }
 
@@ -339,6 +377,7 @@ try {
       // WebKit exercises a real blocked IndexedDB upgrade in migrate above.
       if (name !== 'webkit') await stalledLockedStorage(browser);
       await pinRecovery(browser);
+      if (name === 'chromium') await pagedHistory(browser);
       const profiles = { chromium: ['Desktop Chrome', 'Pixel 7'], firefox: ['Desktop Firefox'], webkit: ['iPhone 13'] };
       for (const profile of profiles[name]) await sameJourney(browser, profile);
       console.log(`✓ ${name} abriu carteiras antigas, recuperou falha de armazenamento e exigiu PIN na PWA offline.`);
