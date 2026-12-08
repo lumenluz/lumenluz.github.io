@@ -62,6 +62,9 @@ export class NostrSync {
     this.parentRequest = null;
     this.parentTimer = null;
     this.parentSequence = 0;
+    this.reportedHeight = 0;
+    this.lastHeightRequested = 0;
+    this.preferHeight = true;
     this.queue = [];
     this.blockQueue = [];
     this.applyingBlocks = false;
@@ -130,6 +133,8 @@ export class NostrSync {
       this.requested.delete(prevHex);
       this._requestParentHex(prevHex);
     }
+    if (!this.parentRequest?.lastHeight) this.lastHeightRequested = this.chain.height;
+    this._scheduleParents();
   }
 
   stop() {
@@ -142,6 +147,8 @@ export class NostrSync {
     this.parentTimer = null;
     this.parentQueue.clear();
     this._endParentRequest();
+    this.reportedHeight = this.lastHeightRequested = 0;
+    this.preferHeight = true;
     for (const { hash } of this.blockQueue) this.known.delete(hash);
     this.blockQueue.length = 0;
     clearInterval(this.timer);
@@ -234,6 +241,7 @@ export class NostrSync {
     if (msg[0] === 'EOSE' && msg[1] === 'lumen') {
       this.synced = true;
       for (const prevHex of this.chain.orphans.keys()) this._requestParentHex(prevHex);
+      this._scheduleParents();
       this.publishBacklog();
       this._status();
       return;
@@ -246,6 +254,10 @@ export class NostrSync {
     if (!Array.isArray(ev.tags) || !ev.tags.some((t) => t?.[0] === 't' && t[1] === this.tag)) return;
     const x = ev.tags.find((t) => t?.[0] === 'x')?.[1];
     if (!x) return;
+    if (ev.kind === KIND_BLOCK) {
+      const height = ev.tags.find(t => t?.[0] === 'h')?.[1];
+      if (typeof height === 'string' && /^\d{1,9}$/.test(height)) this.reportedHeight = Math.max(this.reportedHeight, Number(height));
+    }
     if (this.known.has(x) || (ev.kind === KIND_BLOCK && this.chain.entries.has(x))) {
       this.known.add(x);
       if (ev.kind === KIND_BLOCK && x === this.chain.tipHex) await this._verifyTip(c, ev);
@@ -292,6 +304,7 @@ export class NostrSync {
         if (result?.status === 'aceito') this.stats.accepted++;
         if (result?.status === 'órfão') this._requestParent(bytes);
         if (result?.hex === this.chain.tipHex && hash === result.hex) await this._verifyTip(connection, event, bytes);
+        this._scheduleParents();
         this._status();
       }
     } finally { this.applyingBlocks = false; }
@@ -349,31 +362,49 @@ export class NostrSync {
   }
 
   _scheduleParents() {
-    if (!this.running || this.parentTimer !== null || this.parentRequest || !this.parentQueue.size || !this.connected) return;
+    if (!this.running || this.parentTimer !== null || this.parentRequest || !this.connected) return;
+    if (!this.parentQueue.size && !this._nextHeightBatch()) return;
     this.parentTimer = setTimeout(() => {
       this.parentTimer = null;
       this._requestParentBatch();
     }, PARENT_BATCH_INTERVAL);
   }
 
+  _nextHeightBatch() {
+    const first = this.chain.height + 1;
+    if (first <= this.lastHeightRequested || first > this.reportedHeight) return null;
+    return Math.min(this.reportedHeight, first + PARENT_BATCH_SIZE - 1);
+  }
+
   _requestParentBatch() {
     if (!this.running || !this.connected) return;
+    let lastHeight = this.preferHeight ? this._nextHeightBatch() : null;
     const hashes = new Set();
-    for (const hex of this.parentQueue) {
-      this.parentQueue.delete(hex);
-      if (!this.chain.entries.has(hex)) hashes.add(hex);
-      if (hashes.size === PARENT_BATCH_SIZE) break;
+    if (!lastHeight) {
+      for (const hex of this.parentQueue) {
+        this.parentQueue.delete(hex);
+        if (!this.chain.entries.has(hex)) hashes.add(hex);
+        if (hashes.size === PARENT_BATCH_SIZE) break;
+      }
+      if (!hashes.size) lastHeight = this._nextHeightBatch();
     }
-    if (!hashes.size) return;
+    if (!lastHeight && !hashes.size) return;
     const id = `parents-${++this.parentSequence}`;
-    const request = ['REQ', id, { kinds: [KIND_BLOCK], '#t': [this.tag], '#x': [...hashes], limit: 500 }];
+    const filter = { kinds: [KIND_BLOCK], '#t': [this.tag], limit: 500 };
+    if (lastHeight) {
+      const start = this.chain.height + 1;
+      filter['#h'] = Array.from({ length: lastHeight - start + 1 }, (_, i) => String(start + i));
+    } else filter['#x'] = [...hashes];
+    const request = ['REQ', id, filter];
     const waiting = new Set([...this.conns.values()].filter(connection => this._send(connection, request)));
     if (!waiting.size) {
       for (const hex of hashes) this.parentQueue.add(hex);
       return;
     }
     const timer = setTimeout(() => this._endParentRequest(), PARENT_REPLY_TIMEOUT);
-    this.parentRequest = { id, hashes, waiting, timer };
+    if (lastHeight) this.lastHeightRequested = lastHeight;
+    this.preferHeight = !lastHeight;
+    this.parentRequest = { id, hashes, waiting, timer, lastHeight };
   }
 
   _finishParentResponse(connection, id) {

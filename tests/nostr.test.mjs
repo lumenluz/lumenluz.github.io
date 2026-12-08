@@ -224,27 +224,35 @@ await test('aparelho que ficou offline minera sozinho e reconcilia ao voltar', a
   console.log(`      convergiram na altura ${A.chain.height} (galho de C, mais pesado)`);
 });
 
-await test('aparelho novo recupera os pais mesmo com um único pedido temporário permitido', async () => {
-  const D = await device('D', relay, 3);
+await test('aparelho novo recupera blocos por altura ou pelo hash do pai com uma consulta temporária', async () => {
   const orig = relay.handle.bind(relay);
-  let closed = 0;
-  relay.handle = (ws, msg) => {
-    if (msg[0] === 'REQ') {
-      if (msg[1] === 'lumen') msg[2].limit = 2;
-      else if (ws.subs.size >= 2 && !ws.subs.has(msg[1])) {
-        ws._recv(['CLOSED', msg[1], 'rate-limited: número de consultas']);
-        return;
+  for (const heightLookup of [true, false]) {
+    const D = await device('D', relay, 3);
+    let closed = 0, byHeight = 0, byHash = 0;
+    relay.handle = (ws, msg) => {
+      if (msg[0] === 'REQ') {
+        if (msg[1] === 'lumen') msg[2].limit = 2;
+        else if (ws.subs.size >= 2 && !ws.subs.has(msg[1])) {
+          ws._recv(['CLOSED', msg[1], 'rate-limited: número de consultas']);
+          return;
+        }
+        if (msg[2]['#h']) {
+          byHeight++;
+          if (!heightLookup) msg[2]['#h'] = ['999999'];
+        }
+        if (msg[2]['#x']) byHash++;
       }
-    }
-    if (msg[0] === 'CLOSE' && ws.subs.has(msg[1])) closed++;
-    return orig(ws, msg);
-  };
-  try {
-    D.sync.start();
-    assert.ok(await waitFor(() => D.chain.tipHex === A.chain.tipHex, 5000));
-    assert.ok(await waitFor(() => closed > 1));
-    assert.equal(D.chain.tipHex, A.chain.tipHex);
-  } finally { relay.handle = orig; D.sync.destroy(); }
+      if (msg[0] === 'CLOSE' && ws.subs.has(msg[1])) closed++;
+      return orig(ws, msg);
+    };
+    try {
+      D.sync.start();
+      assert.ok(await waitFor(() => D.chain.tipHex === A.chain.tipHex, 5000));
+      assert.ok(await waitFor(() => closed > 0));
+      assert.ok(byHeight > 0);
+      if (!heightLookup) assert.ok(byHash > 0);
+    } finally { relay.handle = orig; D.sync.destroy(); }
+  }
 });
 
 await test('relay mentiroso não engana: bloco adulterado é recusado', async () => {
