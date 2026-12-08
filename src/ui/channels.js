@@ -170,7 +170,7 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
   };
   const deliver=(bytes,origin,receivedProfile)=>{
     if(destroyed||(origin==='som'&&(ignoreSound?.()||repairPlayer)))return;
-    if(strictOfdm && origin==='som' && receivedProfile!=='ofdm-full')return;
+    if(strictOfdm && origin==='som' && receivedProfile!=='ofdm-full'){setStatus('Sinal FSK ignorado no modo OFDM estrito','warn');return;}
     diag('packet',{kind:packetKind(bytes),bytes:bytes.length,origin,codec:receivedProfile});
     const token=generation;
     queue=queue.then(async()=>{
