@@ -2,12 +2,13 @@
 // "3 aparelhos separados voltam a concordar na mesma cadeia".
 // Rode com: node tests/chain.test.mjs
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { Chain, memoryChainStore } from '../src/core/chain.js';
 import { KeyWallet, memoryKeyStore } from '../src/core/keys.js';
 import { NETWORKS, COIN, blockReward } from '../src/core/params.js';
 import { encodeBlock, encodeHeader, decodeBlock, hashMeetsTarget, merkleRoot } from '../src/core/block.js';
 import { encodeTx, txidOf, sighash, decodeTx } from '../src/core/tx.js';
-import { wotsSign } from '../src/core/wots.js';
+import { wotsAddressFromSig, wotsKeygen, wotsSign } from '../src/core/wots.js';
 import { encodeLocator, encodeBlocks, encodeTxPacket, encodePayment, encodeReceiveCode, decodePacket } from '../src/core/packets.js';
 import { toHex, fromHex } from '../src/core/bytes.js';
 import { acousticPayment, sharedCoinKeys, paymentEnvelope, handlePacket, sharedHeight, paymentFunding, paymentLocator } from '../src/transport/delivery.js';
@@ -67,6 +68,25 @@ async function sync(from, to) {
 const utxoFingerprint = (c) => [...c.utxo.keys()].sort().join('|');
 
 console.log('LUMEN — testes da Cadeia de Luz (rede de teste)');
+
+await test('SHA-256 do navegador recupera os mesmos endereços W-OTS+ da Web Crypto', async () => {
+  const source = await readFile(new URL('../src/vendor/noble-schnorr.js', import.meta.url), 'utf8');
+  const bundled = new Function(`${source}; return nobleSchnorr;`)();
+  const master = new Uint8Array(32).fill(7);
+  const digest = Uint8Array.from({ length: 16 }, (_, i) => 17 * i);
+  const { address } = await wotsKeygen(master, 4);
+  const signature = await wotsSign(master, 4, digest);
+  const changed = signature.slice();
+  changed[changed.length - 1] ^= 1;
+  const expected = await Promise.all([wotsAddressFromSig(signature, digest), wotsAddressFromSig(changed, digest)]);
+  assert.deepEqual(expected[0], address);
+  assert.notDeepEqual(expected[1], address);
+  globalThis.nobleSchnorr = bundled;
+  try {
+    assert.deepEqual(await wotsAddressFromSig(signature, digest), expected[0]);
+    assert.deepEqual(await wotsAddressFromSig(changed, digest), expected[1]);
+  } finally { delete globalThis.nobleSchnorr; }
+});
 
 await test('recompensa e halving: 50 → 25 LMN a cada 210.000 blocos', async () => {
   assert.equal(blockReward(1), 50 * COIN);
@@ -466,6 +486,32 @@ await test('falha de gravação não gera recibo pendente; mesmo pacote pode ser
   assert.ok(!receiver.chain.pendingTx.has(tx.txidHex));
   receiver.chain.store.savePayment = save;
   assert.equal((await receiver.chain.addTx(tx.bytes, options)).status, 'pendente');
+});
+
+await test('a carteira reabre mesmo quando a limpeza de um pagamento já confirmado fica bloqueada', async () => {
+  const payer = await device('startup-prune'), receiver = await device('startup-receiver');
+  await mine(payer, 4);
+  const transfer = await payer.wallet.pay(payer.chain, await receiver.wallet.newAddress(), COIN);
+  const store = payer.chain.store;
+  assert.equal((await payer.chain.addTx(transfer.bytes)).status, 'aceita');
+  await mine(payer);
+  await store.savePayment({ hex: transfer.txidHex, bytes: transfer.bytes, time: 0 });
+  const dispose = store.deletePayments;
+  let requested, release, timer;
+  const held = new Promise(resolve => { release = resolve; });
+  store.deletePayments = async ids => { requested = ids; await held; await dispose(ids); };
+  const expiration = new Promise((_, reject) => { timer = setTimeout(() => reject(Error('A abertura ficou esperando a limpeza')), 3000); });
+  try {
+    const reopened = await Promise.race([new Chain(store, { net: NET }).init(), expiration]);
+    assert.deepEqual(requested, [transfer.txidHex]);
+    assert.equal(reopened.tipHex, payer.chain.tipHex);
+    assert.equal(reopened.txLoc.get(transfer.txidHex), payer.chain.height);
+    assert.equal(reopened.savedPayments.has(transfer.txidHex), false);
+    assert.equal(receiver.wallet.balance(reopened).spendable, COIN);
+  } finally {
+    clearTimeout(timer);
+    release();
+  }
 });
 
 await test('uma sessão assina só um pagamento por vez e preserva a marca após reexaminar a cadeia', async () => {

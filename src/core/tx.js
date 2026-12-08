@@ -84,9 +84,14 @@ export function outKey(txidHex, index) { return `${txidHex}:${index}`; }
  * prevAddrs[i] = endereço (20 bytes) dono da saída que a entrada i gasta.
  */
 export async function verifyTxSigs(tx, txid, prevAddrs) {
+  let lastYield = performance.now();
   for (let i = 0; i < tx.inputs.length; i++) {
     const addr = await wotsAddressFromSig(tx.inputs[i].sig, await sighash(txid, i));
     if (!bytesEqual(addr, prevAddrs[i])) return `assinatura inválida na entrada ${i + 1}`;
+    if (i + 1 < tx.inputs.length && performance.now() - lastYield >= 32) {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      lastYield = performance.now();
+    }
   }
   return null;
 }

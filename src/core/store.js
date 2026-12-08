@@ -5,6 +5,7 @@ import { bytesEqual } from './bytes.js';
 
 export const MAX_STORED_PAYMENTS = 256;
 export const MAX_STORED_PAYMENT_BYTES = 8 * 1024 * 1024;
+const BLOCK_READ_PAGE = 64;
 
 export function indexedDbChainStore(name, { onBlocked } = {}) {
   let dbp = null;
@@ -53,9 +54,27 @@ export function indexedDbChainStore(name, { onBlocked } = {}) {
   };
   return {
     persistent: true,
-    async loadBlocks() {
-      const all = await tx('readonly', t => t.objectStore('blocks').getAll());
-      return all.sort((a, b) => a.height - b.height).map((r) => new Uint8Array(r.bytes));
+    async loadBlocks(onProgress) {
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction('blocks', 'readonly');
+        const table = transaction.objectStore('blocks');
+        const blocks = [];
+        const count = table.count();
+        const read = (after = null) => {
+          const request = table.getAll(after === null ? null : IDBKeyRange.lowerBound(after, true), BLOCK_READ_PAGE);
+          request.onsuccess = () => {
+            const rows = request.result;
+            blocks.push(...rows);
+            if (rows.length === BLOCK_READ_PAGE) read(rows[rows.length - 1].hex);
+            onProgress?.(blocks.length, count.result);
+          };
+        };
+        count.onsuccess = () => read();
+        transaction.oncomplete = () => resolve(blocks.sort((a, b) => a.height - b.height)
+          .map(row => row.bytes instanceof Uint8Array ? row.bytes : new Uint8Array(row.bytes)));
+        transaction.onabort = () => reject(transaction.error || Error('Leitura cancelada'));
+      });
     },
     async saveBlock(hex, bytes, height) { await tx('readwrite', t => t.objectStore('blocks').put({ hex, bytes, height })); },
     async loadPayments() { return tx('readonly', t => t.objectStore('payments').getAll(), 'payments'); },

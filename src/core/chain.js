@@ -60,7 +60,7 @@ export class Chain {
   }
 
   async init({ onProgress } = {}) {
-    const [gBytes, stored] = await Promise.all([this.genesisBlock(), this.store.loadBlocks()]);
+    const [gBytes, stored] = await Promise.all([this.genesisBlock(), this.store.loadBlocks((checked, total) => onProgress?.(checked, total, 'storage'))]);
     const g = decodeBlock(gBytes);
     const hash = await headerHash(gBytes.subarray(0, HEADER_BYTES));
     const txs = await this._decorate(g.txs);
@@ -70,14 +70,28 @@ export class Chain {
     this.genesisHex = e.hex;
     for (const t of txs) this.allOutputs.set(t.txidHex, t.tx.outputs);
     this._rebuild();
-    if (stored.length) onProgress?.(0, stored.length);
+    if (stored.length) await onProgress?.(0, stored.length, 'blocks');
     for (const [index, bytes] of stored.entries()) {
       await this.addBlock(bytes, { trusted: true, save: false, quiet: true });
-      onProgress?.(index + 1, stored.length);
+      await onProgress?.(index + 1, stored.length, 'blocks');
     }
-    for (const row of await (this.store.loadPayments?.() ?? [])) this.savedPayments.set(row.hex, row);
-    await this._forgetPayments([...this.savedPayments.keys()].filter(id => this.txLoc.has(id)));
-    for (const { bytes } of this.savedPayments.values()) await this._addTx(bytes, { quiet: true, noRetry: true });
+    await onProgress?.(0, 0, 'payments');
+    const confirmed = [];
+    for (const row of await (this.store.loadPayments?.() ?? [])) {
+      if (this.txLoc.has(row.hex)) confirmed.push(row.hex);
+      else this.savedPayments.set(row.hex, row);
+    }
+    if (confirmed.length) {
+      // A previous session may have closed after saving a block but before pruning its payments.
+      // The verified block already supersedes these rows; disk cleanup can finish later.
+      void Promise.resolve().then(() => this.store.deletePayments?.(confirmed)).catch(error => console.error(error));
+    }
+    const total = this.savedPayments.size;
+    let checked = 0;
+    for (const { bytes } of this.savedPayments.values()) {
+      await this._addTx(bytes, { quiet: true, noRetry: true });
+      await onProgress?.(++checked, total, 'payments');
+    }
     await this._retryPending();
     this._emit({ type: 'init' });
     return this;

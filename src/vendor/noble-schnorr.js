@@ -1,4 +1,4 @@
-/*! noble-curves 2.4.0 (somente schnorr secp256k1, BIP-340) — (c) Paul Miller (paulmillr.com) — licença MIT. Empacotado com esbuild a partir de @noble/curves/secp256k1.js. Usado só para assinar eventos de transporte Nostr; a segurança das moedas não depende dele. */
+/*! noble-curves 2.4.0 (Schnorr secp256k1, BIP-340, e SHA-256 de @noble/hashes) — (c) Paul Miller (paulmillr.com) — licença MIT. Empacotado com esbuild a partir de @noble/curves/secp256k1.js. O SHA-256 já incluído no pacote também é exportado para verificar assinaturas W-OTS+ públicas. */
 var nobleSchnorr = (() => {
   var __defProp = Object.defineProperty;
   var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -23,7 +23,8 @@ var nobleSchnorr = (() => {
   // entry.js
   var entry_exports = {};
   __export(entry_exports, {
-    schnorr: () => schnorr
+    schnorr: () => schnorr,
+    sha256: () => sha256
   });
 
   // node_modules/@noble/hashes/_u64.js

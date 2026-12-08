@@ -43,13 +43,17 @@ const startupRetry = h('button', { class: 'link', type: 'button', hidden: true, 
   event.currentTarget.textContent = 'Abrindo…';
   location.reload();
 } }, 'Tentar novamente');
-const startup = h('div', { class: 'startup' }, startupStatus, startupRetry);
+const startupBack = h('button', { class: 'link', type: 'button', onclick: () => {
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  location.reload();
+} }, 'Voltar');
+const startup = h('div', { class: 'startup' }, startupStatus, h('div', { class: 'startup-actions' }, startupBack, startupRetry));
 const main = h('main', { class: 'view' }, startup);
 const heightEl = h('span', { class: 'net' });
 const menuBtn=h('span',{class:'hidden','aria-hidden':'true'});
 const brandBtn = h('button', { class: 'brand', disabled: true, 'aria-label':'Voltar ao universo', onclick: () => show('universo'), html: `${logoSVG(28)}<b>LUMEN</b>` });
 let ctx = null, pageLeaving = false, bootWallet = null;
-let stallTimer, slowStartup;
+let stallTimer;
 
 document.getElementById('app').replaceChildren(
   h('header', { class: 'top' },
@@ -97,6 +101,14 @@ function trackStartup() {
     startupRetry.hidden = false;
   }, 12000);
 }
+
+function startupProgress(message) {
+  startupRetry.hidden = true;
+  bootMessage(message);
+  trackStartup();
+}
+
+const nextTask = () => new Promise(resolve => setTimeout(resolve, 0));
 
 function render(animate = false) {
   if (pageLeaving || locking) return;
@@ -236,23 +248,30 @@ async function boot() {
     current = 'universo';
     main.replaceChildren(startup);
   }
-  slowStartup = setTimeout(() => {
-    if (startupStatus.textContent === 'Abrindo o LUMEN…') bootMessage('Verificando a cadeia local…');
-  }, 3500);
-  trackStartup();
+  startupProgress('Lendo dados deste aparelho…');
+  await nextTask();
+  if (pageLeaving) return;
   const store = indexedDbChainStore(`lumen-${NET.id}`, { onBlocked() {
     bootMessage('Feche as outras abas ou janelas do LUMEN para concluir a atualização. Esta tela continua sozinha.');
     startupRetry.hidden = false;
   } });
   const chainStore = publicScan ? { ...memoryChainStore(), loadBlocks: store.loadBlocks } : store;
-  let lastProgress = -Infinity;
-  try { chain = await new Chain(chainStore).init({ onProgress(checked, total) {
+  let lastProgress = -Infinity, lastYield = performance.now(), lastPhase;
+  const progress = (checked, total, phase) => {
     const now = performance.now();
-    if (checked !== total && now - lastProgress < 400) return;
-    lastProgress = now;
-    bootMessage(checked === total ? 'Verificando pagamentos locais…' : `Verificando blocos · ${checked.toLocaleString('pt-BR')}/${total.toLocaleString('pt-BR')}`);
-    trackStartup();
-  } }); }
+    if (phase !== lastPhase || now - lastProgress >= 350 || checked === total) {
+      lastPhase = phase;
+      lastProgress = now;
+      const label = phase === 'storage' ? 'Lendo blocos salvos' : phase === 'blocks' ? 'Verificando blocos' : 'Verificando pagamentos';
+      const count = total ? ` · ${checked.toLocaleString('pt-BR')}/${total.toLocaleString('pt-BR')}` : '…';
+      startupProgress(label + count);
+    }
+    if (phase !== 'storage' && now - lastYield >= 45) {
+      lastYield = now;
+      return nextTask();
+    }
+  };
+  try { chain = await new Chain(chainStore).init({ onProgress: progress }); }
   catch (error) {
     if (location.protocol !== 'file:') throw error;
     chain = await new Chain(memoryChainStore()).init();
@@ -265,17 +284,20 @@ async function boot() {
   }
   if (request.create) await wallet.createNew();
   if (request.phrase) {
-    bootMessage('Procurando sua carteira…');
+    startupProgress('Procurando sua carteira…');
     await wallet.restore(request.phrase, chain);
     wallet.state.backedUp = true;
     wallet.save();
   }
-  for (const payment of [...(wallet.state.sent || [])].reverse()) {
-    if (chain.txLoc.has(payment.txidHex)) continue;
+  const pendingSends = [...(wallet.state.sent || [])].reverse().filter(payment => !chain.txLoc.has(payment.txidHex));
+  if (pendingSends.length) await progress(0, pendingSends.length, 'sent');
+  for (const [index, payment] of pendingSends.entries()) {
     try {
       const bytes = wallet.sentTx(payment.txidHex);
       if (bytes) await chain.addTx(bytes, { quiet: true });
     } catch (error) { console.error(error); }
+    await progress(index + 1, pendingSends.length, 'sent');
+    if (pageLeaving) return;
   }
   if (pageLeaving) return;
   const kv = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* ok */ } } };
@@ -347,7 +369,6 @@ boot().catch(() => {
   startupRetry.hidden = false;
   main.replaceChildren(startup);
 }).finally(() => {
-  clearTimeout(slowStartup);
   clearTimeout(stallTimer);
   bootWallet = null;
 });
