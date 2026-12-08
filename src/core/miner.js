@@ -20,8 +20,9 @@ function workerMain() {
     const hi = m.hi >>> 0;
     base[73] = hi >>> 24; base[74] = (hi >>> 16) & 255; base[75] = (hi >>> 8) & 255; base[76] = hi & 255;
     let lo = 0, count = 0, last = performance.now();
-    const BATCH = 512;
+    const BATCH = 256;
     while (running) {
+      const started = performance.now();
       const bufs = new Array(BATCH), proms = new Array(BATCH);
       for (let i = 0; i < BATCH; i++) {
         const b = base.slice();
@@ -41,6 +42,8 @@ function workerMain() {
         count = 0; last = now;
       }
       if (lo === 0) { running = false; self.postMessage({ type: 'exhausted' }); }
+      // Ocupa no máximo cerca de metade do tempo em lotes de hash, mesmo em CPU rápida.
+      if (running) await new Promise(resolve => setTimeout(resolve, Math.max(4, now - started)));
     }
   };
 }
@@ -59,7 +62,7 @@ export class Miner {
 
   get hashrate() { let s = 0; for (const v of this.rates.values()) s += v; return s; }
 
-  async start({ threads = 2 } = {}) {
+  async start({ threads = 1 } = {}) {
     if (this.running) return;
     this.running = true; this.threads = threads;const generation=++this.epoch;
     await this._round();

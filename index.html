@@ -11,8 +11,16 @@
   <link rel="stylesheet" href="src/styles.css" />
 </head>
 <body>
-  <div id="app"></div>
+  <div id="app"><main class="startup" id="lumen-startup-fallback"><p role="status">Abrindo o LUMEN…</p><button type="button" class="link" hidden onclick="location.reload()">Tentar novamente</button></main></div>
   <noscript>O LUMEN precisa de JavaScript (roda 100% local, sem rede).</noscript>
+  <script>
+    setTimeout(() => {
+      const fallback = document.getElementById('lumen-startup-fallback');
+      if (!fallback) return;
+      fallback.querySelector('p').textContent = 'O LUMEN está demorando a abrir.';
+      fallback.querySelector('button').hidden = false;
+    }, 12000);
+  </script>
   <!-- Bibliotecas vendorizadas (sem CDN): geração e leitura de QR -->
   <script src="src/vendor/qrcode.js"></script>
   <script src="src/vendor/jsQR.js"></script>

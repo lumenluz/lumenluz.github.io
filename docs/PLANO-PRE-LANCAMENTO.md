@@ -45,6 +45,8 @@ Com a migração mantida bloqueada por 1,8 s, três reaberturas por versão medi
 
 **Cache offline.** O service worker guarda três arquivos públicos de uma versão validada e usa o cache dessa versão se a abertura online falhar. Respostas de navegação e endereços com parâmetros ficam fora do cache do app. O diagnóstico passa a durar apenas pela sessão e é limpo ao trancar. Endereços compartilhados, arquivos exportados e histórico geral dependem do navegador e do sistema operacional.
 
+**Abertura e carga no aparelho.** O progresso da verificação local fica visível e uma abertura sem avanço oferece nova tentativa. O PIN continua sem liberar operações até a cadeia ser conferida. A mineração começa por toque na picareta, com um trabalhador em lotes intercalados por pausas. Trancar, colocar em segundo plano ou abrir uma transferência interrompe o trabalho. Pagamentos aguardam um bloco de um minerador voluntário. O laboratório mede atividades do processo e mensagens entregues. Temperatura, bateria e áudio pelo ar exigem medição em aparelhos físicos.
+
 ## Conferência pública da emissão
 
 O Scan em `/#scan` abre a consulta pública da emissão sem desbloquear a carteira. A altura e o hash identificam a cadeia que o navegador conferiu. Um arquivo `.lumen` exportado de **Sincronizar blocos** pode ser verificado nessa tela. Os blocos importados ficam apenas na sessão da consulta pública. A emissão de cada bloco é o maior valor entre zero e a diferença entre a coinbase e as taxas. O restante a minerar é a soma das recompensas futuras válidas pela programação de consenso.

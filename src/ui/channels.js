@@ -101,7 +101,7 @@ export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, g
       h('div',{class:'spectrum-wrap emission-panel'},emission.canvas,ring),
       strictOfdm ? null : profilesPanel(pills(Object.keys(PROFILES).map((id) => ({ value: id, label: PROFILE_NAMES[id] })), profile, (v) => { stopAll();fast=false;profile = v; prefs.profile = v; savePrefs(); upd(); mark(); })),
       h('div', { class: 'row center' }, info,
-        h('button',{class:'icon-btn',title:'Baixar gravação WAV para rádio ou fita','aria-label':'Baixar gravação WAV',onclick:async e=>{
+        strictOfdm ? null : h('button',{class:'icon-btn',title:'Baixar gravação WAV para rádio ou fita','aria-label':'Baixar gravação WAV',onclick:async e=>{
           if(playing||destroyed)return;
           const button=e.currentTarget,token=epoch;button.disabled=true;
           try{
@@ -141,7 +141,7 @@ export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, g
 
 // ------------------------------------------------------------------ RECEPTOR
 
-export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,onSignal,onMode,onState,guided=false,maxRepairs=4,discovery=false,fullOfdm=false,initialMode='mic',hidePicker=false,micLabel='Ouvir' }) {
+export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,onSignal,onMode,onState,guided=false,maxRepairs=4,discovery=false,fullOfdm=false,strictOfdm=false,initialMode='mic',hidePicker=false,micLabel='Ouvir' }) {
   let mode = ['mic','cam','file','text'].includes(initialMode)?initialMode:'mic';
   let profile = PROFILES[prefs.profile] ? prefs.profile : 'normal',repairProfile=profile;
   const fragments=new FragmentReceiver();let repairTimer=null,repairPlayer=null,repairCount=0,destroyed=false,queue=Promise.resolve(),starting=null;
@@ -162,7 +162,7 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
       const request=fragments.repair(key);if(!request)return;
       if(ignoreSound?.()){scheduleRepair(key,3000);return;}
       repairCount++;diag('repair',{attempt:repairCount,codec:repairProfile,bytes:request.length});
-      try{onState?.('repair');setStatus('Recuperando partes…','live');const p=await playPacket(request,repairProfile,{volume:.8});
+      try{onState?.('repair');setStatus('Recuperando partes…','live');const p=await playPacket(request,repairProfile,{volume:.8,strictOfdm});
         if(destroyed||token!==generation){p.stop();return;}repairPlayer=p;await p.done;if(repairPlayer===p)repairPlayer=null;
         if(token===generation){onState?.('active');scheduleRepair(key,repairProfile==='ofdm-full'?12000:45000);}
       }catch(e){if(token===generation)setStatus('Reenvie o pagamento','warn');}
@@ -170,6 +170,7 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
   };
   const deliver=(bytes,origin,receivedProfile)=>{
     if(destroyed||(origin==='som'&&(ignoreSound?.()||repairPlayer)))return;
+    if(strictOfdm && origin==='som' && receivedProfile!=='ofdm-full')return;
     diag('packet',{kind:packetKind(bytes),bytes:bytes.length,origin,codec:receivedProfile});
     const token=generation;
     queue=queue.then(async()=>{
@@ -195,12 +196,13 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
       const token=generation;
       setMicState('requesting');setStatus('Permita o microfone','live');
       const receiver=new MicReceiver({
-        discovery,fullOfdm,
+        discovery,fullOfdm,strictOfdm,
         suspendDecoding:()=>!!(ignoreSound?.()||repairPlayer),
         onCapture:({samples,sampleRate,rms,settings})=>{if(token===generation){measured={...measured,samples,sampleRate,rms,settings};body.dataset.samples=String(samples);body.dataset.sampleRate=String(sampleRate);body.dataset.rms=rms.toFixed(5);}},
         onFrame:(mag,rms,frac,best)=>{if(token===generation){if(best>=0&&frac>.35){measured.toneFraction=frac;measured.rms=rms;lastTone=performance.now();}spectrum?.feed(mag,rms,frac,best);}},
         onStatus:s=>{if(token!==generation)return;if(ignoreSound?.()||repairPlayer)return;if(s.state==='sync'){onSignal?.();onState?.('signal');setStatus('Sinal detectado','live');}if(s.state==='data'){setProg(s.progress);setStatus('Recebendo · '+Math.round(s.progress*100)+'%','live');}},
         onError:msg=>{if(token===generation){diag('decoder',{state:'error',reason:errorKind(msg)});setProg(0);setStatus(msg,'warn');}},
+        onFatal:msg=>{if(token===generation){mic=null;spectrum?.destroy();spectrum=null;btn.classList.remove('live');btn.title=micLabel;btn.setAttribute('aria-label',micLabel);setStatus(msg,'err');setMicState('error');}},
         onPacket:(bytes,p)=>{if(token===generation&&!ignoreSound?.()&&!repairPlayer){measured.profile=p;measured.packets=(measured.packets||0)+1;setProg(1);setStatus('Dados recebidos · verificando','live');deliver(bytes,'som',p);}},
       });
       mic=receiver;receiver.setSensitivity(.0004);

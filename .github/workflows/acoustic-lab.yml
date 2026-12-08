@@ -18,6 +18,9 @@ jobs:
         with:
           node-version: 22
       - run: find src -name '*.js' -not -path 'src/vendor/*' -print0 | xargs -0 -n1 node --check
+      - run: node tests/quick-transport-lab.mjs
+        env:
+          LUMEN_QA_CODEC_CASES: 1000000
       - run: node tests/acoustic-lab.mjs
       - uses: actions/upload-artifact@v4
         if: always()

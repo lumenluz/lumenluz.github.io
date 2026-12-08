@@ -92,3 +92,54 @@ for (const rate of [44100,48000]) {
   assert.ok(airtime < 10);
   console.log('QUICK OFDM', rate, 'Hz', airtime.toFixed(3), 'seconds');
 }
+
+function modelAudio(samples, outputRate, inputRate, condition, seed) {
+  const step = inputRate / outputRate, lag = Math.round(outputRate * .027);
+  const length = Math.floor((samples.length - 1) / step);
+  const output = new Float32Array(length + outputRate);
+  let random = seed;
+  for (let i = 0; i < length; i++) {
+    const x = i * step, start = Math.floor(x), fraction = x - start;
+    const sample = samples[start] * (1 - fraction) + samples[start + 1] * fraction;
+    random = (Math.imul(random, 1664525) + 1013904223) >>> 0;
+    const noise = (random / 2 ** 32 - .5) * condition.noise;
+    output[i] = sample * condition.gain + noise + (i >= lag ? output[i - lag] * condition.echo : 0);
+  }
+  return output;
+}
+
+const roomModels = [
+  { name: 'limpo', gain: 1, noise: 0, echo: 0 },
+  { name: 'baixo', gain: .08, noise: .002, echo: 0 },
+  { name: 'sala', gain: .3, noise: .012, echo: .13 },
+  { name: 'eco forte', gain: .12, noise: .018, echo: .4 },
+];
+const results = Object.fromEntries(roomModels.map(({name}) => [name, {total:0,exact:0}]));
+for (const sendRate of [44100,48000]) {
+  const legacy = encodeOfdmDiscovery(linkFrame(LINK.PROBE,nonce),sendRate);
+  for (const receiveRate of [44100,48000]) {
+    for (const condition of roomModels) {
+      for (const [i, frame] of quickFrames.entries()) {
+        const signal = encodeOfdmDiscovery(frame,sendRate,.8,true);
+        for (const seed of [11,29,47,83]) {
+          const received=[];
+          const rx=createOfdmDiscoveryDecoder(receiveRate,(bytes,profile)=>received.push({bytes,profile}),{full:true,onlyFull:true});
+          const feed = data => {
+            for(let offset=0;offset<data.length;offset+=1024)rx.push(data.subarray(offset,offset+1024));
+          };
+          if(i===0 && seed===11) {
+            feed(modelAudio(legacy,receiveRate,sendRate,roomModels[0],seed));
+            assert.equal(received.length,0,'o receptor padrão ignora a descoberta antiga');
+          }
+          feed(modelAudio(signal,receiveRate,sendRate,condition,seed));
+          rx.destroy();
+          assert.ok(received.every(({bytes,profile})=>profile==='ofdm-full' && bytesEqual(bytes,frame)));
+          results[condition.name].total++;
+          if(received.length)results[condition.name].exact++;
+        }
+      }
+    }
+  }
+}
+assert.equal(results.limpo.exact,results.limpo.total);
+console.log('QUICK PCM CROSS-RATE',JSON.stringify(results));

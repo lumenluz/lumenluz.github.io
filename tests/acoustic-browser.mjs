@@ -1,16 +1,54 @@
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
+import {createHash} from 'node:crypto';
 import {createServer} from 'node:http';
 import {readFile,mkdir,writeFile} from 'node:fs/promises';
 import {resolve,extname} from 'node:path';
+import {Chain} from '../src/core/chain.js';
+import {KeyWallet,memoryKeyStore} from '../src/core/keys.js';
+import {NET} from '../src/core/params.js';
+import {encodeBlock,encodeHeader,hashMeetsTarget} from '../src/core/block.js';
 const dist=resolve('dist'),out=resolve(process.env.LUMEN_QA_OUTPUT||'qa-acoustic');await mkdir(out,{recursive:true});
-const server=createServer(async(req,res)=>{try{const p=new URL(req.url,'http://localhost').pathname,file=resolve(dist,'.'+(p==='/'?'/index.html':p));if(!file.startsWith(dist+'/'))throw Error('path');res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.webmanifest':'application/manifest+json','.svg':'image/svg+xml'})[extname(file)]||'application/octet-stream');res.end(await readFile(file));}catch{res.writeHead(404);res.end();}});
+const server=createServer(async(req,res)=>{try{const p=new URL(req.url,'http://localhost').pathname,file=resolve(dist,'.'+(p==='/'?'/index.html':p));if(p==='/fixture'){res.setHeader('Content-Type','text/html');res.end('<title>LUMEN QA</title>');return;}if(!file.startsWith(dist+'/'))throw Error('path');res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.webmanifest':'application/manifest+json','.svg':'image/svg+xml'})[extname(file)]||'application/octet-stream');res.end(await readFile(file));}catch{res.writeHead(404);res.end();}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));const url='http://localhost:'+server.address().port;const codec=process.env.LUMEN_DISCOVERY_CODEC,directFull=codec==='direct-ofdm',direct=codec==='direct'||directFull,full=codec==='ofdm-full'||directFull,ofdm=codec==='ofdm'||full;
 const quick=codec==='quick',quickLoss=process.env.LUMEN_QUICK_LOSS,quickShared=process.env.LUMEN_QUICK_SHARED==='1',quickLate=process.env.LUMEN_QUICK_LATE==='1';
 const dropOffers=quick&&process.env.LUMEN_QUICK_DROP_OFFERS==='1';
 const browser=await chromium.launch({headless:true,args:['--autoplay-policy=no-user-gesture-required','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
 const deadline=setTimeout(()=>{console.error('acoustic browser deadline');process.exit(1);},840000);
 const traces=[],errors=[];let a,b;
+async function fundSender(page) {
+  const wallet = new KeyWallet(memoryKeyStore());
+  await wallet.createNew();
+  await wallet.setPin('123456');
+  const chain = await new Chain(undefined, { clock: () => NET.genesisTime + 3600 }).init();
+  for (let height = 1; height <= NET.coinbaseMaturity + 1; height++) {
+    const template = await chain.template(await wallet.minerAddress());
+    const header = { ...template.header, time: NET.genesisTime + height * NET.blockTime };
+    const headerBytes = encodeHeader(header);
+    const nonce = new DataView(headerBytes.buffer);
+    for (let attempt = 0; ; attempt++) {
+      nonce.setUint32(headerBytes.length - 4, attempt);
+      if (hashMeetsTarget(createHash('sha256').update(headerBytes).digest(), template.target)) break;
+    }
+    assert.equal((await chain.addBlock(encodeBlock({ ...header, nonce: headerBytes.slice(-8) }, template.txs))).status, 'aceito');
+  }
+  const rows = chain.best.slice(1).map(hex => {
+    const { bytes, height } = chain.entries.get(hex);
+    return { hex, height, bytes: Array.from(bytes) };
+  });
+  await page.goto(url + '/fixture');
+  await page.evaluate(({ wallet, rows }) => new Promise((resolve, reject) => {
+    localStorage.setItem('lumen.keys.teste-1', JSON.stringify(wallet));
+    const open = indexedDB.open('lumen-teste-1', 3);
+    open.onupgradeneeded = () => {
+      const blocks = open.result.createObjectStore('blocks', { keyPath: 'hex' });
+      open.result.createObjectStore('payments', { keyPath: 'hex' });
+      for (const row of rows) blocks.put(row);
+    };
+    open.onsuccess = () => { open.result.close(); resolve(); };
+    open.onerror = () => reject(open.error);
+  }), { wallet: wallet.state, rows });
+}
 try{
  const setup=async name=>{
    const ctx=await browser.newContext({viewport:{width:390,height:844},permissions:['microphone']});
@@ -49,16 +87,20 @@ try{
    traces.push({from:from.name,n,seconds:frame.seconds,phase:frame.phase,linkPhase:frame.linkPhase,drop,key,discardFirstCopy,at:performance.now()});console.log('WIRE',JSON.stringify(traces.at(-1)));
    if(!drop)await to.p.evaluate(f=>window.qaReceiveWave(f),{...frame,discardFirstCopy});
  });
+ await fundSender(a.p);
  for(const d of [a,b]){
-   await d.p.goto(url+(quick?'/':directFull?'/?codec=ofdm-full&flow=direct':direct?'/?codec=fsk&flow=direct':full?'/?codec=ofdm-full':ofdm?'/?codec=ofdm':'/?codec=fsk'));await d.p.getByRole('button',{name:'acender',exact:true}).click();
-   for(let i=0;i<2;i++){await d.p.getByText(i?'repita a senha':'crie uma senha de 6 números',{exact:true}).waitFor();for(const digit of '123456')await d.p.getByRole('button',{name:digit,exact:true}).click();}
+   await d.p.goto(url+(quick?(quickLate?'/?codec=fsk&flow=direct':'/'):directFull?'/?lab=transport&codec=ofdm-full&flow=direct':direct?'/?lab=transport&codec=fsk&flow=direct':full?'/?lab=transport&codec=ofdm-full':ofdm?'/?lab=transport&codec=ofdm':'/?lab=transport&codec=fsk'));
+   if (d === a) {
+     await d.p.getByText('digite sua senha',{exact:true}).waitFor();
+     for(const digit of '123456')await d.p.getByRole('button',{name:digit,exact:true}).click();
+   } else {
+     await d.p.getByRole('button',{name:'acender',exact:true}).click();
+     for(let i=0;i<2;i++){await d.p.getByText(i?'repita a senha':'crie uma senha de 6 números',{exact:true}).waitFor();for(const digit of '123456')await d.p.getByRole('button',{name:digit,exact:true}).click();}
+   }
    await d.p.locator('.universe-live').waitFor();
  }
- // Independent real wallet states. No balance injected, no direct decoder call.
- {const r=await a.p.locator('.main-mine').boundingBox();await a.p.mouse.click(r.x+r.width/2,r.y+r.height/2);}
- await a.p.waitForFunction(()=>Number(document.querySelector('.universe-canvas')?.dataset.chainHeight)>=11,{},{timeout:150000});
- {const r=await a.p.locator('.main-mine').boundingBox();await a.p.mouse.click(r.x+r.width/2,r.y+r.height/2);}
- await a.p.waitForFunction(()=>document.querySelector('.main-mine')?.getAttribute('aria-pressed')==='false');
+ // The sender opens a locally verified history mined at testnet difficulty.
+ await a.p.waitForFunction(height=>Number(document.querySelector('.universe-canvas')?.dataset.chainHeight)===height,NET.coinbaseMaturity+1);
  if (quick) {
    const blocks=await a.p.evaluate(async()=>{
      const db=await new Promise((resolve,reject)=>{const req=indexedDB.open('lumen-teste-1');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});

@@ -69,17 +69,17 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   }
   commands.addEventListener('toggle',()=>{if(commands.open)closeWallet();else localBlocks.open=false;});
   async function toggleMining(){
-    if(disposed||wallet.locked)return;
+    if(disposed||wallet.locked||document.hidden)return;
     if(miningBusy){miningIntent++;miningBusy=false;miner.stop();refresh();return;}
-    if(miner.running){miner.optOut=true;miner.stop();refresh();return;}
+    if(miner.running){miner.stop();refresh();return;}
     miningBusy=true;miningError='';const token=++miningIntent;refresh();
     try{
       if(ctx.net?.running&&ctx.net.connected>0&&!ctx.net.synced){
         for(let i=0;i<40&&!ctx.net.synced;i++){await new Promise(r=>setTimeout(r,500));if(disposed||token!==miningIntent||wallet.locked)return;}
         if(!ctx.net.synced)throw Error('Sincronize a cadeia antes de minerar');
       }
-      if(disposed||token!==miningIntent||wallet.locked)return;
-      miner.auto=false;miner.optOut=false;await miner.start({threads:Math.max(1,Math.min((navigator.hardwareConcurrency||2)-1,6))});
+      if(disposed||token!==miningIntent||wallet.locked||document.hidden)return;
+      await miner.start();
     }catch(e){miningError=e.message;miner.stop();}
     finally{if(token===miningIntent){miningBusy=false;refresh();invalidate();}}
   }

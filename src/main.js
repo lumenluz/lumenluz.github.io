@@ -37,14 +37,17 @@ function transferNotice(){const t=activeTransfer;if(!t)return null;const status=
 const navHost = h('div',{class:'product-nav-host',hidden:true});
 installProductArt();
 const startupStatus = h('p', { role: 'status' }, 'Abrindo o LUMEN…');
-const startup = h('div', { class: 'startup' }, startupStatus);
+const retryStartup = () => h('button', { class: 'link', type: 'button', hidden: true, onclick: () => location.reload() }, 'Tentar novamente');
+const startupRetry = retryStartup();
+const startup = h('div', { class: 'startup' }, startupStatus, startupRetry);
 const main = h('main', { class: 'view' }, startup);
 const heightEl = h('span', { class: 'net' });
 const menuBtn=h('span',{class:'hidden','aria-hidden':'true'});
 const brandBtn = h('button', { class: 'brand', disabled: true, 'aria-label':'Voltar ao universo', onclick: () => show('universo'), html: `${logoSVG(28)}<b>LUMEN</b>` });
-let ctx = null, pageLeaving = false, bootWallet = null, pinBootStatus = null;
+let ctx = null, pageLeaving = false, bootWallet = null, pinBootControls = null;
+let pinBootStatus, pinBootRetry, stallTimer;
 
-document.getElementById('app').append(
+document.getElementById('app').replaceChildren(
   h('header', { class: 'top' },
     brandBtn,
     h('div', { class: 'top-r' }, heightEl, menuBtn)),
@@ -57,7 +60,7 @@ function updateHeader() {
   menuBtn.classList.add('hidden');
   const ns = ctx.netStatus;
   const on = ns?.running;
-  heightEl.replaceChildren(h('i'), h('span', { class: 'net-id' }, `${NET.id} · `), `#${chain.height.toLocaleString('pt-BR')}`, h('span', {}, on ? ` · internet ${ns.connected}/${ns.relays.length}` : ' · offline'), getMiner(ctx).auto && getMiner(ctx).running ? h('span', { class: 'confirming' }, ' · confirmando') : '');
+  heightEl.replaceChildren(h('i'), h('span', { class: 'net-id' }, `${NET.id} · `), `#${chain.height.toLocaleString('pt-BR')}`, h('span', {}, on ? ` · internet ${ns.connected}/${ns.relays.length}` : ' · offline'));
   heightEl.className = `net ${on && ns.connected ? 'live' : on ? '' : 'off'}`;
   heightEl.classList.toggle('hidden',current==='transacao'||!(wallet.ready&&wallet.protected));
   heightEl.title = on ? 'Sincronizando pela internet (relays Nostr). Tudo o que chega é validado neste aparelho.' : 'Internet desligada no LUMEN — sincronize por som, luz, texto ou arquivo';
@@ -82,6 +85,18 @@ function renderPin(wallet) {
 function bootMessage(message) {
   startupStatus.textContent = message;
   if (pinBootStatus) { pinBootStatus.hidden = false; pinBootStatus.textContent = message; }
+}
+
+function trackStartup() {
+  clearTimeout(stallTimer);
+  stallTimer = setTimeout(() => {
+    if (pageLeaving) return;
+    if (startupStatus.textContent === 'Verificando a cadeia local…' || startupStatus.textContent === 'Abrindo o LUMEN…') {
+      bootMessage('A abertura dos dados locais está demorando.');
+    }
+    startupRetry.hidden = false;
+    if (pinBootRetry) pinBootRetry.hidden = false;
+  }, 12000);
 }
 
 function render(animate = false) {
@@ -124,13 +139,19 @@ function clearSessionView() {
   main.replaceChildren();
 }
 
-async function lockNow() {
+function pauseMining() {
+  if (!ctx?.wallet) return;
+  const miner = getMiner(ctx);
+  if (miner.running) miner.stop();
+}
+
+function lockNow() {
   if (locking || !ctx?.wallet.protected || ctx.wallet.locked) return;
   locking = true;
   deadline = 0;
+  pauseMining();
   clearSessionView();
-  main.append(h('div', { class: 'startup' }, h('p', { role: 'status' }, 'Trancando a carteira…')));
-  try { await ctx.wallet.lock(); } catch { /* a sessão termina mesmo sem preparar endereços de mineração */ }
+  ctx.wallet.closeSession();
   locking = false;
   current = 'luz'; homeIntent = 'universo';
   history.replaceState(null, '', location.pathname + location.search);
@@ -145,7 +166,7 @@ function checkLock(){
   }
 }
 document.addEventListener('visibilitychange',()=>{
-  if(document.hidden){hiddenAt=Date.now();checkLock();}
+  if(document.hidden){hiddenAt=Date.now();pauseMining();checkLock();}
   else{checkLock();hiddenAt=0;}
 });
 for(const ev of ['pointerdown','keydown'])addEventListener(ev,e=>{if(e.isTrusted)lastTouch=Date.now();},{passive:true});
@@ -160,6 +181,7 @@ function show(id) {
     else if(!HOME_ALIASES.has(id)){show(activeTransfer.id);return;}
   }
   if(id!==current&&!activeTransfer)deadline=transferDeadline(id,Date.now(),!!navigator.userActivation?.isActive&&!document.hidden);
+  if (id === 'enviar' || id === 'receber' || id === 'radio') pauseMining();
   if(ctx?.wallet.ready&&ctx.wallet.protected&&!ctx.wallet.locked&&HOME_ALIASES.has(id)){
     const existing=main.querySelector('.universe-live');current='universo';history.replaceState(null,'','#universo');
     if(existing?.lumenOpen){existing.lumenOpen(id);return;}
@@ -200,13 +222,24 @@ async function boot() {
     heightEl.classList.add('hidden');
     initialPin = renderPin(wallet);
     pinBootStatus = h('p', { class: 'whisper', role: 'status', hidden: true });
-    initialPin.append(pinBootStatus);
+    pinBootRetry = retryStartup();
+    pinBootControls = h('div', {}, pinBootStatus, pinBootRetry);
+    initialPin.append(pinBootControls);
   }
   const store = indexedDbChainStore(`lumen-${NET.id}`, { onBlocked() {
     bootMessage('Feche as outras abas ou janelas do LUMEN para concluir a atualização. Esta tela continua sozinha.');
+    startupRetry.hidden = false;
+    if (pinBootRetry) pinBootRetry.hidden = false;
   } });
   const chainStore = publicScan ? { ...memoryChainStore(), loadBlocks: store.loadBlocks } : store;
-  try { chain = await new Chain(chainStore).init(); }
+  let lastProgress = -Infinity;
+  try { chain = await new Chain(chainStore).init({ onProgress(checked, total) {
+    const now = performance.now();
+    if (checked !== total && now - lastProgress < 400) return;
+    lastProgress = now;
+    bootMessage(checked === total ? 'Verificando pagamentos locais…' : `Verificando blocos · ${checked.toLocaleString('pt-BR')}/${total.toLocaleString('pt-BR')}`);
+    trackStartup();
+  } }); }
   catch (error) {
     if (location.protocol !== 'file:') throw error;
     chain = await new Chain(memoryChainStore()).init();
@@ -242,15 +275,16 @@ async function boot() {
   let primed = false;
   const watchWallet = () => {
     if (pageLeaving || locking || !wallet.ready) return;
+    const announce = primed && !activeTransfer && current !== 'radio';
     const items = wallet.history(chain, 25);
     for (const it of items) {
       if (it.kind === 'minerado') continue;
       if (it.height == null) { pendingSeen.set(it.txid, it); }
       if (it.kind === 'recebido' && !seenRecv.has(it.txid)) {
         seenRecv.add(it.txid);
-        if (primed && it.height != null && !pendingSeen.has(it.txid)) {
+        if (announce && it.height != null && !pendingSeen.has(it.txid)) {
           celebrate({ kind: 'recebido', amount: fmtLMN(it.value, 4), title: 'recebido', sub: `tx ${it.txid.slice(0, 16)}`, proof: `bloco #${it.height.toLocaleString('pt-BR')}` });
-        } else if (primed && it.height == null) {
+        } else if (announce && it.height == null) {
           celebrate({ kind: 'recebido', amount: fmtLMN(it.value, 4), title: 'chegando', sub: `tx ${it.txid.slice(0, 16)}`, proof: 'aguardando bloco' });
         }
       }
@@ -259,33 +293,20 @@ async function boot() {
       const height = chain.txLoc.get(txid);
       if (height === undefined) continue;
       pendingSeen.delete(txid);
-      if (primed) celebrate({ kind: 'confirmado', amount: fmtLMN(it.value, 4), title: `${it.kind} · confirmado`, sub: `tx ${txid.slice(0, 16)}`, proof: `bloco #${height.toLocaleString('pt-BR')}` });
+      if (announce) celebrate({ kind: 'confirmado', amount: fmtLMN(it.value, 4), title: `${it.kind} · confirmado`, sub: `tx ${txid.slice(0, 16)}`, proof: `bloco #${height.toLocaleString('pt-BR')}` });
     }
     primed = true;
   };
-  watchWallet();
+  let historyTimer;
+  const scheduleHistory = () => {
+    if (historyTimer || pageLeaving) return;
+    historyTimer = setTimeout(() => { historyTimer = null; watchWallet(); }, 180);
+  };
+  scheduleHistory();
 
-  // CONFIRMAÇÃO AUTOMÁTICA: pagamento esperando bloco e ninguém minerando? Este aparelho
-  // minera devagar (1 núcleo) até a fila esvaziar. Sem isso nada confirma quando ninguém
-  // está na aba Minerar — com ou sem internet.
-  let lastMempool = 0;
-  setInterval(() => {
-    if (pageLeaving || locking || !wallet.exists) return; // trancada também confirma (usa chaves de mineração já preparadas)
-    const m = getMiner(ctx);
-    if (activeTransfer || current === 'radio') {
-      if (m.running && m.auto) { m.stop(); m.auto = false; updateHeader(); }
-      return;
-    }
-    const pending = chain.mempool.size;
-    if (pending > lastMempool) m.optOut = false; // pagamento novo: volta a ajudar
-    lastMempool = pending;
-    const syncing = ctx.net?.running && ctx.net.connected > 0 && !ctx.net.synced; // não minerar em cima de cadeia velha
-    if (pending > 0 && !m.running && !m.optOut && !syncing) { m.auto = true; m.start({ threads: 1 }); updateHeader(); }
-    else if (pending === 0 && m.running && m.auto) { m.stop(); m.auto = false; updateHeader(); }
-  }, 4000);
   chain.onChange(() => {
     updateHeader();
-    watchWallet();
+    scheduleHistory();
   });
   if (initialPin?.isConnected && wallet.locked) return;
   render();
@@ -294,18 +315,20 @@ async function boot() {
 const slowStartup = setTimeout(() => {
   if (startupStatus.textContent === 'Abrindo o LUMEN…') bootMessage('Verificando a cadeia local…');
 }, 3500);
+trackStartup();
 boot().catch(() => {
   bootWallet?.closeSession();
   clearView();
   ctx = null;
   if (pageLeaving) return;
   startupStatus.textContent = 'Não foi possível abrir os dados locais do LUMEN.';
-  startup.replaceChildren(startupStatus, h('button', { class: 'link', onclick: () => location.reload() }, 'Tentar novamente'));
+  startupRetry.hidden = false;
   main.replaceChildren(startup);
 }).finally(() => {
   clearTimeout(slowStartup);
-  pinBootStatus?.remove();
-  pinBootStatus = null;
+  clearTimeout(stallTimer);
+  pinBootControls?.remove();
+  pinBootControls = pinBootStatus = pinBootRetry = null;
   bootWallet = null;
 });
 

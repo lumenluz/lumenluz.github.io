@@ -21,6 +21,14 @@ const browser=await chromium.launch({headless:true,args:['--use-fake-device-for-
 const deadline=setTimeout(()=>{console.error('universe browser timeout');process.exit(1);},360000);
 try{
  const ctx=await browser.newContext({viewport:{width:1902,height:857},deviceScaleFactor:1,hasTouch:true,isMobile:false,reducedMotion:'no-preference'});
+ await ctx.addInitScript(()=>{
+   const NativeWorker=window.Worker;
+   window.qaMiningWorkers={active:0,max:0};
+   window.Worker=class extends NativeWorker{
+     constructor(...args){super(...args);this.counted=true;window.qaMiningWorkers.active++;window.qaMiningWorkers.max=Math.max(window.qaMiningWorkers.max,window.qaMiningWorkers.active);}
+     terminate(){if(this.counted){this.counted=false;window.qaMiningWorkers.active--;}super.terminate();}
+   };
+ });
  const external=[],sockets=[],relays=[],closed=[];
  await ctx.route('**/*',r=>{if(r.request().url().startsWith(url))return r.continue();external.push(r.request().url());return r.abort();});
  await ctx.routeWebSocket(/.*/,ws=>{
@@ -235,6 +243,16 @@ try{
  await p.waitForFunction(()=>document.querySelector('.main-mine')?.getAttribute('aria-pressed')==='false');
  assert.equal(await p.locator('.universe-live.mining-active').count(),0);
  await p.waitForFunction(()=>document.querySelector('.universe-canvas')?.dataset.visualBlocks==='0');
+ assert.deepEqual(await p.evaluate(()=>window.qaMiningWorkers),{active:0,max:1},'mineração usa um trabalhador e libera ao parar');
+ await mine.click();
+ await p.waitForFunction(()=>window.qaMiningWorkers.active===1);
+ await p.evaluate(()=>{
+   Object.defineProperty(document,'hidden',{configurable:true,value:true});
+   document.dispatchEvent(new Event('visibilitychange'));
+ });
+ assert.equal(await p.evaluate(()=>window.qaMiningWorkers.active),0,'mineração pausa ao sair do primeiro plano');
+ await p.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));});
+ assert.equal(await mine.getAttribute('aria-pressed'),'false');
  await p.screenshot({path:out+'/universe-after-mining-no-blocks.png'});
  assert.equal(await p.locator('.screen.mine,.screen.home,.product-dock:visible').count(),0,'duplicate screens absent');
  const openCommand=async label=>{
@@ -326,7 +344,7 @@ try{
  const ap=await audio.newPage();const ae=[];ap.on('pageerror',e=>ae.push(e.message));
  // Exercise the retained receive-announces-first path with the independent fake-device preflight.
  // The default request/reply path is covered with two browsers in acoustic-browser.mjs.
- await ap.goto(url+'/?codec=fsk');await ap.getByRole('button',{name:'acender',exact:true}).click();
+ await ap.goto(url+'/?lab=transport&codec=fsk');await ap.getByRole('button',{name:'acender',exact:true}).click();
  for(let i=0;i<2;i++){await ap.getByText(i?'repita a senha':'crie uma senha de 6 números',{exact:true}).waitFor();for(const digit of '123456')await ap.getByRole('button',{name:digit,exact:true}).click();}
  await ap.locator('.universe-dock').getByRole('button',{name:'Transferir',exact:true}).click();
  const mediaCheck=async(name,condition)=>{
