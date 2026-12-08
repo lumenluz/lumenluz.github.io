@@ -87,7 +87,7 @@ export function animateQR(canvas, packet, { fps = 5, onFrame } = {}) {
 export class CameraReceiver {
   constructor({ video, onPacket, onProgress, onText }) {
     this.video = video;
-    this.assembler = new FrameAssembler(onPacket, onProgress);
+    this.assembler = onPacket ? new FrameAssembler(onPacket, onProgress) : null;
     this.onText = onText;
     this.running = false;
     this.generation=0;
@@ -166,7 +166,7 @@ export class CameraReceiver {
     while (this.running&&token===this.generation) {
       try {
         const text = await this._scan();
-        if (text&&this.running&&token===this.generation) { this.onText?.(text); this.assembler.push(text); }
+        if (text&&this.running&&token===this.generation) { this.onText?.(text); this.assembler?.push(text); }
       } catch (e) { console.warn(e); }
       // ~10 leituras por segundo no máximo: mais que isso só trava o aparelho (o QR muda 5×/s)
       await new Promise((r) => setTimeout(r, 70));

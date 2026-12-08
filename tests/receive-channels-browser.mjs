@@ -96,9 +96,13 @@ async function internetPayment() {
     const shownAddress = await addressToText(address);
     await payee.getByText(shownAddress, { exact: true }).waitFor();
     assert.ok(await payee.getByRole('button', { name: 'Copiar endereço' }).isEnabled());
+    await payee.getByRole('button', { name: 'Mostrar QR do endereço' }).click();
+    await payee.getByRole('img', { name: 'QR do endereço da carteira' }).waitFor();
     await payee.getByRole('button', { name: 'Fechar carteira' }).click();
     await payee.getByRole('button', { name: 'Receber', exact: true }).click();
     await payee.getByText(shownAddress, { exact: true }).waitFor();
+    await payee.getByRole('button', { name: 'Mostrar QR do endereço' }).click();
+    const addressQR = await payee.getByRole('img', { name: 'QR do endereço da carteira' }).evaluate(canvas => canvas.toDataURL());
     assert.equal(receivers.size, 0, 'abrir a tela de recebimento preserva a escolha de internet');
     await payee.getByRole('button', { name: 'Ligar internet', exact: true }).click();
     await payee.getByText('Internet conectada', { exact: true }).waitFor();
@@ -108,7 +112,53 @@ async function internetPayment() {
     await payer.getByLabel('Valor em LMN').fill('1.25');
     await payer.getByRole('button', { name: 'Revisar envio' }).click();
     await payer.getByText('Confira o endereço LUMEN (lm1…).', { exact: true }).waitFor();
-    await addressField.fill(shownAddress);
+    await payer.evaluate(() => {
+      navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Denied', 'NotAllowedError'); };
+    });
+    await payer.getByRole('button', { name: 'Ler QR do endereço' }).click();
+    await payer.getByText('Câmera indisponível. Digite ou cole o endereço.', { exact: true }).waitFor();
+    assert.equal(await addressField.inputValue(), 'lm1invalido');
+    const invalidQR = await payee.evaluate(() => {
+      const qr = window.qrcode(0, 'M');
+      qr.addData('https://lumenluz.github.io/', 'Byte');
+      qr.make();
+      return qr.createDataURL(8, 32);
+    });
+    await payer.evaluate(invalid => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 520;
+      const g = canvas.getContext('2d');
+      window.qaShowAddressQR = async source => {
+        const image = new Image();
+        image.src = source;
+        await image.decode();
+        window.qaAddressCamera.requestFrame();
+        g.imageSmoothingEnabled = false;
+        g.fillStyle = '#fff';
+        g.fillRect(0, 0, 520, 520);
+        g.drawImage(image, 110, 110, 300, 300);
+      };
+      navigator.mediaDevices.getUserMedia = async ({ video }) => {
+        window.qaCameraFacing = video.facingMode;
+        const stream = canvas.captureStream(12);
+        window.qaAddressCamera = stream.getVideoTracks()[0];
+        await window.qaShowAddressQR(invalid);
+        return stream;
+      };
+    }, invalidQR);
+    await payer.getByRole('button', { name: 'Ler QR do endereço' }).click();
+    await payer.getByText('Confira o endereço LUMEN (lm1…).', { exact: true }).waitFor();
+    await payer.getByRole('button', { name: 'Fechar câmera' }).click();
+    await payer.waitForFunction(() => window.qaAddressCamera.readyState === 'ended');
+    assert.equal(await addressField.inputValue(), 'lm1invalido');
+    await payer.getByRole('button', { name: 'Ler QR do endereço' }).click();
+    await payer.getByText('Confira o endereço LUMEN (lm1…).', { exact: true }).waitFor();
+    await payer.evaluate(qr => window.qaShowAddressQR(qr), addressQR);
+    await payer.waitForFunction(text => document.querySelector('.payment-recipient input')?.value === text, shownAddress);
+    await payer.waitForFunction(() => window.qaAddressCamera.readyState === 'ended');
+    assert.equal(await payer.evaluate(() => window.qaCameraFacing), 'environment');
+    assert.equal(await payer.locator('.pin-sheet').count(), 0);
+    assert.equal(publications.length, 0);
     await payer.getByRole('button', { name: 'Revisar envio' }).click();
     await payer.getByText('1,25 LMN', { exact: true }).waitFor();
     await payer.getByText('Taxa 0,0001 LMN · Total 1,2501 LMN', { exact: true }).waitFor();
@@ -133,6 +183,8 @@ async function internetPayment() {
     await sent.locator('.record-confirmations', { hasText: '0 confirmações' }).waitFor();
     await payee.getByText('+1,25 LMN · 0 confirmações', { exact: true }).waitFor();
     assert.ok(await payee.getByRole('button', { name: 'Copiar endereço' }).isDisabled());
+    assert.ok(await payee.getByRole('button', { name: 'Mostrar QR do endereço' }).isDisabled());
+    assert.equal(await payee.getByRole('img', { name: 'QR do endereço da carteira' }).count(), 0);
     await payee.getByRole('button', { name: 'Ver transação' }).click();
     const received = payee.locator('.transaction-record');
     assert.equal(await received.getAttribute('data-txid'), accepted.txidHex);
@@ -151,7 +203,7 @@ async function internetPayment() {
       return current?.startsWith('lm1') && current !== previous;
     }, shownAddress);
     assert.deepEqual(errors, []);
-    console.log('✓ Internet: endereço da carteira, revisão da taxa, PIN, publicação, 0 → 1 → 2 confirmações e novo endereço.');
+    console.log('✓ Internet: QR do endereço, leitura pela câmera, revisão da taxa, PIN, publicação, 0 → 1 → 2 confirmações e novo endereço.');
   } finally { await Promise.all([a.close(), b.close()]); }
 }
 

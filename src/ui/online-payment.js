@@ -2,6 +2,7 @@ import { addressFromText, addressToText } from '../core/address.js';
 import { toHex } from '../core/bytes.js';
 import { fmtLMN, NET, parseLMN } from '../core/params.js';
 import { decodeTx } from '../core/tx.js';
+import { CameraReceiver, drawQR } from '../transport/optical.js';
 import { copyText, h, svgIcon } from './dom.js';
 import { materialIcon } from './material-icon.js';
 import { confirmationLabel } from './payment-record.js';
@@ -51,6 +52,17 @@ export function receiveAddressCard(ctx, cleanup, openRecord = null) {
   const code = h('code', { class: 'payment-address' }, 'Gerando endereço…');
   const copy = h('button', { type: 'button', class: 'material-command payment-copy', 'aria-label': 'Copiar endereço', title: 'Copiar endereço', disabled: true,
     onclick: () => { if (text && !txid) void copyText(text); } }, svgIcon('copy', 19));
+  const qr = h('canvas', { class: 'payment-address-qr', role: 'img', 'aria-label': 'QR do endereço da carteira', hidden: true });
+  const showQR = h('button', { type: 'button', class: 'material-command payment-copy', disabled: true,
+    title: 'Mostrar QR do endereço', 'aria-label': 'Mostrar QR do endereço', 'aria-expanded': 'false', onclick: () => {
+      if (!text || txid) return;
+      setQR(qr.hidden);
+    } }, materialIcon('light', 21));
+  function setQR(visible) {
+    if (visible) drawQR(qr, text, 300);
+    qr.hidden = !visible;
+    showQR.setAttribute('aria-expanded', String(visible));
+  }
   const next = h('button', { type: 'button', class: 'link', hidden: true, onclick: () => void load() }, 'Novo endereço');
   const status = h('small', { class: 'address-use', role: 'status' }, 'Para um recebimento · rede de teste');
   const receipt = h('button', { type: 'button', class: 'link', hidden: true, onclick: () => {
@@ -67,7 +79,8 @@ export function receiveAddressCard(ctx, cleanup, openRecord = null) {
       ? `+${fmtLMN(value)} LMN · ${confirmationLabel(chain, txid)}`
       : chain.pendingTx.has(txid) ? 'Aguardando validação' : 'Fora da cadeia local atual';
     if (status.textContent !== message) status.textContent = message;
-    copy.disabled = true;
+    copy.disabled = showQR.disabled = true;
+    setQR(false);
     next.hidden = false;
     receipt.hidden = !(openRecord && value);
   };
@@ -77,7 +90,8 @@ export function receiveAddressCard(ctx, cleanup, openRecord = null) {
     txid = null;
     value = 0;
     code.textContent = 'Gerando endereço…';
-    copy.disabled = true;
+    copy.disabled = showQR.disabled = true;
+    setQR(false);
     receipt.hidden = next.hidden = true;
     status.textContent = 'Para um recebimento · rede de teste';
     try {
@@ -86,7 +100,7 @@ export function receiveAddressCard(ctx, cleanup, openRecord = null) {
       if (closed || wallet.locked) return;
       address = toHex(bytes);
       text = code.textContent = formatted;
-      copy.disabled = false;
+      copy.disabled = showQR.disabled = false;
       update();
     } catch {
       if (closed) return;
@@ -98,7 +112,7 @@ export function receiveAddressCard(ctx, cleanup, openRecord = null) {
   cleanup.add(() => { closed = true; unsubscribe(); });
   void load();
   return h('section', { class: 'wallet-address-card', 'aria-label': 'Endereço da carteira' }, h('h3', {}, 'Endereço da carteira'),
-    h('div', { class: 'payment-address-row' }, code, copy), status, h('div', { class: 'payment-address-actions' }, next, receipt));
+    h('div', { class: 'payment-address-row' }, code, copy, showQR), qr, status, h('div', { class: 'payment-address-actions' }, next, receipt));
 }
 
 export function internetReceive(ctx, cleanup, openRecord) {
@@ -108,31 +122,84 @@ export function internetReceive(ctx, cleanup, openRecord) {
 
 export function internetSend(ctx, cleanup, { fee, authorize, openRecord }) {
   const { chain, wallet } = ctx;
-  let alive = true, busy = false;
-  cleanup.add(() => { alive = false; });
+  let alive = true, busy = false, camera = null;
   const address = h('input', { placeholder: 'lm1…', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', maxlength: 96, required: true });
   const amount = h('input', { placeholder: '0,00', inputmode: 'decimal', autocomplete: 'off', maxlength: 24, required: true });
   const error = h('p', { class: 'payment-form-message', role: 'status' });
   const balance = h('small', { class: 'payment-balance' });
   const review = h('button', { type: 'submit', class: 'cta' }, 'Revisar envio');
-  const form = h('form', { class: 'payment-form' },
-    h('label', {}, h('span', {}, 'Endereço do destinatário'), address),
+  const video = h('video', { class: 'cam', muted: true, playsinline: true });
+  const preview = h('div', { class: 'cam-wrap payment-address-camera', hidden: true }, video, h('div', { class: 'cam-frame', 'aria-hidden': 'true' }));
+  const scan = h('button', { type: 'button', class: 'material-command payment-copy', title: 'Ler QR do endereço',
+    'aria-label': 'Ler QR do endereço', 'aria-expanded': 'false', onclick: () => void toggleScanner() }, materialIcon('camera', 22));
+  const form = h('form', { class: 'payment-form' }, h('div', { class: 'payment-recipient' },
+    h('label', {}, h('span', {}, 'Endereço do destinatário'), address), scan), preview,
     h('label', {}, h('span', {}, 'Valor em LMN'), amount), balance, error, review);
   const details = h('div', { class: 'payment-review', hidden: true });
   const updateBalance = () => { balance.textContent = `${fmtLMN(wallet.balance(chain).spendable)} LMN confirmados · rede ${NET.id}`; };
   updateBalance();
   cleanup.add(chain.onChange(updateBalance));
+  cleanup.add(() => { alive = false; closeScanner(); });
+
+  async function recipient(text) {
+    let dest;
+    try { dest = await addressFromText(text); }
+    catch { throw Error('Confira o endereço LUMEN (lm1…).'); }
+    if (wallet.isMine(toHex(dest))) throw Error('Este endereço é da sua carteira.');
+    return dest;
+  }
+
+  function closeScanner() {
+    camera?.stop();
+    camera = null;
+    preview.hidden = true;
+    scan.setAttribute('aria-expanded', 'false');
+    scan.setAttribute('aria-label', 'Ler QR do endereço');
+    scan.title = 'Ler QR do endereço';
+  }
+
+  async function toggleScanner() {
+    error.textContent = '';
+    if (camera) { closeScanner(); return; }
+    if (!alive || busy) return;
+    let reading = false, lastText;
+    const reader = new CameraReceiver({ video, onText: async text => {
+      if (camera !== reader || reading || text === lastText) return;
+      reading = true;
+      lastText = text;
+      try {
+        if (text.length > address.maxLength) throw Error('Confira o endereço LUMEN (lm1…).');
+        const formatted = await addressToText(await recipient(text));
+        if (camera !== reader) return;
+        address.value = formatted;
+        error.textContent = '';
+        closeScanner();
+        amount.focus();
+      } catch (err) {
+        if (camera === reader && error.textContent !== err.message) error.textContent = err.message;
+      } finally { reading = false; }
+    } });
+    camera = reader;
+    preview.hidden = false;
+    scan.setAttribute('aria-expanded', 'true');
+    scan.setAttribute('aria-label', 'Fechar câmera');
+    scan.title = 'Fechar câmera';
+    try { await reader.start(undefined, 'environment'); }
+    catch {
+      if (camera !== reader) return;
+      closeScanner();
+      error.textContent = 'Câmera indisponível. Digite ou cole o endereço.';
+    }
+  }
 
   form.onsubmit = async event => {
     event.preventDefault();
     if (busy || !alive) return;
+    closeScanner();
     error.textContent = '';
     busy = true;
     try {
-      let dest;
-      try { dest = await addressFromText(address.value); }
-      catch { throw Error('Confira o endereço LUMEN (lm1…).'); }
-      if (wallet.isMine(toHex(dest))) throw Error('Este endereço é da sua carteira.');
+      const dest = await recipient(address.value);
       const entered = amount.value.trim();
       if (!/^\d+(?:[,.]\d{1,8})?$/.test(entered)) throw Error('Confira o valor.');
       const value = parseLMN(entered.replace('.', ','));
