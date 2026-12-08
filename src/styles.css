@@ -936,7 +936,9 @@ body.single-return .top .net{font-size:10px}
 .payment-network[data-connected=true]{color:#a8d2b9}
 .payment-network .link{min-height:44px;margin-block:-8px;font-size:12px;text-align:right}
 .wallet-address-card h3,.offline-methods h3{margin:0;font:450 13px/1.4 var(--sans);color:#dcd5c8}
-.payment-address-row{display:grid;grid-template-columns:minmax(0,1fr) 44px;align-items:center;gap:8px}
+.payment-address-row{display:grid;grid-template-columns:minmax(0,1fr) 44px 44px;align-items:center;gap:8px}
+.payment-recipient{display:grid;grid-template-columns:minmax(0,1fr) 44px;align-items:end;gap:8px}
+.payment-address-qr{justify-self:center;width:min(100%,220px);height:auto;border-radius:12px}
 .payment-address{font:12px/1.55 var(--mono);word-break:break-all;color:#e9dbc1;user-select:all}
 .payment-copy{width:44px;height:44px;border-radius:14px}
 .payment-copy:disabled{opacity:.4;cursor:default}
