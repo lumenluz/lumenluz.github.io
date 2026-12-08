@@ -73,7 +73,10 @@ export function receiveAddressCard(ctx, cleanup, openRecord = null) {
     txid ||= receivingTx(chain, address);
     if (!txid) return;
     const height = chain.txLoc.get(txid);
-    const outputs = chain.allOutputs.get(txid);
+    let outputs = chain.allOutputs.get(txid);
+    if (!outputs && chain.pendingTx.has(txid)) {
+      try { outputs = decodeTx(chain.pendingTx.get(txid)).tx.outputs; } catch { /* aguarda dados válidos */ }
+    }
     value = outputs?.filter(o => toHex(o.addr) === address).reduce((sum, o) => sum + o.value, 0) || 0;
     const message = height !== undefined || chain.mempool.has(txid)
       ? `+${fmtLMN(value)} LMN · ${confirmationLabel(chain, txid)}`
@@ -225,7 +228,11 @@ export function internetSend(ctx, cleanup, { fee, authorize, openRecord }) {
           if (!internetReady(ctx)) throw Error('A conexão caiu. Conecte e tente de novo.');
           feedback.textContent = 'Assinando…';
           signed = await wallet.pay(chain, dest, value, fee, { channel: 'internet' });
-          await chain.addTx(signed.bytes);
+          const res = await chain.addTx(signed.bytes);
+          if (!['aceita', 'duplicada', 'confirmada'].includes(res.status)) {
+            signed = null;
+            throw Error(res.reason || `Transação não aceita (${res.status}).`);
+          }
         } catch (e) {
           if (alive) feedback.textContent = e.message || 'Não foi possível enviar.';
         } finally {
