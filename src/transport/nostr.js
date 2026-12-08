@@ -359,6 +359,7 @@ export class NostrSync {
       this._status();
       return;
     }
+    console.warn('[LUMEN/Nostr] Relay recusou evento:', connection.url, p.q.kind, message || 'sem motivo');
     p.rateLimited ||= message.startsWith('rate-limited');
     if (p.awaiting.size) return;
     this.inflight.delete(evId);
@@ -490,18 +491,28 @@ export class NostrSync {
 
   async _drain() {
     this._draining = true;
-    while (this.queue.length && this.running) {
-      if (!this.connected) { await new Promise((r) => setTimeout(r, 1000)); continue; }
-      const firstPayment = this.queue.findIndex(item => item.kind === KIND_TX);
-      const [q] = this.queue.splice(Math.max(0, firstPayment), 1);
-      const epoch = this.epoch;
-      const ev = await makeEvent(this.sk, q.kind, q.tags, toBase64(q.bytes));
-      const awaiting = epoch === this.epoch ? new Set([...this.conns.values()].filter(connection => this._send(connection, ['EVENT', ev]))) : new Set();
-      if (awaiting.size) this.inflight.set(ev.id, { q, awaiting, at: Date.now() });
-      else this.queue.push(q); // ninguém conectado: guarda para depois
-      await new Promise((r) => setTimeout(r, this.gapMs)); // respeita o limite de taxa dos relays
+    try {
+      while (this.queue.length && this.running) {
+        if (!this.connected) { await new Promise((r) => setTimeout(r, 1000)); continue; }
+        const firstPayment = this.queue.findIndex(item => item.kind === KIND_TX);
+        const [q] = this.queue.splice(Math.max(0, firstPayment), 1);
+        const epoch = this.epoch;
+        try {
+          const ev = await makeEvent(this.sk, q.kind, q.tags, toBase64(q.bytes));
+          const awaiting = epoch === this.epoch ? new Set([...this.conns.values()].filter(connection => this._send(connection, ['EVENT', ev]))) : new Set();
+          if (awaiting.size) this.inflight.set(ev.id, { q, awaiting, at: Date.now() });
+          else this.queue.push(q); // ninguém conectado: guarda para depois
+        } catch (err) {
+          console.warn('[LUMEN/Nostr] Erro ao assinar/enviar evento:', err?.message || err);
+          this.queue.push(q);
+          await new Promise((r) => setTimeout(r, 3000));
+          continue;
+        }
+        await new Promise((r) => setTimeout(r, this.gapMs)); // respeita o limite de taxa dos relays
+      }
+    } finally {
+      this._draining = false;
     }
-    this._draining = false;
   }
 
   _savePublished() {
