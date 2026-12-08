@@ -276,7 +276,7 @@ function conversationStage(root){
 }
 
 function outgoingSignal(){const wave=emissionWave();return {...wave,el:h('div',{class:'link-pulse spectrum-wrap emission-panel'},wave.canvas,h('span',{class:'emission-glyph'},materialIcon('sound',48)))};}
-function quickAudio(){return !transportLab();}
+function quickAudio(){return transportLab()?.quick === true;}
 function directAudio(){return transportLab()?.direct === true;}
 function directFull(){return directAudio()&&fullOfdmEnabled();}
 const audioGuard = () => new Promise(resolve => setTimeout(resolve, 500));
@@ -1000,4 +1000,3 @@ export function chainTab(ctx, refresh, cleanup) {
     h('details',{class:'scan-option'},h('summary',{},'Sincronizar blocos'),syncBox),
     h('details',{class:'scan-option'},h('summary',{},'Compartilhar LUMEN'),passBox));
 }
-
