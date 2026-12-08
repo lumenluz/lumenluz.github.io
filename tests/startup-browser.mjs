@@ -62,14 +62,21 @@ async function migrate(browser, version) {
         if (version === 2) req.result.createObjectStore('pending', { keyPath: 'hex' });
       };
       req.onerror = () => reject(req.error);
-      req.onsuccess = () => { window.legacy = req.result; resolve(); };
+      req.onsuccess = () => {
+        window.legacy = req.result;
+        window.legacy.onversionchange = () => { window.qaUpgradeStarted = true; };
+        resolve();
+      };
     }), { version, initialBlock, walletRecord, walletKey });
 
     const page = await ctx.newPage();
     await page.goto(url);
     await openPin(page);
     assert.ok(await page.getByRole('button', { name: 'Voltar ao universo' }).isDisabled());
-    for (const digit of '123456') await page.getByRole('button', { name: digit, exact: true }).click();
+    for (const digit of '12345') await page.getByRole('button', { name: digit, exact: true }).click();
+    assert.equal(await page.locator('.pin-dots .on').count(), 5);
+    assert.equal(await legacy.evaluate(() => !!window.qaUpgradeStarted), false);
+    await page.getByRole('button', { name: '6', exact: true }).click();
     await page.getByRole('status').filter({ hasText: 'Feche as outras abas ou janelas do LUMEN' }).waitFor();
     assert.equal(await page.locator('.universe-live').count(), 0, 'a senha não pula a verificação local');
     await legacy.close();
@@ -196,7 +203,7 @@ async function stalledStorage(browser) {
   } finally { await ctx.close(); }
 }
 
-async function stalledLockedStorage(browser, engine) {
+async function stalledLockedStorage(browser) {
   const ctx = await browser.newContext({ viewport: { width: 1087, height: 772 } });
   try {
     await ctx.addInitScript(({ walletKey, walletRecord }) => {
@@ -212,10 +219,7 @@ async function stalledLockedStorage(browser, engine) {
       };
     }, { walletKey, walletRecord });
     const page = await ctx.newPage();
-    // Keep WebKit's native timers during the PIN computation. Its virtual clock can
-    // delay delivery of a WebCrypto result after a large time jump.
-    const simulateClock = engine !== 'webkit';
-    if (simulateClock) await page.clock.install();
+    await page.clock.install();
     await page.goto(url);
     await openPin(page);
     const retry = page.getByRole('button', { name: 'Tentar novamente' });
@@ -224,7 +228,7 @@ async function stalledLockedStorage(browser, engine) {
     assert.equal(await page.locator('.pin-dots .on').count(), 1);
     await page.keyboard.press('Backspace');
     assert.equal(await page.locator('.pin-dots .on').count(), 0);
-    if (simulateClock) await page.clock.fastForward(4 * 60_000);
+    await page.clock.fastForward(4 * 60_000);
     assert.equal(await page.evaluate(() => window.qaChainOpens), 0, 'o PIN não espera pelos dados locais');
     await page.getByRole('button', { name: '1', exact: true }).click();
     assert.equal(await page.locator('.pin-dots .on').count(), 1);
@@ -232,7 +236,7 @@ async function stalledLockedStorage(browser, engine) {
     try { await page.locator('.startup').waitFor({ timeout: 15_000 }); }
     catch (error) { console.error('PIN startup state:', await page.locator('main.view').innerText()); throw error; }
     assert.equal(await page.evaluate(() => window.qaChainOpens), 1);
-    if (simulateClock) await page.clock.fastForward(13_000);
+    await page.clock.fastForward(13_000);
     await page.getByText('A abertura dos dados locais está demorando.', { exact: true }).waitFor();
     await retry.click();
     await openPin(page);
@@ -331,7 +335,9 @@ try {
       await retryStorage(browser);
       await cachedPublicFiles(browser, name);
       await stalledStorage(browser);
-      await stalledLockedStorage(browser, name);
+      // The delayed-request injection covers the affected Chrome and Firefox paths.
+      // WebKit exercises a real blocked IndexedDB upgrade in migrate above.
+      if (name !== 'webkit') await stalledLockedStorage(browser);
       await pinRecovery(browser);
       const profiles = { chromium: ['Desktop Chrome', 'Pixel 7'], firefox: ['Desktop Firefox'], webkit: ['iPhone 13'] };
       for (const profile of profiles[name]) await sameJourney(browser, profile);
