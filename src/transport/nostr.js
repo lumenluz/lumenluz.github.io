@@ -23,7 +23,7 @@ export const KIND_BLOCK = 4747;
 export const KIND_TX = 4748;
 const PARENT_BATCH_SIZE = 32;
 const PARENT_BATCH_INTERVAL = 25;
-const PARENT_REPLY_TIMEOUT = 8_000;
+const PARENT_REPLY_TIMEOUT = 3_000;
 const HEIGHT_RETRY_INTERVAL = 8_000;
 
 function schnorrLib() {
@@ -125,10 +125,8 @@ export class NostrSync {
       if (now - p.at > this.okTimeoutMs) { this.inflight.delete(evId); this._enqueue(p.q.id, p.q.kind, p.q.tags, p.q.bytes); }
     }
     this.publishBacklog();
-    // Puxa de novo o recente (a assinatura ao vivo pode ter morrido sem aviso). Conexão que
-    // não responde nada há 3 ciclos está morta: reabre.
+    // Puxa de novo o recente sem derrubar conexões saudáveis ociosas.
     for (const c of [...this.conns.values()]) {
-      if (c.state === 'conectado' && now - (c.lastMsg || 0) > this.repairMs * 3) { this.reconnect(); break; }
       this._subscribe(c, Math.floor(now / 1000) - 3 * 3600);
     }
     for (const prevHex of this.chain.orphans.keys()) {
