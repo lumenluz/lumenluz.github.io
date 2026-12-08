@@ -31,6 +31,8 @@ export function memoryChainStore() {
 }
 
 export class Chain {
+  #paymentSignatures = new WeakMap();
+
   constructor(store = memoryChainStore(), { net = NET, clock = () => Math.floor(Date.now() / 1000) } = {}) {
     this.store = store;
     this.net = net;
@@ -444,9 +446,25 @@ export class Chain {
     } catch (error) { console.error(error); }
   }
 
+  async _verifyPaymentSignatures(bytes, signedBytes, tx, txid, addresses) {
+    const previous = this.#paymentSignatures.get(bytes);
+    if (previous && bytesEqual(previous.bytes, signedBytes) && previous.addresses.length === addresses.length &&
+        addresses.every((addr, i) => bytesEqual(addr, previous.addresses[i]))) return null;
+    // A new block rechecks spendability and fees. Repeat the hash work only if the
+    // exact signed bytes or any previous output's owner changed in this session.
+    const owners = addresses.map(addr => addr.slice());
+    const error = await verifyTxSigs(tx, txid, owners);
+    if (!error) this.#paymentSignatures.set(bytes, { bytes: signedBytes, addresses: owners });
+    return error;
+  }
+
   async _addTx(bytes, { quiet = false, noRetry = false, remember = false } = {}) {
-    let tx;
-    try { const decoded=decodeTx(bytes);if(decoded.off!==bytes.length)throw Error('Bytes sobrando na transação');tx=decoded.tx; } catch (e) { return { status: 'inválida', reason: e.message }; }
+    let tx, signedBytes;
+    try {
+      const decoded = decodeTx(bytes);
+      if (decoded.off !== bytes.length) throw Error('Bytes sobrando na transação');
+      ({ tx, bytes: signedBytes } = decoded);
+    } catch (e) { return { status: 'inválida', reason: e.message }; }
     if (tx.coinbase) return { status: 'inválida', reason: 'coinbase só existe dentro de bloco' };
     const txid = await txidOf(tx);
     const txidHex = toHex(txid);
@@ -491,7 +509,7 @@ export class Chain {
       return { status: 'pendente', txidHex, stored, reason: 'Faltam dados para validar as moedas deste pagamento' };
     }
     if (sumOut > sumIn) return { status: 'inválida', txidHex, reason: 'gasta mais do que tem' };
-    const err = await verifyTxSigs(tx, txid, addrs);
+    const err = await this._verifyPaymentSignatures(bytes, signedBytes, tx, txid, addrs);
     if (err) return { status: 'inválida', txidHex, reason: err };
     if (mayWait) await this._savePayment(txidHex, bytes, true);
     this.pendingTx.delete(txidHex);
