@@ -24,6 +24,7 @@ export const KIND_TX = 4748;
 const PARENT_BATCH_SIZE = 32;
 const PARENT_BATCH_INTERVAL = 25;
 const PARENT_REPLY_TIMEOUT = 8_000;
+const HEIGHT_RETRY_INTERVAL = 8_000;
 
 function schnorrLib() {
   const s = globalThis.nobleSchnorr?.schnorr;
@@ -65,6 +66,8 @@ export class NostrSync {
     this.reportedHeight = 0;
     this.lastHeightRequested = 0;
     this.preferHeight = true;
+    this.heightRetry = null;
+    this.heightRetryDelay = HEIGHT_RETRY_INTERVAL;
     this.queue = [];
     this.blockQueue = [];
     this.applyingBlocks = false;
@@ -149,6 +152,9 @@ export class NostrSync {
     this._endParentRequest();
     this.reportedHeight = this.lastHeightRequested = 0;
     this.preferHeight = true;
+    clearTimeout(this.heightRetry);
+    this.heightRetry = null;
+    this.heightRetryDelay = HEIGHT_RETRY_INTERVAL;
     for (const { hash } of this.blockQueue) this.known.delete(hash);
     this.blockQueue.length = 0;
     clearInterval(this.timer);
@@ -310,6 +316,7 @@ export class NostrSync {
         if (!this._isCurrent(connection)) continue;
         if (result?.hex === hash && this.chain.entries.has(hash)) this.requested.delete(hash);
         if (result?.status === 'aceito') this.stats.accepted++;
+        if (result?.tipChanged) this.heightRetryDelay = HEIGHT_RETRY_INTERVAL;
         if (result?.status === 'órfão') this._requestParent(bytes);
         if (result?.hex === this.chain.tipHex && hash === result.hex) await this._verifyTip(connection, event, bytes);
         this._scheduleParents();
@@ -428,7 +435,20 @@ export class NostrSync {
     clearTimeout(request.timer);
     this.parentRequest = null;
     for (const connection of request.waiting) this._send(connection, ['CLOSE', request.id]);
+    if (this.running && request.lastHeight && this.chain.height < request.lastHeight) this._retryMissingHeights(request.lastHeight);
     this._scheduleParents();
+  }
+
+  _retryMissingHeights(lastHeight) {
+    clearTimeout(this.heightRetry);
+    this.heightRetry = setTimeout(() => {
+      this.heightRetry = null;
+      if (!this.running || this.lastHeightRequested !== lastHeight || this.chain.height >= lastHeight) return;
+      this.lastHeightRequested = this.chain.height;
+      this.preferHeight = true;
+      this.heightRetryDelay = Math.min(this.repairMs, this.heightRetryDelay * 2);
+      this._scheduleParents();
+    }, this.heightRetryDelay);
   }
 
   // ------------------------------------------------------------ publicar

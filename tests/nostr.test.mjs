@@ -261,6 +261,27 @@ await test('aparelho novo recupera blocos por altura ou pelo hash do pai com uma
   }
 });
 
+await test('uma resposta vazia por altura é repetida sem esperar pelo reparo periódico', async () => {
+  const D = await device('retry-height', relay);
+  D.sync.heightRetryDelay = 40;
+  const orig = relay.handle.bind(relay);
+  let attempts = 0;
+  relay.handle = (ws, msg) => {
+    if (msg[0] === 'REQ') {
+      const filter = msg[2];
+      if (msg[1] === 'lumen') filter.limit = 1;
+      if (filter['#x']) filter['#x'] = ['indisponível no relay'];
+      if (filter['#h'] && ++attempts === 1) filter['#h'] = ['999999'];
+    }
+    return orig(ws, msg);
+  };
+  try {
+    D.sync.start();
+    assert.ok(await waitFor(() => D.chain.tipHex === A.chain.tipHex, 3000));
+    assert.ok(attempts >= 2);
+  } finally { relay.handle = orig; D.sync.destroy(); }
+});
+
 await test('relay mentiroso não engana: bloco adulterado é recusado', async () => {
   const E = await device('E', relay, 1);
   const tip = A.chain.tip;
