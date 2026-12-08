@@ -926,6 +926,7 @@ body.single-return .top .net{font-size:10px}
 @media(max-height:480px) and (orientation:landscape){.channel-choice{grid-template-columns:repeat(5,minmax(52px,80px))}}
 
 .payment-methods{width:min(100%,420px);min-width:0;display:grid;gap:20px}
+.product-shell .conversation-flow::before{content:none}
 .online-payment,.wallet-address-card{min-width:0;display:grid;gap:12px}
 .online-payment{padding:clamp(12px,4vw,20px);border:1px solid var(--line2);border-radius:24px;background:#171a1de8}
 .payment-network{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:8px;font-size:12px;color:#ddcda7}
