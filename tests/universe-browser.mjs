@@ -246,13 +246,29 @@ try{
  assert.deepEqual(await p.evaluate(()=>window.qaMiningWorkers),{active:0,max:1},'mineração usa um trabalhador e libera ao parar');
  await mine.click();
  await p.waitForFunction(()=>window.qaMiningWorkers.active===1);
+ for(const [button,screen] of [['Transferir','.product-send'],['Receber','.product-receive'],['Estação de rádio','.radio-station']]){
+   await p.getByRole('button',{name:button,exact:true}).click();
+   await p.locator(screen).waitFor();
+   await p.waitForFunction(()=>window.qaMiningWorkers.active===1,undefined,{timeout:4000});
+   await p.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
+   assert.equal(await mine.getAttribute('aria-pressed'),'true');
+ }
+ await p.clock.install();
  await p.evaluate(()=>{
    Object.defineProperty(document,'hidden',{configurable:true,value:true});
    document.dispatchEvent(new Event('visibilitychange'));
  });
- assert.equal(await p.evaluate(()=>window.qaMiningWorkers.active),0,'mineração pausa ao sair do primeiro plano');
+ await p.waitForFunction(()=>window.qaMiningWorkers.active===1,undefined,{timeout:4000});
+ await p.clock.fastForward(65_000);
+ await p.getByText('digite sua senha',{exact:true}).waitFor();
+ await p.waitForFunction(()=>window.qaMiningWorkers.active===1,undefined,{timeout:4000});
  await p.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));});
+ for(const digit of '123456')await p.getByRole('button',{name:digit,exact:true}).click();
+ assert.equal(await mine.getAttribute('aria-pressed'),'true');
+ await mine.click();
  assert.equal(await mine.getAttribute('aria-pressed'),'false');
+ assert.equal(await p.evaluate(()=>window.qaMiningWorkers.active),0);
+ console.log('✓ O mesmo minerador continua em Enviar, Receber, Rádio e durante o bloqueio da carteira até o comando de parada.');
  await p.screenshot({path:out+'/universe-after-mining-no-blocks.png'});
  assert.equal(await p.locator('.screen.mine,.screen.home,.product-dock:visible').count(),0,'duplicate screens absent');
  const openCommand=async label=>{

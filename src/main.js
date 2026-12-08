@@ -83,6 +83,7 @@ function clearView() {
 function renderPin(wallet, onUnlock = () => {
   current = 'universo';
   render(true);
+  getMiner(ctx).resumeWithWallet();
   ctx.resumeInternet();
 }) {
   const pin = lockScreen({ wallet }, onUnlock, cleanup);
@@ -150,17 +151,10 @@ function clearSessionView() {
   main.replaceChildren();
 }
 
-function pauseMining() {
-  if (!ctx?.wallet) return;
-  const miner = getMiner(ctx);
-  if (miner.running) miner.stop();
-}
-
 function lockNow() {
   if (locking || !ctx?.wallet.protected || ctx.wallet.locked) return;
   locking = true;
   deadline = 0;
-  pauseMining();
   clearSessionView();
   ctx.net.stop();
   ctx.wallet.closeSession();
@@ -178,7 +172,7 @@ function checkLock(){
   }
 }
 document.addEventListener('visibilitychange',()=>{
-  if(document.hidden){hiddenAt=Date.now();pauseMining();checkLock();}
+  if(document.hidden){hiddenAt=Date.now();checkLock();}
   else{checkLock();hiddenAt=0;}
 });
 for(const ev of ['pointerdown','keydown'])addEventListener(ev,e=>{if(e.isTrusted)lastTouch=Date.now();},{passive:true});
@@ -193,7 +187,6 @@ function show(id) {
     else if(!HOME_ALIASES.has(id)){show(activeTransfer.id);return;}
   }
   if(id!==current&&!activeTransfer)deadline=transferDeadline(id,Date.now(),!!navigator.userActivation?.isActive&&!document.hidden);
-  if (id === 'enviar' || id === 'receber' || id === 'radio') pauseMining();
   if(ctx?.wallet.ready&&ctx.wallet.protected&&!ctx.wallet.locked&&HOME_ALIASES.has(id)){
     const existing=main.querySelector('.universe-live');current='universo';history.replaceState(null,'','#universo');
     if(existing?.lumenOpen){existing.lumenOpen(id);return;}

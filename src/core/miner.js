@@ -7,6 +7,8 @@
 
 import { encodeBlock, targetBytes } from './block.js';
 
+const REWARD_ADDRESS_RESERVE = 4;
+
 function workerMain() {
   let running = false;
   const le = (a, b) => { for (let i = 0; i < 32; i++) { if (a[i] !== b[i]) return a[i] < b[i]; } return true; };
@@ -56,35 +58,76 @@ export class Miner {
   constructor(chain, wallet, handlers = {}) {
     this.chain = chain; this.wallet = wallet; this.h = handlers;
     this.workers = []; this.running = false; this.rates = new Map();this.epoch=0;this.roundEpoch=0;this.submitting=false;
+    this.starting = false; this.waitingForWallet = false; this.error = '';
     // Recomeça o bloco quando a ponta muda OU quando chega um pagamento novo (entra já neste bloco).
     chain.onChange((ev) => { if (this.running && !this.submitting && this.template && (ev.type === 'tx' ? this.chain.mempool.has(ev.txidHex) : (ev.type === 'block' || ev.type === 'sync') && this.chain.tipHex !== this.templateTip)) this._round(); });
   }
 
   get hashrate() { let s = 0; for (const v of this.rates.values()) s += v; return s; }
 
-  async start({ threads = 1 } = {}) {
+  async start({ threads = 1, prepare } = {}) {
     if (this.running) return;
-    this.running = true; this.threads = threads;const generation=++this.epoch;
+    if (this.walletState !== this.wallet.state) this.addr = null;
+    this.walletState = this.wallet.state;
+    this.running = true;
+    this.starting = true;
+    this.error = '';
+    this.threads = threads;
+    const generation = ++this.epoch;
+    const active = () => this.running && generation === this.epoch;
+    this.h.onState?.();
+    try { if (prepare) await prepare(active); }
+    catch (error) { if (active()) this._fail(error); return; }
+    if (!active()) return;
+    this.starting = false;
     await this._round();
-    if(!this.running||generation!==this.epoch)return;
+    if (!active()) return;
     this.refresh = setInterval(() => { if (this.running) this._round(); }, 30_000); // atualiza tempo e mempool
   }
 
+  resumeWithWallet() {
+    if (this.waitingForWallet && this.running) void this._round();
+  }
+
+  _fail(error) {
+    this.error = error.message || 'Mineração indisponível';
+    this.stop();
+  }
+
   async _round() {
-    if(!this.running||this.submitting)return;
+    if (!this.running || this.starting || this.submitting || (this.waitingForWallet && this.wallet.locked)) return;
+    if (this.walletState !== this.wallet.state) { this.stop(); return; }
+    this.roundId = null;
     this._kill();
-    const token=++this.roundEpoch;const generation=this.epoch;
-    const addr=this.addr||await this.wallet.minerAddress();
-    if(!this.running||token!==this.roundEpoch||generation!==this.epoch)return;
-    this.addr=addr;
-    const tpl = await this.chain.template(addr, 'LUMEN · minerado na luz');
-    if(!this.running||token!==this.roundEpoch||generation!==this.epoch)return;
+    const token = ++this.roundEpoch;
+    const generation = this.epoch;
+    const current = () => this.running && token === this.roundEpoch && generation === this.epoch;
+    let tpl;
+    try {
+      const addr = this.addr || await this.wallet.minerAddress();
+      if (!current()) return;
+      this.addr = addr;
+      this.waitingForWallet = false;
+      tpl = await this.chain.template(addr, 'LUMEN · minerado na luz');
+    } catch (error) {
+      if (!current()) return;
+      if (!this.addr && this.wallet.locked && !this.wallet.state.minerPool?.length) {
+        this.waitingForWallet = true;
+        this.h.onState?.();
+      } else this._fail(error);
+      return;
+    }
+    if (!current()) return;
     this.template = tpl; this.templateTip = this.chain.tipHex;
     this.h.onTemplate?.(tpl);
     const id = Symbol('round');
     this.roundId = id;
     for (let t = 0; t < this.threads; t++) {
-      const w = new Worker(WORKER_URL);
+      let w;
+      try { w = new Worker(WORKER_URL); }
+      catch (error) { this._fail(error); return; }
+      this.workers.push(w);
+      w.onerror = event => { if (this.roundId === id) this._fail(new Error(event.message || 'Mineração indisponível')); };
       w.onmessage = async (e) => {
         if (this.roundId !== id) return;
         const m = e.data;
@@ -103,7 +146,11 @@ export class Miner {
       };
       const hi = (crypto.getRandomValues(new Uint32Array(1))[0] & 0xffffff00) | t;
       w.postMessage({ cmd: 'start', header: tpl.headerBytes, target: targetBytes(tpl.target), hi });
-      this.workers.push(w);
+    }
+    if (this.wallet.ready && !this.reserveRequest && (this.wallet.state.minerPool?.length ?? 0) < REWARD_ADDRESS_RESERVE) {
+      // Workers only receive a public block template. Reserve public destinations while the vault is open.
+      this.reserveRequest = this.wallet.prepareMinerAddresses(REWARD_ADDRESS_RESERVE, () => this.running && generation === this.epoch)
+        .catch(() => {}).finally(() => { this.reserveRequest = null; });
     }
   }
 
@@ -111,6 +158,7 @@ export class Miner {
 
   stop() {
     this.running = false; this.roundId = null;this.epoch++;this.roundEpoch++;
+    this.starting = false; this.waitingForWallet = false;
     clearInterval(this.refresh);
     this._kill();
     this.h.onRate?.(0); this.h.onStop?.();

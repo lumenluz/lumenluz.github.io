@@ -41,6 +41,7 @@ export function memoryKeyStore() {
 export class KeyWallet {
   #paymentInProgress = false;
   #receiveRequest = Promise.resolve();
+  #miningReserveRequest = Promise.resolve();
 
   constructor(store) {
     this.store = store;
@@ -101,9 +102,7 @@ export class KeyWallet {
   async lock() {
     if (!this.protected || !this.master) return;
     try {
-      this.state.minerPool = this.state.minerPool || [];
-      while (this.master && this.state.minerPool.length < 40) this.state.minerPool.push(toHex(await this.newAddress('minerar')));
-      this.save();
+      await this.prepareMinerAddresses(40);
     } finally { this.closeSession(); }
   }
   closeSession() { this.master = null; this.secret = null; }
@@ -329,13 +328,28 @@ export class KeyWallet {
 
   /** Chave dedicada para receber a recompensa de mineração. */
   async minerAddress() {
-    if (!this.master) { // trancada: usa chaves já preparadas
-      const hex = this.state.minerPool?.shift();
-      if (!hex) throw new Error('Carteira trancada');
+    const hex = this.state.minerPool?.shift();
+    if (hex) {
       this.save();
       return fromHex(hex);
     }
     return this.newAddress('minerar');
+  }
+
+  prepareMinerAddresses(count, active = () => true) {
+    const { master, state } = this;
+    const request = this.#miningReserveRequest.then(async () => {
+      if (!master || this.master !== master || this.state !== state) return;
+      const pool = state.minerPool ||= [];
+      while (pool.length < count && active() && this.master === master && this.state === state) {
+        const address = await this.newAddress('minerar');
+        if (this.state !== state) return;
+        pool.push(toHex(address));
+        this.save();
+      }
+    });
+    this.#miningReserveRequest = request.catch(() => {});
+    return request;
   }
 
   exportBackup() {
