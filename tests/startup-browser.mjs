@@ -40,6 +40,14 @@ const diagnosticKey = 'lumen.diagnostic.v1';
 const genesis = await new Chain().init();
 const initialBlock = { hex: genesis.genesisHex, bytes: [...genesis.tip.bytes], height: 0 };
 const pinScreen = page => page.getByText('digite sua senha', { exact: true });
+const enter = page => page.getByRole('button', { name: 'acender', exact: true });
+
+async function openPin(page) {
+  await enter(page).waitFor();
+  assert.equal(await pinScreen(page).count(), 0, 'todo navegador começa na apresentação');
+  await enter(page).click();
+  await pinScreen(page).waitFor();
+}
 
 async function migrate(browser, version) {
   const ctx = await browser.newContext();
@@ -54,21 +62,24 @@ async function migrate(browser, version) {
         if (version === 2) req.result.createObjectStore('pending', { keyPath: 'hex' });
       };
       req.onerror = () => reject(req.error);
-      req.onsuccess = () => { window.legacy = req.result; resolve(); };
+      req.onsuccess = () => {
+        window.legacy = req.result;
+        window.legacy.onversionchange = () => { window.qaUpgradeStarted = true; };
+        resolve();
+      };
     }), { version, initialBlock, walletRecord, walletKey });
 
     const page = await ctx.newPage();
     await page.goto(url);
-    await page.getByRole('status').filter({ hasText: 'Feche as outras abas ou janelas do LUMEN' }).waitFor();
+    await openPin(page);
     assert.ok(await page.getByRole('button', { name: 'Voltar ao universo' }).isDisabled());
-    await pinScreen(page).waitFor();
-    if (version === 1) {
-      for (const digit of '123456') await page.getByRole('button', { name: digit, exact: true }).click();
-      await page.locator('.startup').waitFor();
-      assert.equal(await page.locator('.universe-live').count(), 0, 'a valid PIN cannot bypass chain startup');
-    }
+    for (const digit of '12345') await page.getByRole('button', { name: digit, exact: true }).click();
+    assert.equal(await page.locator('.pin-dots .on').count(), 5);
+    assert.equal(await legacy.evaluate(() => !!window.qaUpgradeStarted), false);
+    await page.getByRole('button', { name: '6', exact: true }).click();
+    await page.getByRole('status').filter({ hasText: 'Feche as outras abas ou janelas do LUMEN' }).waitFor();
+    assert.equal(await page.locator('.universe-live').count(), 0, 'a senha não pula a verificação local');
     await legacy.close();
-    if (version === 2) await pinScreen(page).waitFor();
     assert.equal(await page.evaluate(key => localStorage.getItem(key), walletKey), walletRecord);
     const records = await page.evaluate(() => new Promise((resolve, reject) => {
       const open = indexedDB.open('lumen-teste-1');
@@ -81,7 +92,6 @@ async function migrate(browser, version) {
       };
     }));
     assert.deepEqual(records, { version: 3, tables: ['blocks', 'payments'], blocks: [initialBlock] });
-    if (version === 2) for (const digit of '123456') await page.getByRole('button', { name: digit, exact: true }).click();
     await page.locator('.universe-live').waitFor();
     await page.evaluate(key => {
       localStorage.setItem(key, 'diagnóstico antigo');
@@ -94,12 +104,12 @@ async function migrate(browser, version) {
     assert.equal(await page.evaluate(key => localStorage.getItem(key), diagnosticKey), null);
     assert.equal(await page.locator('.radio-station').count(), 0);
     await page.reload();
-    await pinScreen(page).waitFor();
+    await openPin(page);
     for (const digit of '123456') await page.getByRole('button', { name: digit, exact: true }).click();
     await page.locator('.universe-live').waitFor();
     await page.goto(`${url}fixture`);
     await page.goBack();
-    await pinScreen(page).waitFor();
+    await openPin(page);
   } finally { await ctx.close(); }
 }
 
@@ -114,6 +124,7 @@ async function retryStorage(browser) {
     });
     const page = await ctx.newPage();
     await page.goto(url);
+    await enter(page).click();
     await page.getByText('Não foi possível abrir os dados locais do LUMEN.', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Tentar novamente' }).click();
     await page.getByRole('button', { name: 'acender', exact: true }).waitFor();
@@ -131,7 +142,7 @@ async function cachedPublicFiles(browser, engine) {
       await caches.open('lumen-000000000000');
     }, { walletKey, walletRecord });
     await page.goto(url);
-    await pinScreen(page).waitFor();
+    await openPin(page);
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
     const build = await page.locator('meta[name=lumen-build]').getAttribute('content');
     await page.goto(`${url}?variant=uncached`);
@@ -150,7 +161,7 @@ async function cachedPublicFiles(browser, engine) {
     assert.ok(stored.html.includes(`content="${build}"`));
     const verifyCached = async offline => {
       await offline.goto(`${url}#radio`);
-      await pinScreen(offline).waitFor();
+      await openPin(offline);
       assert.equal(await offline.locator('meta[name=lumen-build]').getAttribute('content'), build);
       assert.equal(await offline.locator('.radio-station').count(), 0);
       const download = await offline.evaluate(async () => (await fetch('./index.html')).text());
@@ -182,6 +193,7 @@ async function stalledStorage(browser) {
       indexedDB.open = (name, ...args) => name === 'lumen-teste-1' ? {} : open(name, ...args);
     });
     await page.goto(url);
+    await enter(page).click();
     await page.getByText('Abrindo o LUMEN…', { exact: true }).waitFor();
     await page.clock.fastForward(13_000);
     await page.getByText('A abertura dos dados locais está demorando.', { exact: true }).waitFor();
@@ -199,22 +211,35 @@ async function stalledLockedStorage(browser) {
       sessionStorage.setItem('qa.stalled-lock', '1');
       localStorage.setItem(walletKey, walletRecord);
       const open = indexedDB.open.bind(indexedDB);
-      indexedDB.open = (name, ...args) => name === 'lumen-teste-1' ? {} : open(name, ...args);
+      window.qaChainOpens = 0;
+      indexedDB.open = (name, ...args) => {
+        if (name !== 'lumen-teste-1') return open(name, ...args);
+        window.qaChainOpens++;
+        return {};
+      };
     }, { walletKey, walletRecord });
     const page = await ctx.newPage();
     await page.clock.install();
     await page.goto(url);
-    await pinScreen(page).waitFor();
+    await openPin(page);
     const retry = page.getByRole('button', { name: 'Tentar novamente' });
     assert.equal(await retry.isVisible(), false, 'retry must stay hidden before a slow or failed startup');
     await page.getByRole('button', { name: '1', exact: true }).click();
     assert.equal(await page.locator('.pin-dots .on').count(), 1);
     await page.keyboard.press('Backspace');
     assert.equal(await page.locator('.pin-dots .on').count(), 0);
+    await page.clock.fastForward(4 * 60_000);
+    assert.equal(await page.evaluate(() => window.qaChainOpens), 0, 'o PIN não espera pelos dados locais');
+    await page.getByRole('button', { name: '1', exact: true }).click();
+    assert.equal(await page.locator('.pin-dots .on').count(), 1);
+    for (const digit of '23456') await page.getByRole('button', { name: digit, exact: true }).click();
+    try { await page.locator('.startup').waitFor({ timeout: 15_000 }); }
+    catch (error) { console.error('PIN startup state:', await page.locator('main.view').innerText()); throw error; }
+    assert.equal(await page.evaluate(() => window.qaChainOpens), 1);
     await page.clock.fastForward(13_000);
     await page.getByText('A abertura dos dados locais está demorando.', { exact: true }).waitFor();
     await retry.click();
-    await pinScreen(page).waitFor();
+    await openPin(page);
     assert.equal(await page.evaluate(key => localStorage.getItem(key), walletKey), walletRecord);
     for (const digit of '123456') await page.keyboard.press(digit);
     await page.locator('.universe-live').waitFor();
@@ -237,7 +262,7 @@ async function pinRecovery(browser) {
     const page = await ctx.newPage();
     await page.clock.install();
     await page.goto(url);
-    await pinScreen(page).waitFor();
+    await openPin(page);
     const pin = async digits => {
       for (const digit of digits) await page.getByRole('button', { name: digit, exact: true }).click();
     };
@@ -280,12 +305,17 @@ async function sameJourney(browser, profile) {
       await page.getByRole('button', { name: label, exact: true }).click();
       const choices = page.locator(`${selector} .channel-choice button`);
       await choices.first().waitFor();
+      assert.equal(await page.locator(selector).evaluate(el => getComputedStyle(el, '::before').content), 'none');
       assert.deepEqual(await choices.evaluateAll(items => items.map(el => el.getAttribute('aria-label'))), ['Som', 'QR', 'Gravação', 'Texto', 'Rádio']);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
       await page.getByRole('button', { name: 'Voltar ao universo', exact: true }).click();
     }
+    if (profile === 'Pixel 7') {
+      const devtools = await ctx.newCDPSession(page);
+      await devtools.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+    }
     await page.reload();
-    await pinScreen(page).waitFor();
+    await openPin(page);
     for (const digit of '123456') {
       const key = page.getByRole('button', { name: digit, exact: true });
       if (device.hasTouch) await key.tap();
@@ -305,7 +335,9 @@ try {
       await retryStorage(browser);
       await cachedPublicFiles(browser, name);
       await stalledStorage(browser);
-      await stalledLockedStorage(browser);
+      // The delayed-request injection covers the affected Chrome and Firefox paths.
+      // WebKit exercises a real blocked IndexedDB upgrade in migrate above.
+      if (name !== 'webkit') await stalledLockedStorage(browser);
       await pinRecovery(browser);
       const profiles = { chromium: ['Desktop Chrome', 'Pixel 7'], firefox: ['Desktop Firefox'], webkit: ['iPhone 13'] };
       for (const profile of profiles[name]) await sameJourney(browser, profile);

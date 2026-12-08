@@ -4,10 +4,11 @@ import { h, svgIcon } from './ui/dom.js';
 import { logoSVG, celebrate } from './ui/visual.js';
 import { universeView } from './ui/universe.js';
 import {installProductArt,confirmationsTab,transactionRecordTab} from './ui/product-shell.js';
-import { walletTab, sendTab, receiveTab, chainTab, radioTab, vaultTab, getMiner, lockScreen, pinSetup } from './ui/tabs.js';
+import { walletTab, welcomeScreen, sendTab, receiveTab, chainTab, radioTab, vaultTab, getMiner, lockScreen, pinSetup } from './ui/tabs.js';
 import { Chain, memoryChainStore } from './core/chain.js';
 import { indexedDbChainStore } from './core/store.js';
 import { KeyWallet, localKeyStore } from './core/keys.js';
+import { phraseToSeed } from './core/seed.js';
 import { NET, fmtLMN } from './core/params.js';
 import { NostrSync } from './transport/nostr.js';
 import {networkOptIn} from './transport/net-preference.js';
@@ -37,19 +38,18 @@ function transferNotice(){const t=activeTransfer;if(!t)return null;const status=
 const navHost = h('div',{class:'product-nav-host',hidden:true});
 installProductArt();
 const startupStatus = h('p', { role: 'status' }, 'Abrindo o LUMEN…');
-const retryStartup = () => h('button', { class: 'link', type: 'button', hidden: true, onclick: (event) => {
+const startupRetry = h('button', { class: 'link', type: 'button', hidden: true, onclick: (event) => {
   event.currentTarget.disabled = true;
   event.currentTarget.textContent = 'Abrindo…';
   location.reload();
 } }, 'Tentar novamente');
-const startupRetry = retryStartup();
 const startup = h('div', { class: 'startup' }, startupStatus, startupRetry);
 const main = h('main', { class: 'view' }, startup);
 const heightEl = h('span', { class: 'net' });
 const menuBtn=h('span',{class:'hidden','aria-hidden':'true'});
 const brandBtn = h('button', { class: 'brand', disabled: true, 'aria-label':'Voltar ao universo', onclick: () => show('universo'), html: `${logoSVG(28)}<b>LUMEN</b>` });
-let ctx = null, pageLeaving = false, bootWallet = null, pinBootControls = null;
-let pinBootStatus, pinBootRetry, stallTimer;
+let ctx = null, pageLeaving = false, bootWallet = null;
+let stallTimer, slowStartup;
 
 document.getElementById('app').replaceChildren(
   h('header', { class: 'top' },
@@ -76,27 +76,17 @@ function clearView() {
   navHost.hidden=true;navHost.replaceChildren();
 }
 
-function renderPin(wallet) {
-  const pin = lockScreen({ wallet }, () => {
-    current = 'universo';
-    if (ctx) render(true);
-    else main.replaceChildren(startup);
-  }, cleanup);
+function renderPin(wallet, onUnlock = () => {
+  current = 'universo';
+  render(true);
+  ctx.resumeInternet();
+}) {
+  const pin = lockScreen({ wallet }, onUnlock, cleanup);
   main.replaceChildren(h('div', { class: 'enter' }, pin));
-  return pin;
 }
 
 function bootMessage(message) {
   startupStatus.textContent = message;
-  if (pinBootStatus) {
-    pinBootControls.hidden = false;
-    pinBootStatus.textContent = message;
-  }
-}
-
-function showStartupRetry() {
-  startupRetry.hidden = false;
-  if (pinBootRetry) pinBootRetry.hidden = false;
 }
 
 function trackStartup() {
@@ -104,7 +94,7 @@ function trackStartup() {
   stallTimer = setTimeout(() => {
     if (pageLeaving || !startupRetry.hidden) return;
     bootMessage('A abertura dos dados locais está demorando.');
-    showStartupRetry();
+    startupRetry.hidden = false;
   }, 12000);
 }
 
@@ -160,6 +150,7 @@ function lockNow() {
   deadline = 0;
   pauseMining();
   clearSessionView();
+  ctx.net.stop();
   ctx.wallet.closeSession();
   locking = false;
   current = 'luz'; homeIntent = 'universo';
@@ -225,19 +216,33 @@ async function boot() {
   const publicScan = fromHash === 'scan';
   const wallet = publicScan ? null : new KeyWallet(localKeyStore());
   bootWallet = wallet;
-  let initialPin;
-  if (wallet?.locked) {
+  let request;
+  if (wallet) {
     document.body.classList.add('product-shell','auth-shell');
     heightEl.classList.add('hidden');
-    initialPin = renderPin(wallet);
-    pinBootStatus = h('p', { class: 'whisper', role: 'status' });
-    pinBootRetry = retryStartup();
-    pinBootControls = h('div', { class: 'pin-startup', hidden: true }, pinBootStatus, pinBootRetry);
-    initialPin.append(pinBootControls);
+    request = await new Promise(resolve => {
+      const start = () => {
+        if (wallet.locked) renderPin(wallet, () => resolve({}));
+        else resolve({ create: !wallet.exists });
+      };
+      const restore = wallet.exists ? null : async phrase => {
+        await phraseToSeed(phrase);
+        if (!pageLeaving) resolve({ phrase });
+      };
+      // Neither the welcome screen nor the PIN waits for IndexedDB, chain replay or relays.
+      main.replaceChildren(welcomeScreen(start, restore));
+    });
+    if (pageLeaving) return;
+    current = 'universo';
+    main.replaceChildren(startup);
   }
+  slowStartup = setTimeout(() => {
+    if (startupStatus.textContent === 'Abrindo o LUMEN…') bootMessage('Verificando a cadeia local…');
+  }, 3500);
+  trackStartup();
   const store = indexedDbChainStore(`lumen-${NET.id}`, { onBlocked() {
     bootMessage('Feche as outras abas ou janelas do LUMEN para concluir a atualização. Esta tela continua sozinha.');
-    showStartupRetry();
+    startupRetry.hidden = false;
   } });
   const chainStore = publicScan ? { ...memoryChainStore(), loadBlocks: store.loadBlocks } : store;
   let lastProgress = -Infinity;
@@ -258,6 +263,13 @@ async function boot() {
     main.replaceChildren(publicIssuance(chain));
     return;
   }
+  if (request.create) await wallet.createNew();
+  if (request.phrase) {
+    bootMessage('Procurando sua carteira…');
+    await wallet.restore(request.phrase, chain);
+    wallet.state.backedUp = true;
+    wallet.save();
+  }
   for (const payment of [...(wallet.state.sent || [])].reverse()) {
     if (chain.txLoc.has(payment.txidHex)) continue;
     try {
@@ -268,15 +280,21 @@ async function boot() {
   if (pageLeaving) return;
   const kv = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* ok */ } } };
   ctx = { chain, wallet, netStatus: null };
-  ctx.net = new NostrSync(chain, { store: kv, onStatus: (st) => { ctx.netStatus = st; updateHeader(); dispatchEvent(new CustomEvent('lumen:net', { detail: st })); } });
+  ctx.net = new NostrSync(chain, {
+    store: kv,
+    retainFor: address => wallet.isMine(address),
+    onStatus: st => { ctx.netStatus = st; updateHeader(); dispatchEvent(new CustomEvent('lumen:net', { detail: st })); },
+  });
   ctx.setInternet = (enabled) => {
     if (pageLeaving || locking || !wallet.ready || !wallet.protected || wallet.locked) return;
     kv.set('lumen.net.on', enabled ? '1' : '0');
     if (enabled) ctx.net.start();
     else ctx.net.stop();
   };
-  // Legacy v2 enabled relays without explicit consent. Reset once, then honor opt-in only.
-  if (networkOptIn(kv)) ctx.net.start();
+  ctx.resumeInternet = () => {
+    // Legacy v2 enabled relays without explicit consent. Reset once, then honor opt-in only.
+    if (networkOptIn(kv) && wallet.ready && wallet.protected && !wallet.locked) ctx.net.start();
+  };
   // Avisos da carteira: pagamento que chega (pendente ou já dentro de um bloco) e confirmação.
   const seenRecv = new Set();
   const pendingSeen = new Map();
@@ -316,14 +334,10 @@ async function boot() {
     updateHeader();
     scheduleHistory();
   });
-  if (initialPin?.isConnected && wallet.locked) return;
   render();
+  ctx.resumeInternet();
 }
 
-const slowStartup = setTimeout(() => {
-  if (startupStatus.textContent === 'Abrindo o LUMEN…') bootMessage('Verificando a cadeia local…');
-}, 3500);
-trackStartup();
 boot().catch(() => {
   bootWallet?.closeSession();
   clearView();
@@ -335,8 +349,6 @@ boot().catch(() => {
 }).finally(() => {
   clearTimeout(slowStartup);
   clearTimeout(stallTimer);
-  pinBootControls?.remove();
-  pinBootControls = pinBootStatus = pinBootRetry = null;
   bootWallet = null;
 });
 

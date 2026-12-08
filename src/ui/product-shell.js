@@ -4,7 +4,7 @@ import {materialIcon} from './material-icon.js';
 import {fmtLMN} from '../core/params.js';
 import {NEBULA} from './universe-art.js';
 import {CORE_ART} from './core-art.js';
-import {describePaymentRecord} from './payment-record.js';
+import {confirmationLabel,describePaymentRecord} from './payment-record.js';
 
 export function installProductArt(){
   document.documentElement.style.setProperty('--product-nebula','url("'+NEBULA+'")');
@@ -43,16 +43,16 @@ export function confirmationsTab(ctx,refresh,cleanup){
   let sig=null;
   const update=()=>{
     const rows=ctx.wallet.history(ctx.chain,40,{includeUnverified:true}).filter(x=>x.kind!=='minerado');
-    const next=JSON.stringify(rows.map(x=>[x.txid,x.height,x.value,x.kind,x.validation]));if(sig===next)return;sig=next;
+    const next=JSON.stringify(rows.map(x=>[x.txid,x.height,x.value,x.kind,x.validation,x.confirmations]));if(sig===next)return;sig=next;
     list.replaceChildren(...(rows.length?rows.map(it=>{
       const included=it.height!=null;
-      const status=included?'Incluída na cadeia local':it.validation==='waiting'?'Aguardando validação':it.validation==='rejected'?'Validação recusada':'Aguardando inclusão em bloco';
+      const status=it.validation==='waiting'?'Aguardando validação':it.validation==='rejected'?'Fora da cadeia atual':confirmationLabel(ctx.chain,it.txid);
       const title=it.kind==='enviado'?'Pagamento enviado':it.validation?'Pagamento guardado':'Pagamento recebido';
       return h('details',{class:'product-confirmation'},h('summary',{},materialIcon(included?'check':'mine',28),h('span',{},h('b',{},title),h('small',{},status)),h('strong',{},(it.kind==='enviado'?'−':'+')+fmtLMN(it.value,4)+' LMN')),h('div',{class:'product-proof'},included?'Bloco #'+it.height:status,h('code',{},it.txid)));
     }):[h('p',{class:'product-empty'},'Ainda não há transferências nesta carteira.')]));
   };
   update();cleanup.add(ctx.chain.onChange(update));
-  return h('section',{class:'screen product-confirmations'},h('h2',{class:'product-heading'},'Confirmações'),h('p',{class:'product-sub'},'Confirmação local ≠ liquidação definitiva.'),list);
+  return h('section',{class:'screen product-confirmations'},h('h2',{class:'product-heading'},'Confirmações'),list);
 }
 
 
@@ -73,15 +73,20 @@ export function transactionRecordTab(ctx,refresh,cleanup){
     h('button',{class:'material-command confirmation-action','aria-label':'Voltar ao saldo',title:'Voltar ao saldo',onclick:()=>go('universo')},materialIcon('wallet',32)));
 
   const update = () => {
-    const next = describePaymentRecord(r, ctx.chain);
+    const next = describePaymentRecord(r, ctx.chain, ctx.net?.published.has(r.txid));
     if (root.dataset.receiptStatus !== next.status) {
       root.dataset.receiptStatus = next.status;
       mark.replaceChildren(materialIcon(next.icon, 48));
-      heading.textContent = next.title;
-      amount.textContent = next.amount;
-      evidence.textContent = next.evidence;
     }
+    if (heading.textContent !== next.title) heading.textContent = next.title;
+    if (amount.textContent !== next.amount) amount.textContent = next.amount;
+    if (evidence.textContent !== next.evidence) evidence.textContent = next.evidence;
     if (ledger.textContent !== next.ledger) ledger.textContent = next.ledger;
   };
-  update();cleanup.add(ctx.chain.onChange(update));return root;
+  update();cleanup.add(ctx.chain.onChange(update));
+  if(r.receipt==='internet'||r.channel==='internet'){
+    addEventListener('lumen:net',update);
+    cleanup.add(()=>removeEventListener('lumen:net',update));
+  }
+  return root;
 }

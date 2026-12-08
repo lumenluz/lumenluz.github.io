@@ -39,6 +39,9 @@ export function memoryKeyStore() {
 }
 
 export class KeyWallet {
+  #paymentInProgress = false;
+  #receiveRequest = Promise.resolve();
+
   constructor(store) {
     this.store = store;
     this.state = store.load() || EMPTY();
@@ -129,14 +132,20 @@ export class KeyWallet {
 
   /** Reencontra moedas de uma semente restaurada: para depois de `gap` chaves seguidas sem moeda. */
   async rescan(chain, limit = 2000, gap = 30) {
+    const { master, state } = this;
+    if (!master) throw new Error('Carteira trancada');
     const owners = new Set([...chain.utxo.values()].map((u) => u.addrHex));
     let last = -1;
     for (let i = 0; i < limit && i - last <= gap; i++) {
-      const k = await wotsKeygen(this.master, i);
+      const k = await wotsKeygen(master, i);
+      this.#checkSession(master, state);
       const hex = toHex(k.address);
-      if (owners.has(hex)) { this.state.keys[hex] = { index: i, used: null, label: 'recuperada' }; last = i; }
+      if (owners.has(hex)) {
+        state.keys[hex] ??= { index: i, used: null, label: 'recuperada' };
+        last = i;
+      }
     }
-    this.state.nextKey = Math.max(this.state.nextKey, last + 1);
+    state.nextKey = Math.max(state.nextKey, last + 1);
     this.save();
     return last + 1;
   }
@@ -144,9 +153,12 @@ export class KeyWallet {
   wipe() { this.store.clear(); this.state = EMPTY(); this.master = null; this.secret = null; }
 
   async newAddress(label = 'receber') {
-    const index = this.state.nextKey++;
-    const k = await wotsKeygen(this.master, index);
-    this.state.keys[toHex(k.address)] = { index, used: null, label };
+    const { master, state } = this;
+    if (!master) throw new Error('Carteira trancada');
+    const index = state.nextKey++;
+    const k = await wotsKeygen(master, index);
+    this.#checkSession(master, state);
+    state.keys[toHex(k.address)] = { index, used: null, label };
     this.save();
     return k.address;
   }
@@ -154,8 +166,19 @@ export class KeyWallet {
   isMine(addrHex) { return !!this.state.keys[addrHex]; }
 
   /** Endereços para receber. Troca automaticamente os que já receberam algo. */
-  async receiveAddresses(chain, n = 2) {
+  receiveAddresses(chain, n = 2, { exclude = null } = {}) {
+    const { master, state } = this;
+    const request = this.#receiveRequest.then(() => {
+      this.#checkSession(master, state);
+      return this.#receiveAddresses(chain, n, exclude);
+    });
+    this.#receiveRequest = request.catch(() => {});
+    return request;
+  }
+
+  async #receiveAddresses(chain, n, exclude) {
     const seen = new Set([...chain.utxo.values()].map((u) => u.addrHex));
+    if (exclude) seen.add(exclude);
     for (const m of chain.mempool.values()) for (const o of m.tx.outputs) seen.add(toHex(o.addr));
     for (const { bytes } of chain.savedPayments.values()) {
       try { for (const o of decodeTx(bytes).tx.outputs) seen.add(toHex(o.addr)); }
@@ -197,11 +220,25 @@ export class KeyWallet {
    * Monta e assina uma transação: `amount` fótons para `toAddr`, troco para um endereço novo.
    * Usa também saídas recebidas ainda pendentes (mempool), para poder passar adiante offline.
    */
-  async pay(chain, toAddr, amount, fee = 0, {eligibleKeys=null} = {}) {
+  async pay(chain, toAddr, amount, fee = 0, options = {}) {
+    if (!this.master) throw new Error('Carteira trancada');
+    if (this.#paymentInProgress) throw new Error('Já existe um pagamento sendo assinado');
+    this.#paymentInProgress = true;
+    try { return await this.#signPayment(chain, toAddr, amount, fee, options); }
+    finally { this.#paymentInProgress = false; }
+  }
+
+  #checkSession(master, state) {
+    if (!master || this.master !== master || this.state !== state) throw new Error('A sessão da carteira mudou');
+  }
+
+  async #signPayment(chain, toAddr, amount, fee, { eligibleKeys = null, channel = null }) {
+    const { master, state } = this;
     if(!Number.isSafeInteger(amount)||amount<=0||!Number.isSafeInteger(fee)||fee<0||!Number.isSafeInteger(amount+fee))throw new Error('Valor ou taxa inválida');
     if (this.isMine(toHex(toAddr))) throw new Error('Esse endereço é da sua própria carteira');
     const c = this.coins(chain);
-    const pool = [...c.spendable, ...c.incoming].filter(u=>!eligibleKeys||eligibleKeys.has(u.key)).sort((a, b) => b.value - a.value);
+    const candidates = channel === 'internet' ? c.spendable : [...c.spendable, ...c.incoming];
+    const pool = candidates.filter(u=>!eligibleKeys||eligibleKeys.has(u.key)).sort((a, b) => b.value - a.value);
     const picked = [],pickedAddresses=new Set();
     let total = 0;
     for (const u of pool) {
@@ -219,17 +256,30 @@ export class KeyWallet {
     const tx = { coinbase: null, inputs: picked.map((u) => { const [h, i] = u.key.split(':'); return { prevTxid: fromHex(h), prevIndex: +i, sig: new Uint8Array(304) }; }), outputs };
     const txid = await txidOf(tx);
     const txidHex = toHex(txid);
+    this.#checkSession(master, state);
     // 1) marca todas as chaves como usadas por ESTA transação antes de assinar
-    for (const u of picked) this.state.keys[u.addrHex].used = txidHex;
-    this.save();
+    const keys = picked.map(({addrHex}) => state.keys[addrHex]);
+    for (const key of keys) key.used = txidHex;
+    try { this.save(); }
+    catch (error) {
+      for (const key of keys) key.used = null;
+      throw error;
+    }
     // 2) assina
     for (let i = 0; i < picked.length; i++) {
-      tx.inputs[i].sig = await wotsSign(this.master, this.state.keys[picked[i].addrHex].index, await sighash(txid, i));
+      const digest = await sighash(txid, i);
+      this.#checkSession(master, state);
+      tx.inputs[i].sig = await wotsSign(master, keys[i].index, digest);
     }
+    this.#checkSession(master, state);
     const bytes = encodeTx(tx);
-    this.state.sent.unshift({ t: Date.now(), txidHex, bytes: toBase64(bytes), amount, to: toHex(toAddr), fee });
-    this.state.sent = this.state.sent.slice(0, 100);
-    this.save();
+    const previous = state.sent;
+    const entry = { t: Date.now(), txidHex, bytes: toBase64(bytes), amount, to: toHex(toAddr), fee };
+    if (channel) entry.channel = channel;
+    state.sent = [entry, ...previous].slice(0, 100);
+    // Uma falha aqui mantém a reserva gravada e impede devolver dados que não podem ser reenviados.
+    try { this.save(); }
+    catch (error) { state.sent = previous; throw error; }
     return { bytes, txidHex };
   }
 
@@ -239,6 +289,7 @@ export class KeyWallet {
    */
   history(chain, limit = 60, { includeUnverified = false } = {}) {
     const out = [];
+    const onlineSent = new Map((this.state.sent ?? []).filter(row => row.channel === 'internet').map(row => [row.txidHex, row]));
     const classify = (t, height, time) => {
       let inMine = 0, outMine = 0, outOther = 0;
       if (!t.tx.coinbase) {
@@ -255,13 +306,18 @@ export class KeyWallet {
     };
     if (includeUnverified) {
       for (const row of [...chain.savedPayments.values()].reverse()) {
-        if (chain.txLoc.has(row.hex) || chain.mempool.has(row.hex)) continue;
+        if (chain.txLoc.has(row.hex) || chain.mempool.has(row.hex) || onlineSent.has(row.hex)) continue;
         let tx;
         try { ({ tx } = decodeTx(row.bytes)); } catch { continue; }
         const value = tx.outputs.filter(o => this.isMine(toHex(o.addr))).reduce((sum, o) => sum + o.value, 0);
         if (value > 0) out.push({ txid: row.hex, value, kind: 'recebido', height: null,
           validation: chain.pendingTx.has(row.hex) ? 'waiting' : 'rejected' });
       }
+    }
+    for (const [txid, row] of onlineSent) {
+      if (chain.txLoc.has(txid) || chain.mempool.has(txid)) continue;
+      out.push({ txid, value: row.amount, kind: 'enviado', height: null, time: Math.floor(row.t / 1000), confirmations: 0,
+        validation: chain.pendingTx.has(txid) ? 'waiting' : 'rejected' });
     }
     for (const m of chain.mempool.values()) classify(m, null, Math.floor(m.t / 1000));
     for (let h = chain.height; h >= 1 && out.length < limit; h--) {
