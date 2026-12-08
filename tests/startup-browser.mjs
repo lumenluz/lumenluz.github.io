@@ -191,6 +191,73 @@ async function stalledStorage(browser) {
   } finally { await ctx.close(); }
 }
 
+async function stalledLockedStorage(browser) {
+  const ctx = await browser.newContext({ viewport: { width: 1087, height: 772 } });
+  try {
+    await ctx.addInitScript(({ walletKey, walletRecord }) => {
+      if (sessionStorage.getItem('qa.stalled-lock')) return;
+      sessionStorage.setItem('qa.stalled-lock', '1');
+      localStorage.setItem(walletKey, walletRecord);
+      const open = indexedDB.open.bind(indexedDB);
+      indexedDB.open = (name, ...args) => name === 'lumen-teste-1' ? {} : open(name, ...args);
+    }, { walletKey, walletRecord });
+    const page = await ctx.newPage();
+    await page.clock.install();
+    await page.goto(url);
+    await pinScreen(page).waitFor();
+    const retry = page.getByRole('button', { name: 'Tentar novamente' });
+    assert.equal(await retry.isVisible(), false, 'retry must stay hidden before a slow or failed startup');
+    await page.getByRole('button', { name: '1', exact: true }).click();
+    assert.equal(await page.locator('.pin-dots .on').count(), 1);
+    await page.keyboard.press('Backspace');
+    assert.equal(await page.locator('.pin-dots .on').count(), 0);
+    await page.clock.fastForward(13_000);
+    await page.getByText('A abertura dos dados locais está demorando.', { exact: true }).waitFor();
+    await retry.click();
+    await pinScreen(page).waitFor();
+    assert.equal(await page.evaluate(key => localStorage.getItem(key), walletKey), walletRecord);
+    for (const digit of '123456') await page.keyboard.press(digit);
+    await page.locator('.universe-live').waitFor();
+  } finally { await ctx.close(); }
+}
+
+async function pinRecovery(browser) {
+  const ctx = await browser.newContext();
+  try {
+    const failuresKey = 'lumen.pin.fails';
+    await ctx.addInitScript(({ walletKey, walletRecord, failuresKey }) => {
+      localStorage.setItem(walletKey, walletRecord);
+      localStorage.setItem(failuresKey, 'null');
+      const deriveKey = crypto.subtle.deriveKey.bind(crypto.subtle);
+      crypto.subtle.deriveKey = (...args) => new Promise(resolve => {
+        window.resumePinVerification = () => resolve(deriveKey(...args));
+        crypto.subtle.deriveKey = deriveKey;
+      });
+    }, { walletKey, walletRecord, failuresKey });
+    const page = await ctx.newPage();
+    await page.clock.install();
+    await page.goto(url);
+    await pinScreen(page).waitFor();
+    const pin = async digits => {
+      for (const digit of digits) await page.getByRole('button', { name: digit, exact: true }).click();
+    };
+    await pin('123456');
+    await page.waitForFunction(() => typeof window.resumePinVerification === 'function', null, { timeout: 2500 });
+    await page.clock.fastForward(13_000);
+    await page.getByText('A verificação da senha demorou. Tente de novo.', { exact: true }).waitFor();
+    assert.equal(await page.locator('.pin-dots .on').count(), 0);
+    assert.equal(await page.evaluate(key => localStorage.getItem(key), failuresKey), 'null');
+    await page.evaluate(() => window.resumePinVerification());
+    await pin('000000');
+    await page.getByText('senha errada', { exact: true }).waitFor();
+    assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).n, failuresKey), 1);
+    assert.equal(await page.locator('.universe-live').count(), 0);
+    await pin('123456');
+    await page.locator('.universe-live').waitFor();
+    assert.equal(await page.evaluate(key => localStorage.getItem(key), walletKey), walletRecord);
+  } finally { await ctx.close(); }
+}
+
 async function sameJourney(browser, profile) {
   const { defaultBrowserType, ...device } = devices[profile];
   const reference = await readFile(new URL('../dist/index.html', import.meta.url), 'utf8');
@@ -217,6 +284,14 @@ async function sameJourney(browser, profile) {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
       await page.getByRole('button', { name: 'Voltar ao universo', exact: true }).click();
     }
+    await page.reload();
+    await pinScreen(page).waitFor();
+    for (const digit of '123456') {
+      const key = page.getByRole('button', { name: digit, exact: true });
+      if (device.hasTouch) await key.tap();
+      else await key.click();
+    }
+    await rail.waitFor();
     console.log(`✓ Mesma versão ${build} e mesma navegação em ${profile}.`);
   } finally { await ctx.close(); }
 }
@@ -230,6 +305,8 @@ try {
       await retryStorage(browser);
       await cachedPublicFiles(browser, name);
       await stalledStorage(browser);
+      await stalledLockedStorage(browser);
+      await pinRecovery(browser);
       const profiles = { chromium: ['Desktop Chrome', 'Pixel 7'], firefox: ['Desktop Firefox'], webkit: ['iPhone 13'] };
       for (const profile of profiles[name]) await sameJourney(browser, profile);
       console.log(`✓ ${name} abriu carteiras antigas, recuperou falha de armazenamento e exigiu PIN na PWA offline.`);

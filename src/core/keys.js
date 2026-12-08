@@ -18,6 +18,7 @@ const EMPTY = () => ({ v: 2, phrase: null, masterHex: null, nextKey: 0, keys: {}
 // Limite honesto: com acesso ao armazenamento do navegador e tempo, uma senha de 6 números
 // pode ser testada por força bruta (horas num computador potente); senha longa resiste mais.
 const PIN_ITER = 310_000;
+const PIN_UNLOCK_TIMEOUT_MS = 12_000;
 const te = new TextEncoder();
 async function pinKey(pin, salt) {
   const base = await crypto.subtle.importKey('raw', te.encode(pin), 'PBKDF2', false, ['deriveKey']);
@@ -76,8 +77,18 @@ export class KeyWallet {
 
   /** Destranca com a senha (erro 'Senha errada' se não bater). */
   async unlock(pin) {
-    const s = await this._open(pin);
-    this.secret = s; this.master = fromHex(s.masterHex);
+    let timer;
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new DOMException('A verificação da senha demorou.', 'TimeoutError')), PIN_UNLOCK_TIMEOUT_MS);
+    });
+    try {
+      // Só instala a chave se a verificação terminar dentro desta tentativa.
+      const secret = await Promise.race([this._open(pin), deadline]);
+      this.master = fromHex(secret.masterHex);
+      this.secret = secret;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** Confere a senha sem mudar nada (para assinar e para mostrar a frase). */

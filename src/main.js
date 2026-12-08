@@ -37,7 +37,11 @@ function transferNotice(){const t=activeTransfer;if(!t)return null;const status=
 const navHost = h('div',{class:'product-nav-host',hidden:true});
 installProductArt();
 const startupStatus = h('p', { role: 'status' }, 'Abrindo o LUMEN…');
-const retryStartup = () => h('button', { class: 'link', type: 'button', hidden: true, onclick: () => location.reload() }, 'Tentar novamente');
+const retryStartup = () => h('button', { class: 'link', type: 'button', hidden: true, onclick: (event) => {
+  event.currentTarget.disabled = true;
+  event.currentTarget.textContent = 'Abrindo…';
+  location.reload();
+} }, 'Tentar novamente');
 const startupRetry = retryStartup();
 const startup = h('div', { class: 'startup' }, startupStatus, startupRetry);
 const main = h('main', { class: 'view' }, startup);
@@ -84,18 +88,23 @@ function renderPin(wallet) {
 
 function bootMessage(message) {
   startupStatus.textContent = message;
-  if (pinBootStatus) { pinBootStatus.hidden = false; pinBootStatus.textContent = message; }
+  if (pinBootStatus) {
+    pinBootControls.hidden = false;
+    pinBootStatus.textContent = message;
+  }
+}
+
+function showStartupRetry() {
+  startupRetry.hidden = false;
+  if (pinBootRetry) pinBootRetry.hidden = false;
 }
 
 function trackStartup() {
   clearTimeout(stallTimer);
   stallTimer = setTimeout(() => {
-    if (pageLeaving) return;
-    if (startupStatus.textContent === 'Verificando a cadeia local…' || startupStatus.textContent === 'Abrindo o LUMEN…') {
-      bootMessage('A abertura dos dados locais está demorando.');
-    }
-    startupRetry.hidden = false;
-    if (pinBootRetry) pinBootRetry.hidden = false;
+    if (pageLeaving || !startupRetry.hidden) return;
+    bootMessage('A abertura dos dados locais está demorando.');
+    showStartupRetry();
   }, 12000);
 }
 
@@ -221,15 +230,14 @@ async function boot() {
     document.body.classList.add('product-shell','auth-shell');
     heightEl.classList.add('hidden');
     initialPin = renderPin(wallet);
-    pinBootStatus = h('p', { class: 'whisper', role: 'status', hidden: true });
+    pinBootStatus = h('p', { class: 'whisper', role: 'status' });
     pinBootRetry = retryStartup();
-    pinBootControls = h('div', {}, pinBootStatus, pinBootRetry);
+    pinBootControls = h('div', { class: 'pin-startup', hidden: true }, pinBootStatus, pinBootRetry);
     initialPin.append(pinBootControls);
   }
   const store = indexedDbChainStore(`lumen-${NET.id}`, { onBlocked() {
     bootMessage('Feche as outras abas ou janelas do LUMEN para concluir a atualização. Esta tela continua sozinha.');
-    startupRetry.hidden = false;
-    if (pinBootRetry) pinBootRetry.hidden = false;
+    showStartupRetry();
   } });
   const chainStore = publicScan ? { ...memoryChainStore(), loadBlocks: store.loadBlocks } : store;
   let lastProgress = -Infinity;
