@@ -91,7 +91,7 @@ export function pinPad({ title, sub = '', onSubmit, keyTarget = window }) {
   let pin = '';
   let busy = false;
   const dots = h('div', { class: 'pin-dots' }, ...Array.from({ length: 6 }, () => h('i')));
-  const msg = h('p', { class: 'pin-msg' }, sub);
+  const msg = h('p', { class: 'pin-msg', 'aria-live': 'polite' }, sub);
   const paint = () => [...dots.children].forEach((d, i) => d.classList.toggle('on', i < pin.length));
   const press = async (k) => {
     if (busy) return;
@@ -100,8 +100,10 @@ export function pinPad({ title, sub = '', onSubmit, keyTarget = window }) {
     paint();
     if (pin.length === 6) {
       busy = true; el.classList.add('busy');
-      const r = await onSubmit(pin);
-      busy = false; el.classList.remove('busy');
+      let r;
+      try { r = await onSubmit(pin); }
+      catch { r = 'Não foi possível verificar a senha. Tente de novo.'; }
+      finally { busy = false; el.classList.remove('busy'); }
       if (r !== true) { msg.textContent = r || 'senha errada'; el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); pin = ''; paint(); }
     }
   };
@@ -134,7 +136,13 @@ export function lockScreen(ctx, onOpen, cleanup) {
   const KEY = 'lumen.pin.fails';
   let closed = false;
   const close = () => { closed = true; pad.destroy(); cleanup?.delete(close); };
-  const fails = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{"n":0,"t":0}'); } catch { return { n: 0, t: 0 }; } };
+  const fails = () => {
+    try {
+      const f = JSON.parse(localStorage.getItem(KEY));
+      if (Number.isSafeInteger(f?.n) && f.n >= 0 && Number.isSafeInteger(f.t) && f.t >= 0) return f;
+    } catch { /* registro indisponível ou ilegível */ }
+    return { n: 0, t: 0 };
+  };
   const pad = pinPad({
     title: 'digite sua senha',
     onSubmit: async (p) => {
@@ -142,8 +150,9 @@ export function lockScreen(ctx, onOpen, cleanup) {
       const wait = f.n >= 5 ? Math.min(3600, 30 * 2 ** (f.n - 5)) * 1000 - (Date.now() - f.t) : 0;
       if (wait > 0) return `muitas tentativas · espere ${Math.ceil(wait / 1000)} s`;
       try { await wallet.unlock(p); }
-      catch {
+      catch (error) {
         if (closed) return true;
+        if (error.name === 'TimeoutError') return 'A verificação da senha demorou. Tente de novo.';
         try { localStorage.setItem(KEY, JSON.stringify({ n: f.n + 1, t: Date.now() })); } catch { /* armazenamento indisponível */ }
         return f.n + 1 >= 5 ? 'senha errada · próximas tentativas com espera' : 'senha errada';
       }

@@ -73,6 +73,7 @@ code, .mono { font-family: var(--mono); }
 .cta:hover { transform: translateY(-1px); filter: brightness(1.06); }
 .cta:disabled { opacity: 0.3; transform: none; cursor: not-allowed; box-shadow: none; }
 .link { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; padding: 6px; color: var(--dim); font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; }
+.link[hidden] { display: none; }
 .link:hover { color: var(--cyan); }
 .icon-btn { display: inline-grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; border: 1px solid var(--line2); background: var(--glass2); color: var(--ink); transition: 0.2s; }
 .icon-btn:hover { border-color: var(--amber); color: var(--amber2); box-shadow: 0 0 20px -4px rgba(255, 181, 71, 0.6); }
@@ -429,6 +430,8 @@ textarea.code { font: 12px/1.6 var(--mono); word-break: break-all; resize: verti
 @keyframes shake { 20%, 60% { transform: translateX(-8px); } 40%, 80% { transform: translateX(8px); } }
 .pin-sheet { display: grid; justify-items: center; gap: 8px; padding: 26px 8px 14px; }
 .locked .pin { margin-top: 10px; }
+.pin-startup { display: grid; justify-items: center; gap: 6px; max-width: 34ch; }
+.pin-startup[hidden] { display: none; }
 .leave { margin-top: 26px; background: none; border: 0; color: var(--bad); font: 12px var(--mono); letter-spacing: 0.08em; opacity: 0.75; }
 
 /* v0.4.3 — prévia da câmera com guia (medido: na bolinha de 74 px ninguém acertava o QR) */
