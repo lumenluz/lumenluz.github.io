@@ -126,7 +126,7 @@ export class NostrSync {
     // não responde nada há 3 ciclos está morta: reabre.
     for (const c of [...this.conns.values()]) {
       if (c.state === 'conectado' && now - (c.lastMsg || 0) > this.repairMs * 3) { this.reconnect(); break; }
-      this._send(c, ['REQ', 'lumen', { kinds: [KIND_BLOCK, KIND_TX], '#t': [this.tag], since: Math.floor(now / 1000) - 3 * 3600, limit: 300 }]);
+      this._subscribe(c, Math.floor(now / 1000) - 3 * 3600);
     }
     for (const prevHex of this.chain.orphans.keys()) {
       if (this.parentQueue.has(prevHex) || this.parentRequest?.hashes.has(prevHex)) continue;
@@ -186,7 +186,7 @@ export class NostrSync {
     ws.onopen = () => {
       if (!this._isCurrent(c)) return;
       c.state = 'conectado'; c.attempt = 0; c.lastMsg = Date.now();
-      this._send(c, ['REQ', 'lumen', { kinds: [KIND_BLOCK, KIND_TX], '#t': [this.tag], limit: 500 }]);
+      this._subscribe(c);
       this._scheduleParents();
       this._status();
     };
@@ -209,6 +209,14 @@ export class NostrSync {
   _send(c, msg) {
     if (this._isCurrent(c) && c.ws && c.state === 'conectado') { try { c.ws.send(JSON.stringify(msg)); return true; } catch { /* ok */ } }
     return false;
+  }
+
+  _subscribe(connection, since) {
+    const recent = since === undefined ? {} : { since };
+    // Distinct limits in one subscription keep recent payments visible during a block backlog.
+    this._send(connection, ['REQ', 'lumen',
+      { kinds: [KIND_BLOCK], '#t': [this.tag], limit: 500, ...recent },
+      { kinds: [KIND_TX], '#t': [this.tag], limit: 200, ...recent }]);
   }
 
   get connected() { return [...this.conns.values()].filter((c) => c.state === 'conectado').length; }

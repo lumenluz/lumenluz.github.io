@@ -37,13 +37,18 @@ class FakeRelay {
       ws._recv(['OK', ev.id, ok, ok ? '' : 'invalid: assinatura']);
       if (!ok) return;
       this.events.push(ev);
-      for (const c of this.clients) for (const [sid, f] of c.subs) if (this.match(f, ev)) c._recv(['EVENT', sid, ev]);
+      for (const c of this.clients) for (const [sid, filters] of c.subs) {
+        if (filters.some(filter => this.match(filter, ev))) c._recv(['EVENT', sid, ev]);
+      }
     }
     if (msg[0] === 'REQ') {
-      const [, sid, f] = msg;
-      ws.subs.set(sid, f);
-      const found = this.events.filter((e) => this.match(f, e)).reverse().slice(0, f.limit ?? 1e9);
-      for (const e of found) ws._recv(['EVENT', sid, e]);
+      const [, sid, ...filters] = msg;
+      ws.subs.set(sid, filters);
+      const found = new Map();
+      for (const filter of filters) {
+        for (const event of this.events.filter(e => this.match(filter, e)).reverse().slice(0, filter.limit ?? 1e9)) found.set(event.id, event);
+      }
+      for (const e of found.values()) ws._recv(['EVENT', sid, e]);
       ws._recv(['EOSE', sid]);
     }
   }
@@ -228,10 +233,10 @@ await test('aparelho novo recupera blocos por altura ou pelo hash do pai com uma
   const orig = relay.handle.bind(relay);
   for (const heightLookup of [true, false]) {
     const D = await device('D', relay, 3);
-    let closed = 0, byHeight = 0, byHash = 0;
+    let closed = 0, byHeight = 0, byHash = 0, paymentKinds;
     relay.handle = (ws, msg) => {
       if (msg[0] === 'REQ') {
-        if (msg[1] === 'lumen') msg[2].limit = 2;
+        if (msg[1] === 'lumen') { msg[2].limit = 2; paymentKinds = msg[3]?.kinds; }
         else if (ws.subs.size >= 2 && !ws.subs.has(msg[1])) {
           ws._recv(['CLOSED', msg[1], 'rate-limited: número de consultas']);
           return;
@@ -249,6 +254,7 @@ await test('aparelho novo recupera blocos por altura ou pelo hash do pai com uma
       D.sync.start();
       assert.ok(await waitFor(() => D.chain.tipHex === A.chain.tipHex, 5000));
       assert.ok(await waitFor(() => closed > 0));
+      assert.deepEqual(paymentKinds, [KIND_TX]);
       assert.ok(byHeight > 0);
       if (!heightLookup) assert.ok(byHash > 0);
     } finally { relay.handle = orig; D.sync.destroy(); }
