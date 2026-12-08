@@ -16,6 +16,7 @@ import { decodeTx } from '../core/tx.js';
 import { toHex, fromBase64, textDecoder, bytesEqual, randomBytes } from '../core/bytes.js';
 import { COIN, fmtLMN, parseLMN, blockReward } from '../core/params.js';
 import { issuancePanel } from './issuance.js';
+import { internetReceive, internetSend } from './online-payment.js';
 import { targetZeroBits, compactToTarget } from '../core/block.js';
 import { Miner } from '../core/miner.js';
 import { drawQR, animateQR, CameraReceiver } from '../transport/optical.js';
@@ -222,26 +223,39 @@ export function vaultTab(ctx, refresh, cleanup=new Set()) {
 
 function onboarding(ctx, refresh) {
   const { chain, wallet } = ctx;
+  return welcomeScreen(async () => {
+    await wallet.createNew();
+    refresh();
+  }, async phrase => {
+    await wallet.restore(phrase, chain);
+    wallet.state.backedUp = true;
+    wallet.save();
+    refresh();
+  });
+}
+
+export function welcomeScreen(start, restoreWallet = null) {
   const root = h('div', { class: 'screen genesis' });
   const input = h('input', { class: 'mono', placeholder: 'suas 9 palavras', autocomplete: 'off', spellcheck: 'false' });
-  const restore = h('div', { class: 'restore hidden' }, input, h('button', { class: 'icon-btn', onclick: async () => {
-    try { toast('procurando suas moedas na cadeia…'); await wallet.restore(input.value, chain); wallet.state.backedUp = true; wallet.save(); toast('carteira restaurada', 'ok'); refresh(); } catch (e) { toast(e.message, 'err'); }
-  } }, svgIcon('check', 18)));
-  const ignite = h('button', { class: 'ignite' }, h('i'), h('span', {}, 'acender'));
-  ignite.onclick = async () => {
-    ignite.classList.add('busy');
-    await wallet.createNew();
-    root.classList.add('lit'); // a luz se expande; em seguida, a senha
-    setTimeout(refresh, 900);
+  const action = async (button, perform) => {
+    if (running) return;
+    running = button.disabled = true;
+    try { await perform(); }
+    catch (error) { toast(error.message, 'err'); }
+    finally { running = button.disabled = false; }
   };
+  let running = false;
+  const ignite = h('button', { class: 'ignite', type: 'button', onclick: () => action(ignite, start) }, h('i'), h('span', {}, 'acender'));
   root.append(
     h('div', { class: 'brand-big', html: logoSVG(64) }),
     h('h1', { class: 'wordmark' }, 'LUMEN'),
     h('p', { class: 'tagline' }, 'dinheiro feito de luz'),
-    ignite,
-    h('p', { class: 'promise' }, 'rede de teste · comunicação por som, luz e internet opcional'),
-    h('button', { class: 'link', onclick: () => restore.classList.toggle('hidden') }, 'já tenho uma carteira'),
-    restore);
+    ignite, h('p', { class: 'promise' }, 'rede de teste · comunicação por som, luz e internet opcional'));
+  if (restoreWallet) {
+    const confirm = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Restaurar carteira', onclick: () => action(confirm, () => restoreWallet(input.value)) }, svgIcon('check', 18));
+    const restore = h('div', { class: 'restore hidden' }, input, confirm);
+    root.append(h('button', { class: 'link', type: 'button', onclick: () => restore.classList.toggle('hidden') }, 'já tenho uma carteira'), restore);
+  }
   return root;
 }
 
@@ -271,6 +285,14 @@ function channelChoice(onChoose){
  const options=[['mic','Som','sound'],['cam','QR','light'],['file','Gravação','file'],['text','Texto','text'],['radio','Rádio','radio']];
  return h('div',{class:'channel-choice',role:'group','aria-label':'Meios de conexão'},...options.map(([mode,label,icon])=>h('button',{class:'material-command channel-choice-symbol',type:'button',title:label,'aria-label':label,'data-channel':mode,onclick:()=>mode==='radio'?go('radio'):onChoose(mode)},materialIcon(icon,42))));
 }
+function paymentMethods(online, offline) {
+  return h('div', { class: 'payment-methods' }, online,
+    h('section', { class: 'offline-methods', 'aria-label': 'Outros meios' }, h('h3', {}, 'Outros meios'), channelChoice(offline)));
+}
+function paymentRecord(ctx, record) {
+  ctx.transferRecord = record;
+  go('transacao');
+}
 function changeChannel(onChoose){return h('button',{class:'material-command channel-shortcut',title:'Trocar meio de conexão','aria-label':'Trocar meio de conexão',onclick:onChoose},svgIcon('chain',26));}
 function retrySound(onRetry){return h('button',{class:'material-command channel-shortcut',title:'Tentar novamente','aria-label':'Tentar novamente',hidden:true,onclick:onRetry},materialIcon('retry',27));}
 
@@ -286,8 +308,22 @@ export function sendTab(ctx, refresh, cleanup) {
   const root = h('div', { class: 'screen flow product-send conversation-flow' });
   const labels = ['Destino', 'Valor', 'Entrega'];
 
-  const chooseDest=()=>{epoch++;stopDiscovery?.();discoveryRx?.destroy();pairPlayer?.stop();delete root.dataset.keepTransfer;delete root.dataset.linkPhase;const stage=conversationStage(root),panel=channelChoice(stepDest);stage.mount(panel);stage.show('channel','Conectar carteira','',panel);const pending=pendingSends();if(pending)stage.extra.append(h('details',{class:'conversation-pending'},h('summary',{},'Pagamentos anteriores'),pending));};
+  const onlineCleanup = new Set();
+  const stopOnline = () => { for (const stop of onlineCleanup) stop(); onlineCleanup.clear(); };
+  cleanup.add(stopOnline);
+  const chooseDest = () => {
+    epoch++; stopDiscovery?.(); discoveryRx?.destroy(); pairPlayer?.stop(); stopOnline();
+    delete root.dataset.keepTransfer; delete root.dataset.linkPhase;
+    const stage = conversationStage(root);
+    const online = internetSend(ctx, onlineCleanup, { fee: FEE,
+      authorize: title => askPin(wallet, title, onlineCleanup), openRecord: record => paymentRecord(ctx, record) });
+    const panel = paymentMethods(online, stepDest);
+    stage.mount(panel); stage.show('internet', 'Enviar', '', panel);
+    const pending = pendingSends();
+    if (pending) stage.extra.append(h('details', { class: 'conversation-pending' }, h('summary', {}, 'Pagamentos anteriores'), pending));
+  };
   const stepDest=(channel='mic', retryNonce=null)=>{
+    stopOnline();
     const startAt = performance.now() + SOUND_START_DELAY;
     destFast=false;receiptSession=null;
     if(channel==='mic')void unlockSound();
@@ -480,7 +516,7 @@ export function sendTab(ctx, refresh, cleanup) {
     if (!sent.length) return '';
     return h('div', { class: 'ledger-mini' }, h('p', { class: 'whisper' }, 'Reentregar pagamentos assinados (sem assinar novamente)'), ...sent.map((s) =>
       h('div', { class: 'lm-row' }, h('b', {}, `−${fmtLMN(s.amount)}`), h('span', {}, fmtTime(s.t)),
-        h('button', { class: 'link', onclick: () => {epoch++;stopDiscovery?.();discoveryRx?.destroy();destLoc=s.locator?.map(fromHexStr)||null;transmit(fromBase64(s.bytes), s.amount, s.txidHex,false);} }, 'entregar de novo'))));
+        h('button', { class: 'link', onclick: () => {epoch++;stopOnline();stopDiscovery?.();discoveryRx?.destroy();destLoc=s.locator?.map(fromHexStr)||null;transmit(fromBase64(s.bytes), s.amount, s.txidHex,false);} }, 'entregar de novo'))));
   };
 
   chooseDest();
@@ -534,7 +570,19 @@ export function receiveTab(ctx, refresh, cleanup) {
     toast(why, r.status === 'pendente' ? 'info' : 'err', 7000);
   };
 
-  const chooseReceive=()=>{generation++;stopAll();delete root.dataset.keepTransfer;delete root.dataset.linkPhase;stage=conversationStage(root);const panel=channelChoice(mode=>{void (mode==='mic'?stepWait():stepManual(mode)).catch(e=>{if(!closed)toast(e.message,'err');});});stage.mount(panel);stage.show('channel','Receber','',panel);};
+  const onlineCleanup = new Set();
+  const stopOnline = () => { for (const stop of onlineCleanup) stop(); onlineCleanup.clear(); };
+  cleanup.add(stopOnline);
+  const chooseReceive = () => {
+    generation++; stopAll(); stopOnline();
+    delete root.dataset.keepTransfer; delete root.dataset.linkPhase;
+    stage = conversationStage(root);
+    const panel = paymentMethods(internetReceive(ctx, onlineCleanup, record => paymentRecord(ctx, record)), mode => {
+      stopOnline();
+      void (mode === 'mic' ? stepWait() : stepManual(mode)).catch(e => { if (!closed) toast(e.message, 'err'); });
+    });
+    stage.mount(panel); stage.show('internet', 'Receber', '', panel);
+  };
   const stepQuick = async () => {
     const startAt = performance.now() + SOUND_START_DELAY;
     void unlockSound();

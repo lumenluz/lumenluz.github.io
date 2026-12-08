@@ -6,6 +6,8 @@ import { NEBULA } from './universe-art.js';
 import {CORE_ART} from './core-art.js';
 import { sceneBlocks, sceneSignature, randomFor, wrap, accretionPath } from './universe-model.js';
 import { freshTipMatches } from '../transport/sync-evidence.js';
+import { receiveAddressCard } from './online-payment.js';
+import { confirmationLabel } from './payment-record.js';
 
 const TAU=Math.PI*2;
 const number=v=>Number(v).toLocaleString('pt-BR');
@@ -60,12 +62,12 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const total=h('strong',{class:'wallet-balance'}),sub=h('small',{class:'wallet-held'}),activity=h('div',{class:'wallet-activity'});
     let previous='';
     function paintWallet(){
-      const b=wallet.balance(chain),rows=wallet.history(chain,12),sig=JSON.stringify([b.spendable,b.incoming,b.immature,rows.map(x=>[x.txid,x.kind,x.height,x.value])]);if(sig===previous)return;previous=sig;
+      const b=wallet.balance(chain),rows=wallet.history(chain,12),sig=JSON.stringify([b.spendable,b.incoming,b.immature,rows.map(x=>[x.txid,x.kind,x.height,x.value,x.confirmations])]);if(sig===previous)return;previous=sig;
       total.textContent=number(b.spendable/100000000)+' LMN';sub.textContent=[b.immature?number(b.immature/100000000)+' em maturação':'',b.incoming?number(b.incoming/100000000)+' pendentes':''].filter(Boolean).join(' · ');
-      activity.replaceChildren(...rows.map(it=>h('button',{class:'wallet-entry',onclick:()=>{if(it.kind==='minerado'){ctx.scanBlock=chain.entryAt(it.height)?.hex;onNavigate('cadeia');}else{ctx.transferRecord={txid:it.txid,value:it.value,kind:it.kind,receipt:'history'};onNavigate('transacao');}}},materialIcon(it.kind==='minerado'?'mine':it.kind==='recebido'?'receive':'send',23),h('span',{},it.height==null?'Pendente':'#'+number(it.height)),h('b',{},(it.kind==='enviado'?'−':'+')+number(it.value/100000000)))));
+      activity.replaceChildren(...rows.map(it=>h('button',{class:'wallet-entry',onclick:()=>{if(it.kind==='minerado'){ctx.scanBlock=chain.entryAt(it.height)?.hex;onNavigate('cadeia');}else{const channel=wallet.state.sent.find(s=>s.txidHex===it.txid)?.channel;ctx.transferRecord={txid:it.txid,value:it.value,kind:it.kind,receipt:'history',channel};onNavigate('transacao');}}},materialIcon(it.kind==='minerado'?'mine':it.kind==='recebido'?'receive':'send',23),h('span',{},it.kind==='minerado'?'#'+number(it.height):confirmationLabel(chain,it.txid)),h('b',{},(it.kind==='enviado'?'−':'+')+number(it.value/100000000)))));
       if(!rows.length)activity.replaceChildren(h('small',{},'Sem movimentações'));
     }
-    walletContent.replaceChildren(h('div',{class:'wallet-summary'},total,sub),buildSecurity(walletCleanup),h('details',{class:'wallet-history'},h('summary',{},'Movimentações'),activity));paintWallet();walletCleanup.add(chain.onChange(paintWallet));
+    walletContent.replaceChildren(h('div',{class:'wallet-summary'},total,sub),receiveAddressCard(ctx, walletCleanup),buildSecurity(walletCleanup),h('details',{class:'wallet-history'},h('summary',{},'Movimentações'),activity));paintWallet();walletCleanup.add(chain.onChange(paintWallet));
   }
   commands.addEventListener('toggle',()=>{if(commands.open)closeWallet();else localBlocks.open=false;});
   async function toggleMining(){

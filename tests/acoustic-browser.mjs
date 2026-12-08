@@ -91,6 +91,7 @@ try{
  for(const d of [a,b]){
    await d.p.goto(url+(quick?(quickLate?'/?codec=fsk&flow=direct':'/'):directFull?'/?lab=transport&codec=ofdm-full&flow=direct':direct?'/?lab=transport&codec=fsk&flow=direct':full?'/?lab=transport&codec=ofdm-full':ofdm?'/?lab=transport&codec=ofdm':'/?lab=transport&codec=fsk'));
    if (d === a) {
+     await d.p.getByRole('button',{name:'acender',exact:true}).click();
      await d.p.getByText('digite sua senha',{exact:true}).waitFor();
      for(const digit of '123456')await d.p.getByRole('button',{name:digit,exact:true}).click();
    } else {

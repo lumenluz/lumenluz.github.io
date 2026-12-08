@@ -468,6 +468,69 @@ await test('falha de gravação não gera recibo pendente; mesmo pacote pode ser
   assert.equal((await receiver.chain.addTx(tx.bytes, options)).status, 'pendente');
 });
 
+await test('uma sessão assina só um pagamento por vez e preserva a marca após reexaminar a cadeia', async () => {
+  const sender = await device('wallet-signing');
+  const first = await device('first-recipient');
+  const second = await device('second-recipient');
+  await mine(sender, NET.coinbaseMaturity);
+  const [left, right] = await Promise.all([first.wallet.newAddress(), second.wallet.newAddress()]);
+  const [coin] = sender.wallet.coins(sender.chain).spendable;
+  const results = await Promise.allSettled([
+    sender.wallet.pay(sender.chain, left, 5 * COIN),
+    sender.wallet.pay(sender.chain, right, 5 * COIN),
+  ]);
+  assert.equal(results[0].status, 'fulfilled');
+  assert.equal(results[1].status, 'rejected');
+  assert.match(results[1].reason.message, /assinando|assinado/);
+  const { bytes, txidHex } = results[0].value;
+  assert.deepEqual(sender.wallet.sentTx(txidHex), bytes);
+  assert.equal(sender.wallet.state.sent.length, 1);
+  await sender.wallet.rescan(sender.chain, NET.coinbaseMaturity);
+  assert.equal(sender.wallet.state.keys[coin.addrHex].used, txidHex);
+  assert.equal((await sender.chain.addTx(bytes)).status, 'aceita');
+});
+
+await test('se a reserva não for gravada, o pagamento pode ser repetido sem registro de assinatura', async () => {
+  const sender = await device('wallet-write-failure');
+  const receiver = await device('wallet-write-failure-recipient');
+  const store = memoryKeyStore();
+  let rejectSave = false;
+  sender.wallet = new KeyWallet({ ...store, save(state) {
+    if (rejectSave) throw new Error('Falha de gravação simulada');
+    store.save(state);
+  } });
+  await sender.wallet.createNew();
+  await mine(sender, NET.coinbaseMaturity);
+  const [coin] = sender.wallet.coins(sender.chain).spendable;
+  const address = await receiver.wallet.newAddress();
+  rejectSave = true;
+  await assert.rejects(sender.wallet.pay(sender.chain, address, coin.value), /Falha de gravação/);
+  assert.equal(sender.wallet.state.keys[coin.addrHex].used, null);
+  assert.equal(store.load().keys[coin.addrHex].used, null);
+  assert.equal(sender.wallet.state.sent.length, 0);
+  rejectSave = false;
+  const { bytes, txidHex } = await sender.wallet.pay(sender.chain, address, coin.value);
+  assert.equal(store.load().keys[coin.addrHex].used, txidHex);
+  assert.deepEqual(sender.wallet.sentTx(txidHex), bytes);
+});
+
+await test('encerrar a sessão durante um pagamento impede a assinatura e abre caminho para nova autorização', async () => {
+  const sender = await device('wallet-session-ends');
+  const receiver = await device('wallet-session-ends-recipient');
+  await mine(sender, NET.coinbaseMaturity);
+  await sender.wallet.setPin('596327');
+  const address = await receiver.wallet.newAddress();
+  const [coin] = sender.wallet.coins(sender.chain).spendable;
+  const result = sender.wallet.pay(sender.chain, address, coin.value);
+  sender.wallet.closeSession();
+  await assert.rejects(result, /sessão da carteira/);
+  assert.equal(sender.wallet.state.keys[coin.addrHex].used, null);
+  assert.equal(sender.wallet.state.sent.length, 0);
+  await sender.wallet.unlock('596327');
+  const { bytes } = await sender.wallet.pay(sender.chain, address, coin.value);
+  assert.equal((await sender.chain.addTx(bytes)).status, 'aceita');
+});
+
 await test('estação de rádio verifica a ponta em lotes e recupera pagamento pendente', async () => {
   const sender = await device('radio-sender'), receiver = await device('radio-receiver', 7);
   await mine(sender, 23);

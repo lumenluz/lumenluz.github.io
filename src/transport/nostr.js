@@ -15,6 +15,7 @@
 
 import { toHex, fromHex, toBase64, fromBase64, textEncoder, randomBytes, bytesEqual } from '../core/bytes.js';
 import { sha256 } from '../core/hash.js';
+import { decodeTx, txidOf } from '../core/tx.js';
 import { freshTipMatches, INTERNET_EVIDENCE_MS } from './sync-evidence.js';
 
 export const RELAYS = ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net'];
@@ -38,12 +39,13 @@ export async function makeEvent(sk, kind, tags, content, createdAt = Math.floor(
 }
 
 export class NostrSync {
-  constructor(chain, { relays = RELAYS, WebSocketImpl = globalThis.WebSocket, store = null, onStatus = null, backlog = 200, gapMs = 600, repairMs = 60_000, okTimeoutMs = 20_000 } = {}) {
+  constructor(chain, { relays = RELAYS, WebSocketImpl = globalThis.WebSocket, store = null, onStatus = null, retainFor = null, backlog = 200, gapMs = 600, repairMs = 60_000, okTimeoutMs = 20_000 } = {}) {
     this.chain = chain;
     this.relays = relays;
     this.WS = WebSocketImpl;
     this.store = store; // { get(key), set(key, value) } — localStorage no app
     this.onStatus = onStatus;
+    this.retainFor = retainFor;
     this.backlogSize = backlog;
     this.gapMs = gapMs;
     this.repairMs = repairMs;
@@ -61,8 +63,11 @@ export class NostrSync {
     this.epoch = 0;
     if (!saved) store?.set('lumen.nostr.sk', toHex(this.sk));
     // Só conta como publicado o que algum relay confirmou com OK (v0.2.2).
-    const pub = store?.get(`lumen.nostr.ok.${chain.net.id}`);
-    this.published = new Set(pub ? JSON.parse(pub) : []);
+    this.published = new Set();
+    try {
+      const ids = JSON.parse(store?.get(`lumen.nostr.ok.${chain.net.id}`) ?? 'null');
+      if (Array.isArray(ids)) this.published = new Set(ids.filter(id => /^[a-f0-9]{64}$/.test(id)));
+    } catch { /* recibos locais ilegíveis serão reconstruídos pelo relay */ }
     this._off = chain.onChange((ev) => this._onChain(ev));
   }
 
@@ -121,6 +126,8 @@ export class NostrSync {
     this.running = false;
     this.synced = false;
     this.epoch++;
+    this.queue.unshift(...Array.from(this.inflight.values(), pending => pending.q));
+    this.inflight.clear();
     clearInterval(this.timer);
     if (this._wake) {
       document.removeEventListener('visibilitychange', this._wake);
@@ -215,13 +222,25 @@ export class NostrSync {
     if (!Array.isArray(ev.tags) || !ev.tags.some((t) => t?.[0] === 't' && t[1] === this.tag)) return;
     const x = ev.tags.find((t) => t?.[0] === 'x')?.[1];
     if (!x) return;
-    if (this.known.has(x) || this.chain.entries.has(x) || this.chain.mempool.has(x)) {
+    if (this.known.has(x) || (ev.kind === KIND_BLOCK && this.chain.entries.has(x))) {
       this.known.add(x);
       if (ev.kind === KIND_BLOCK && x === this.chain.tipHex) await this._verifyTip(c, ev);
       return;
     }
     let bytes;
-    try { bytes = fromBase64(ev.content); } catch { return; }
+    let remember = false;
+    try {
+      if (typeof ev.content !== 'string' || ev.content.length > Math.ceil(this.chain.net.maxBlockBytes / 3) * 4) return;
+      bytes = fromBase64(ev.content);
+      if (ev.kind === KIND_TX) {
+        const { tx, off } = decodeTx(bytes);
+        if (off !== bytes.length || tx.coinbase || toHex(await txidOf(tx)) !== x || !this._isCurrent(c)) return;
+        remember = !!this.retainFor && tx.outputs.some(o => this.retainFor(toHex(o.addr)));
+      }
+    } catch { return; }
+    if (this.known.has(x)) return;
+    const existing = ev.kind === KIND_TX && this.chain.mempool.get(x);
+    if (existing && !bytesEqual(existing.bytes, bytes)) return;
     this.known.add(x);
     this.stats.received++;
     if (ev.kind === KIND_BLOCK) {
@@ -231,9 +250,10 @@ export class NostrSync {
       if (r.status === 'órfão') this._requestParent(bytes);
       if (r.hex === this.chain.tipHex && x === r.hex) await this._verifyTip(c, ev, bytes);
     } else {
-      const r = await this.chain.addTx(bytes);
+      const r = await this.chain.addTx(bytes, { remember }).catch(() => null);
+      if (!r || !['aceita', 'pendente', 'duplicada', 'confirmada'].includes(r.status)) this.known.delete(x);
       if (!this._isCurrent(c)) return;
-      if (r.status === 'aceita') this.stats.accepted++;
+      if (r?.status === 'aceita') this.stats.accepted++;
     }
     this._status();
   }
