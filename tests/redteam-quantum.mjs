@@ -43,9 +43,9 @@ async function mineBlock(chain, addr, { timeOverride = null, bitsOverride = null
   const target = compactToTarget(tpl.header.bits);
   const hdr = encodeHeader(tpl.header);
   for (let nonce = 0; nonce < 1_000_000; nonce++) {
-    hdr[72] = nonce & 255; hdr[73] = (nonce >> 8) & 255; hdr[74] = (nonce >> 16) & 255; hdr[75] = (nonce >> 24) & 255;
+    hdr[73] = nonce & 255; hdr[74] = (nonce >> 8) & 255; hdr[75] = (nonce >> 16) & 255; hdr[76] = (nonce >> 24) & 255;
     const h = await headerHash(hdr);
-    if (hashMeetsTarget(h, target)) return encodeBlock({ ...tpl.header, nonce: hdr.slice(72, 80) }, txs);
+    if (hashMeetsTarget(h, target)) return encodeBlock({ ...tpl.header, nonce: hdr.slice(73, 81) }, txs);
   }
   throw new Error('Não encontrou nonce');
 }
@@ -102,18 +102,20 @@ console.log('\n[2/6] Ataque Multi-dispositivo Offline (Gasto Duplo + Guarda W-OT
   const victimA = new KeyWallet(memoryKeyStore()); await victimA.createNew();
   const victimB = new KeyWallet(memoryKeyStore()); await victimB.createNew();
 
-  // Minera 3 blocos para o atacante ter saldo maduro
-  for (let i = 0; i < 3; i++) {
-    now += 60;
-    const b = await mineBlock(chain, await attacker1.minerAddress());
-    assert.equal((await chain.addBlock(b)).status, 'aceito');
-  }
+  // Bloco 1 para o atacante (1 único UTXO de 50 LMN); bloco 2 para outro minerador (amadurece o bloco 1)
+  const otherMiner = new KeyWallet(memoryKeyStore()); await otherMiner.createNew();
+  now += 60;
+  assert.equal((await chain.addBlock(await mineBlock(chain, await attacker1.minerAddress()))).status, 'aceito');
+  now += 60;
+  assert.equal((await chain.addBlock(await mineBlock(chain, await otherMiner.minerAddress()))).status, 'aceito');
 
-  // Clona a mesma carteira para um 2º celular offline (modo avião)
+  // Clona a mesma carteira para 2º e 3º celulares offline (modo avião)
   const attacker2 = new KeyWallet(memoryKeyStore());
   await attacker2.restore(phrase, chain);
+  const attacker3 = new KeyWallet(memoryKeyStore());
+  await attacker3.restore(phrase, chain);
 
-  // Ambos assinam offline gastando o MESMO saldo para duas vítimas diferentes
+  // Aparelhos 1 e 2 assinam offline gastando o MESMO UTXO para duas vítimas diferentes
   const txA = await attacker1.pay(chain, await victimA.newAddress(), 10 * COIN, 10_000);
   const txB = await attacker2.pay(chain, await victimB.newAddress(), 10 * COIN, 10_000);
 
@@ -122,11 +124,11 @@ console.log('\n[2/6] Ataque Multi-dispositivo Offline (Gasto Duplo + Guarda W-OT
   assert.equal(rA.status, 'aceita', 'Primeiro pagamento deve entrar na mempool');
   assert.equal(rB.status, 'conflito', 'Segundo pagamento (gasto duplo) DEVE ser rejeitado como conflito');
 
-  // Testa a guarda _syncUsedFromChain: o 2º aparelho após sincronizar não pode mais reutilizar a chave
-  attacker2._syncUsedFromChain(chain);
+  // Testa a guarda _syncUsedFromChain no 3º aparelho após sincronizar: a chave já gasta é marcada e bloqueada
+  attacker3._syncUsedFromChain(chain);
   let blockedReuse = false;
   try {
-    await attacker2.pay(chain, await victimB.newAddress(), 5 * COIN, 10_000);
+    await attacker3.pay(chain, await victimB.newAddress(), 5 * COIN, 10_000);
   } catch {
     blockedReuse = true;
   }
@@ -170,10 +172,10 @@ console.log('\n[3/6] Ataque de Inflação, Overflow e Valores Maliciosos');
   const target = compactToTarget(tpl.header.bits);
   const hdr = encodeHeader(tpl.header);
   for (let nonce = 0; nonce < 1_000_000; nonce++) {
-    hdr[72] = nonce & 255; hdr[73] = (nonce >> 8) & 255; hdr[74] = (nonce >> 16) & 255; hdr[75] = (nonce >> 24) & 255;
+    hdr[73] = nonce & 255; hdr[74] = (nonce >> 8) & 255; hdr[75] = (nonce >> 16) & 255; hdr[76] = (nonce >> 24) & 255;
     if (hashMeetsTarget(await headerHash(hdr), target)) break;
   }
-  const badBlock = encodeBlock({ ...tpl.header, nonce: hdr.slice(72, 80) }, [badCbBytes]);
+  const badBlock = encodeBlock({ ...tpl.header, nonce: hdr.slice(73, 81) }, [badCbBytes]);
   const res = await chain.addBlock(badBlock);
 
   record(
