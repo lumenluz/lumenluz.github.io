@@ -639,10 +639,11 @@ export function sendTab(ctx, refresh, cleanup) {
       if(ended||closed||arrived||starting||tx.isPlaying())return;
       if(tx.mode()!=='som'){failure('Escolha Som em Outros meios para reenviar.');return;}
       if(session&&tx.duration()>45){
-        // Mantém no canal de som (fragmentado) sem misturar QR enquanto o receptor escuta áudio.
+        // Mantém a conversa completa por som até o fim (sem travar na tela de escolha nem trocar para QR).
         tx.useFragments();
+      } else if(!extended&&tx.duration()>45){
+        endMedia();stage.show('choice','Pagamento com blocos adicionais','Áudio estimado: '+fmtDuration(tx.duration())+'. Use QR para agilizar ou autorize o áudio longo.',tx.el);retry.hidden=true;long.hidden=false;qr.hidden=false;view.hidden=false;return;
       }
-      if(!extended&&tx.duration()>45){endMedia();stage.show('choice','Pagamento com blocos adicionais','Áudio estimado: '+fmtDuration(tx.duration())+'. Use QR para agilizar ou autorize o áudio longo.',tx.el);retry.hidden=true;long.hidden=false;qr.hidden=false;view.hidden=false;return;}
       allowLong=extended;starting=true;clearTimeout(absoluteTimer);native.hidden=true;retry.hidden=true;long.hidden=true;qr.hidden=true;view.hidden=true;
       try{await pairReady;if(ended||closed)return;const listening=await ackRx.startListening();if(ended||closed)return;
         if(!listening){failure('Ative o microfone para receber o retorno.');return;}
