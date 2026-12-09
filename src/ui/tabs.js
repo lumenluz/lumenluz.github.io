@@ -590,7 +590,7 @@ export function sendTab(ctx, refresh, cleanup) {
     const qr=h('button',{class:'link',onclick:()=>{endMedia();tx.selectQR();stage.show('manual','Mostre o QR','O outro aparelho deve escolher Receber por QR.',tx.el);long.hidden=true;retry.hidden=true;}},'Enviar por QR');
     const long=h('button',{class:'link',hidden:true,onclick:()=>void start(true)},'Enviar por som (mais lento)');
     const view=h('button',{class:'link',onclick:()=>record(arrived?'signal':'unknown')},'Ver registro');
-    const failure=(why)=>{if(ended||closed)return;endMedia();stage.show('retry','Entrega não confirmada',session?'':why,tx.el);retry.hidden=false;qr.hidden=false;view.hidden=false;native.hidden=!fast||!!session;long.hidden=!!session||tx.duration()<=45;};
+    const failure=(why)=>{if(ended||closed)return;endMedia();stage.show('retry','Entrega não confirmada',session?'Toque abaixo para reenviar por som.':why,tx.el);retry.hidden=false;qr.hidden=!!session;view.hidden=false;native.hidden=!fast||!!session;long.hidden=!!session||tx.duration()<=45;};
     const wait = () => {
       if (ended || closed || arrived) return;
       stage.show('listen', 'Aguardando resposta', amount, ackRx.el);
@@ -639,8 +639,8 @@ export function sendTab(ctx, refresh, cleanup) {
       if(ended||closed||arrived||starting||tx.isPlaying())return;
       if(tx.mode()!=='som'){failure('Escolha Som em Outros meios para reenviar.');return;}
       if(session&&tx.duration()>45){
-        endMedia();tx.selectQR();stage.show('manual','Entregue por QR','',tx.el);
-        retry.hidden=true;qr.hidden=true;view.hidden=false;return;
+        // Mantém no canal de som (fragmentado) sem misturar QR enquanto o receptor escuta áudio.
+        tx.useFragments();
       }
       if(!extended&&tx.duration()>45){endMedia();stage.show('choice','Pagamento com blocos adicionais','Áudio estimado: '+fmtDuration(tx.duration())+'. Use QR para agilizar ou autorize o áudio longo.',tx.el);retry.hidden=true;long.hidden=false;qr.hidden=false;view.hidden=false;return;}
       allowLong=extended;starting=true;clearTimeout(absoluteTimer);native.hidden=true;retry.hidden=true;long.hidden=true;qr.hidden=true;view.hidden=true;
@@ -653,7 +653,7 @@ export function sendTab(ctx, refresh, cleanup) {
     stage.mount(tx.el,ackRx.el);stage.extra.append(qr,retry,view);
     if(!quickAudio())stage.extra.append(long,native);
     if(!session&&!proof.complete)stage.extra.append(h('p',{class:'conversation-warning'},'O destino pode precisar de mais blocos no Scan.'));
-    stage.show('manual','Entregar pagamento',amount,tx.el);if(automatic)void start();else{long.hidden=tx.mode()!=='som';}
+    if(automatic){qr.hidden=true;view.hidden=true;stage.show('send','Preparando envio',amount,tx.el);void start();}else{stage.show('manual','Entregar pagamento',amount,tx.el);long.hidden=tx.mode()!=='som';}
     cleanup.add(()=>{ended=true;endMedia();tx.destroy();ackRx.destroy();});
   };
 
