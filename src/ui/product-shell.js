@@ -1,6 +1,7 @@
 import {h,svgIcon,downloadBlob} from './dom.js';
 import {diagnosticSnapshot,clearDiagnostic} from '../transport/diagnostics.js';
 import {materialIcon} from './material-icon.js';
+import {chime} from './visual.js';
 import {fmtLMN} from '../core/params.js';
 import {NEBULA} from './universe-art.js';
 import {CORE_ART} from './core-art.js';
@@ -62,6 +63,10 @@ export function transactionRecordTab(ctx,refresh,cleanup){
   const root=h('section',{class:'screen transaction-record'});
   if(!r){root.append(h('p',{},'Nenhuma transferência selecionada.'));return root;}
   root.dataset.txid=r.txid;root.dataset.kind=r.kind;
+  if (r.receipt !== 'history') {
+    root.classList.add('record-fresh');
+    chime(r.kind === 'enviado' ? 'enviado' : 'recebido');
+  }
   const heading = h('h2', {'aria-live':'polite'});
   const mark = h('div', {class:'record-mark', 'aria-hidden':'true'});
   const amount = h('strong', {class:'record-value'});
