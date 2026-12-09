@@ -337,10 +337,14 @@ async function boot() {
       if (it.height == null) { pendingSeen.set(it.txid, it); }
       if (it.kind === 'recebido' && !seenRecv.has(it.txid)) {
         seenRecv.add(it.txid);
+        const openTx = () => {
+          ctx.transferRecord = { txid: it.txid, value: it.value, kind: it.kind, receipt: 'history' };
+          show('transacao');
+        };
         if (announce && it.height != null && !pendingSeen.has(it.txid)) {
-          celebrate({ kind: 'recebido', amount: fmtLMN(it.value, 4), title: 'recebido', sub: `tx ${it.txid.slice(0, 16)}`, proof: `bloco #${it.height.toLocaleString('pt-BR')}` });
+          celebrate({ kind: 'recebido', amount: fmtLMN(it.value, 4), title: 'Recebido', sub: `tx ${it.txid.slice(0, 16)}`, proof: `Confirmado no bloco #${it.height.toLocaleString('pt-BR')}`, onDetails: openTx });
         } else if (announce && it.height == null) {
-          celebrate({ kind: 'recebido', amount: fmtLMN(it.value, 4), title: 'chegando', sub: `tx ${it.txid.slice(0, 16)}`, proof: 'aguardando bloco' });
+          celebrate({ kind: 'recebido', amount: fmtLMN(it.value, 4), title: 'Pagamento chegando', sub: `tx ${it.txid.slice(0, 16)}`, proof: 'Aguardando confirmação em bloco', onDetails: openTx });
         }
       }
     }
@@ -348,7 +352,17 @@ async function boot() {
       const height = chain.txLoc.get(txid);
       if (height === undefined) continue;
       pendingSeen.delete(txid);
-      if (announce) celebrate({ kind: 'confirmado', amount: fmtLMN(it.value, 4), title: `${it.kind} · confirmado`, sub: `tx ${txid.slice(0, 16)}`, proof: `bloco #${height.toLocaleString('pt-BR')}` });
+      if (announce) celebrate({
+        kind: 'confirmado',
+        amount: fmtLMN(it.value, 4),
+        title: `${it.kind === 'enviado' ? 'Envio' : 'Recebimento'} confirmado`,
+        sub: `tx ${txid.slice(0, 16)}`,
+        proof: `Bloco #${height.toLocaleString('pt-BR')}`,
+        onDetails: () => {
+          ctx.transferRecord = { txid, value: it.value, kind: it.kind, receipt: 'history' };
+          show('transacao');
+        },
+      });
     }
     primed = true;
   };
