@@ -1029,3 +1029,18 @@ body.single-return .top .net{font-size:10px}
 .wallet-bond-item b { color: var(--amber2); font-family: var(--mono); font-weight: 500; }
 .wallet-bond-item small { color: var(--dim); font-size: 11px; text-align: right; }
 .wallet-bond-empty { color: var(--faint); font-size: 11px; }
+
+
+/* ================================================================= RÁDIO MINIMALISTA + BLE (ENTREGA 2) */
+.radio-hero { flex-direction: column; align-items: stretch; gap: 12px; padding: 18px; border-radius: 20px; background: linear-gradient(155deg, rgba(30, 33, 38, .92), rgba(13, 15, 19, .95)); border: 1px solid var(--line2); }
+.radio-hero-top { display: flex; align-items: center; gap: 14px; }
+.radio-hero-copy { display: grid; gap: 3px; }
+.radio-signal-label { font-size: 15px; font-weight: 500; color: var(--ink); }
+.radio-wave-canvas { width: 100%; height: 56px; display: block; border-radius: 12px; background: rgba(4, 6, 10, .55); }
+.radio-result { margin: 0; font: 12px/1.45 var(--mono); color: var(--cyan); text-align: center; }
+.radio-result:empty { display: none; }
+.radio-cards { display: grid; gap: 10px; }
+.radio-send-cta { width: 100%; padding: 12px 18px; font-size: 14px; }
+.radio-ble-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-radius: 16px; background: rgba(23, 26, 29, .82); border: 1px solid var(--line2); }
+.radio-ble-bar b { display: block; font-size: 13px; color: var(--ink); font-weight: 500; }
+.radio-ble-status { display: block; font-size: 11px; color: var(--dim); margin-top: 2px; }
