@@ -10,14 +10,16 @@
 import { crc32, u32be, readU32be, concatBytes, toBase64, fromBase64 } from '../core/bytes.js';
 
 export const CHUNK_BYTES = 110; // v0.4.3: medido numa webcam 720p de foco fixo — quadrados maiores (≈49 módulos)
+const MAX_CHUNK_BYTES = 240; // permite pacotes grandes (até ~61 KB) sem estourar 255 quadros
 
 export function packetToFrames(packet) {
-  const total = Math.ceil(packet.length / CHUNK_BYTES);
-  if (total > 255) throw new Error('Pacote grande demais para QR animado');
+  const chunkBytes = Math.ceil(packet.length / CHUNK_BYTES) <= 255 ? CHUNK_BYTES : Math.ceil(packet.length / 255);
+  if (chunkBytes > MAX_CHUNK_BYTES) throw new Error('Pacote grande demais para QR animado');
+  const total = Math.ceil(packet.length / chunkBytes);
   const crc = u32be(crc32(packet));
   const frames = [];
   for (let i = 0; i < total; i++) {
-    const chunk = packet.subarray(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES);
+    const chunk = packet.subarray(i * chunkBytes, (i + 1) * chunkBytes);
     frames.push('LQ:' + toBase64(concatBytes(Uint8Array.of(i, total), crc, chunk)));
   }
   return frames;
@@ -33,7 +35,7 @@ export class FrameAssembler {
     if (typeof text !== 'string' || !text.startsWith('LQ:')) return false;
     let raw;
     try { raw = fromBase64(text.slice(3)); } catch { return false; }
-    if (raw.length < 7 || raw.length > 6 + CHUNK_BYTES) return false;
+    if (raw.length < 7 || raw.length > 6 + MAX_CHUNK_BYTES) return false;
     const idx = raw[0], total = raw[1], crc = readU32be(raw, 2);
     if (idx >= total) return false;
     if (crc === this.done) return true; // já recebido: o carrossel continua girando, a tela não volta a contar
@@ -73,7 +75,7 @@ export function drawQR(canvas, text, size = 360) {
 export function animateQR(canvas, packet, { fps = 5, onFrame } = {}) {
   const frames = packetToFrames(packet);
   let i = 0;
-  const show = () => { drawQR(canvas, frames[i], Math.min(520, canvas.parentElement?.clientWidth || 360)); onFrame?.(i, frames.length); i = (i + 1) % frames.length; };
+  const show = () => { const w = canvas.parentElement?.clientWidth || 360; drawQR(canvas, frames[i], Math.max(260, Math.min(520, w))); onFrame?.(i, frames.length); i = (i + 1) % frames.length; };
   show();
   if (frames.length === 1) {
     addEventListener('resize', show);
