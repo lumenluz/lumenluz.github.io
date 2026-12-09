@@ -225,43 +225,107 @@ let noticeHost = null;
  * Aviso de sucesso: uma linha só, discreta, acima do menu. Sem desfoque, sem cobrir a tela,
  * sem animação de desenho. Aparece, fica 3,5 s e some. Clique fecha.
  */
-export function celebrate({ kind = 'recebido', amount = '', title, sub = '', proof = '', duration = 3500, sound = true } = {}) {
+export function celebrate({ kind = 'recebido', amount = '', title, sub = '', proof = '', duration = 8000, sound = true, onDetails = null } = {}) {
   const k = KIND[kind] || KIND.recebido;
   if (!noticeHost) { noticeHost = document.createElement('div'); noticeHost.className = 'notices'; document.body.append(noticeHost); }
   const el = document.createElement('div');
-  el.className = `notice n-${kind}`;
+  el.className = `notice notice-card n-${kind}`;
+  el.setAttribute('role', 'status');
+
+  const head = document.createElement('div');
+  head.className = 'notice-head';
   const dot = document.createElement('i');
   const label = document.createElement('small'); label.textContent = title || k.label;
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'notice-close';
+  closeBtn.setAttribute('aria-label', 'Fechar aviso');
+  closeBtn.textContent = '×';
+  head.append(dot, label, closeBtn);
+
+  const body = document.createElement('div');
+  body.className = 'notice-body';
   const val = document.createElement('b'); val.textContent = amount ? `${k.sign}${amount} LMN` : '';
   const det = document.createElement('span'); det.textContent = proof || sub;
   if (sub) el.title = sub;
-  el.append(dot, label, val, det);
+  body.append(val, det);
+
+  el.append(head, body);
+
+  let timer = null;
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    clearTimeout(timer);
+    el.classList.remove('show');
+    setTimeout(() => el.remove(), 260);
+  };
+
+  if (typeof onDetails === 'function') {
+    const actions = document.createElement('div');
+    actions.className = 'notice-actions';
+    const detailsBtn = document.createElement('button');
+    detailsBtn.type = 'button';
+    detailsBtn.className = 'notice-details-btn';
+    detailsBtn.textContent = 'Ver detalhes ›';
+    detailsBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      close();
+      onDetails();
+    });
+    actions.append(detailsBtn);
+    el.append(actions);
+  }
+
+  closeBtn.addEventListener('click', (e) => { e.stopPropagation(); close(); });
   noticeHost.replaceChildren(el); // nunca empilha: um aviso por vez
   requestAnimationFrame(() => el.classList.add('show'));
   if (sound && kind !== 'minerado') chime(kind);
-  const close = () => { el.classList.remove('show'); setTimeout(() => el.remove(), 250); };
-  el.addEventListener('click', close);
-  setTimeout(close, duration);
+  timer = setTimeout(close, duration);
   return close;
 }
 
-// Um único toque suave (Web Audio), volume baixo. Sem arquivos de áudio.
+// Som satisfatório de confirmação (Web Audio API, zero arquivos externos).
 let chimeCtx = null;
 export function chime(kind = 'recebido') {
   try {
     chimeCtx = chimeCtx || new (window.AudioContext || window.webkitAudioContext)();
     const ctx = chimeCtx;
     if (ctx.state === 'suspended') ctx.resume();
-    const f = { recebido: 880, confirmado: 1174.66, enviado: 659.25 }[kind] || 880;
-    const t0 = ctx.currentTime + 0.01;
-    const o = ctx.createOscillator(), o2 = ctx.createOscillator(), g = ctx.createGain();
-    o.type = 'sine'; o.frequency.value = f;
-    o2.type = 'sine'; o2.frequency.value = f * 2.01; // harmônico leve, timbre de cristal
-    const g2 = ctx.createGain(); g2.gain.value = 0.18;
-    g.gain.setValueAtTime(0, t0);
-    g.gain.linearRampToValueAtTime(0.045, t0 + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.0005, t0 + 0.9);
-    o.connect(g); o2.connect(g2); g2.connect(g); g.connect(ctx.destination);
-    o.start(t0); o2.start(t0); o.stop(t0 + 1); o2.stop(t0 + 1);
+    const now = ctx.currentTime + 0.015;
+    const notes = kind === 'enviado'
+      ? [{ f: 523.25, t: 0, d: 0.28, v: 0.07 }, { f: 783.99, t: 0.085, d: 0.42, v: 0.085 }]
+      : kind === 'confirmado'
+        ? [{ f: 880, t: 0, d: 0.32, v: 0.07 }, { f: 1318.51, t: 0.09, d: 0.55, v: 0.09 }]
+        : [
+            { f: 659.25, t: 0, d: 0.26, v: 0.075 },     // E5
+            { f: 830.61, t: 0.07, d: 0.30, v: 0.08 },   // G#5
+            { f: 987.77, t: 0.14, d: 0.38, v: 0.085 },  // B5
+            { f: 1318.51, t: 0.21, d: 0.65, v: 0.095 }, // E6 (brilho de moeda recebida)
+          ];
+    for (const n of notes) {
+      const t0 = now + n.t;
+      const osc = ctx.createOscillator();
+      const harm = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const hGain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(n.f, t0);
+      harm.type = 'triangle';
+      harm.frequency.setValueAtTime(n.f * 2, t0);
+      hGain.gain.setValueAtTime(0.14, t0);
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.linearRampToValueAtTime(n.v, t0 + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0004, t0 + n.d);
+      osc.connect(gain);
+      harm.connect(hGain);
+      hGain.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t0);
+      harm.start(t0);
+      osc.stop(t0 + n.d + 0.04);
+      harm.stop(t0 + n.d + 0.04);
+    }
   } catch { /* sem áudio: tudo bem */ }
 }
