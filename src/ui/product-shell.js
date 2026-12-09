@@ -5,7 +5,7 @@ import {chime} from './visual.js';
 import {fmtLMN} from '../core/params.js';
 import {NEBULA} from './universe-art.js';
 import {CORE_ART} from './core-art.js';
-import {confirmationLabel,describePaymentRecord} from './payment-record.js';
+import {confirmationLabel,describePaymentRecord,describeOfflineBond} from './payment-record.js';
 
 export function installProductArt(){
   document.documentElement.style.setProperty('--product-nebula','url("'+NEBULA+'")');
@@ -71,11 +71,12 @@ export function transactionRecordTab(ctx,refresh,cleanup){
   const mark = h('div', {class:'record-mark', 'aria-hidden':'true'});
   const amount = h('strong', {class:'record-value'});
   const confirmations = h('small', {class:'record-confirmations', hidden:true});
+  const bondBadge = h('div', {class:'record-bond-badge', hidden:true, role:'status'});
   const evidence = h('p');
   const ledger = h('p');
   const details = h('details', {class:'record-proof'}, h('summary',{}, 'Detalhes da transação'),
     h('div', {class:'transaction-record-state'}, evidence, ledger, h('code',{}, r.txid)));
-  root.append(mark, heading, amount, confirmations, details,
+  root.append(mark, heading, amount, confirmations, bondBadge, details,
     h('button',{class:'material-command confirmation-action','aria-label':'Voltar ao saldo',title:'Voltar ao saldo',onclick:()=>go('universo')},materialIcon('wallet',32)));
 
   const update = () => {
@@ -88,6 +89,12 @@ export function transactionRecordTab(ctx,refresh,cleanup){
     if (amount.textContent !== next.amount) amount.textContent = next.amount;
     confirmations.hidden = !next.confirmation;
     if (!confirmations.hidden && confirmations.textContent !== next.confirmation) confirmations.textContent = next.confirmation;
+    const bondInfo = describeOfflineBond(r, ctx.chain);
+    bondBadge.hidden = !bondInfo;
+    if (bondInfo) {
+      bondBadge.dataset.level = bondInfo.level;
+      if (bondBadge.textContent !== bondInfo.label) bondBadge.textContent = bondInfo.label;
+    }
     if (evidence.textContent !== next.evidence) evidence.textContent = next.evidence;
     if (ledger.textContent !== next.ledger) ledger.textContent = next.ledger;
   };
