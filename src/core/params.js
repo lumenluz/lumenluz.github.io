@@ -17,6 +17,7 @@ export const NETWORKS = {
     maxBlockBytes: 65_536,
     maxFutureSeconds: 2 * 3600,
     coinbaseMaturity: 10,        // blocos até a recompensa poder ser gasta
+    bondMinLockBlocks: 20,       // trava mínima da caução offline (rede principal: 144 = 24h)
     genesisTime: 1796428800,     // 05/12/2026 00:00 UTC
     genesisText: 'LUMEN teste-1 · 05/12/2026 · Fase 1 da Cadeia de Luz',
   },
