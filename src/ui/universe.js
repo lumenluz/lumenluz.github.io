@@ -94,9 +94,18 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
         bondBtn,
         bondStatus,
         bondList));
-    let previous='';
+    let historyTab='transferencias', historyPage=25, previous='';
+    const tabTransfers=h('button',{type:'button',class:'wallet-tab on',onclick:()=>{historyTab='transferencias';historyPage=25;previous='';paintWallet();}},'Transferências');
+    const tabMining=h('button',{type:'button',class:'wallet-tab',onclick:()=>{historyTab='mineracao';historyPage=25;previous='';paintWallet();}},'Mineração');
+    const historyTabs=h('div',{class:'wallet-history-tabs',role:'tablist'},tabTransfers,tabMining);
     function paintWallet(){
-      const b=wallet.balance(chain),rows=wallet.history(chain,12),sig=JSON.stringify([b.spendable,b.incoming,b.immature,b.bonded||0,chain.height,rows.map(x=>[x.txid,x.kind,x.height,x.value,x.confirmations])]);if(sig===previous)return;previous=sig;
+      const b=wallet.balance(chain),allRows=wallet.history(chain,Infinity,{includeUnverified:true});
+      const transferRows=allRows.filter(x=>x.kind!=='minerado');
+      const miningRows=allRows.filter(x=>x.kind==='minerado');
+      const filtered=historyTab==='transferencias'?transferRows:miningRows;
+      const visible=filtered.slice(0,historyPage);
+      const sig=JSON.stringify([b.spendable,b.incoming,b.immature,b.bonded||0,chain.height,historyTab,historyPage,transferRows.length,miningRows.length,visible.map(x=>[x.txid,x.kind,x.height,x.value,x.confirmations])]);
+      if(sig===previous)return;previous=sig;
       total.textContent=number(b.spendable/100000000)+' LMN';
       sub.textContent=[b.bonded?number(b.bonded/100000000)+' em caução':'',b.immature?number(b.immature/100000000)+' em maturação':'',b.incoming?number(b.incoming/100000000)+' pendentes':''].filter(Boolean).join(' · ');
       bondSummaryBadge.textContent=b.bonded?`${fmtLMN(b.bonded,4)} LMN ativa`:'inativa';
@@ -109,10 +118,18 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       }else{
         bondList.replaceChildren(h('small',{class:'wallet-bond-empty'},'Nenhuma caução travada no momento.'));
       }
-      activity.replaceChildren(...rows.map(it=>h('button',{class:'wallet-entry',onclick:()=>{if(it.kind==='minerado'){ctx.scanBlock=chain.entryAt(it.height)?.hex;onNavigate('cadeia');}else{const channel=wallet.state.sent.find(s=>s.txidHex===it.txid)?.channel;ctx.transferRecord={txid:it.txid,value:it.value,kind:it.kind,receipt:'history',channel};onNavigate('transacao');}}},materialIcon(it.kind==='minerado'?'mine':it.kind==='recebido'?'receive':'send',23),h('span',{},it.kind==='minerado'?'#'+number(it.height):confirmationLabel(chain,it.txid)),h('b',{},(it.kind==='enviado'?'−':'+')+number(it.value/100000000)))));
-      if(!rows.length)activity.replaceChildren(h('small',{},'Sem movimentações'));
+      tabTransfers.classList.toggle('on',historyTab==='transferencias');
+      tabMining.classList.toggle('on',historyTab==='mineracao');
+      tabTransfers.textContent=`Transferências (${number(transferRows.length)})`;
+      tabMining.textContent=`Mineração (${number(miningRows.length)})`;
+      const nodes=visible.map(it=>h('button',{class:'wallet-entry',onclick:()=>{if(it.kind==='minerado'){ctx.scanBlock=chain.entryAt(it.height)?.hex;onNavigate('cadeia');}else{const channel=wallet.state.sent.find(s=>s.txidHex===it.txid)?.channel;ctx.transferRecord={txid:it.txid,value:it.value,kind:it.kind,receipt:'history',channel};onNavigate('transacao');}}},materialIcon(it.kind==='minerado'?'mine':it.kind==='recebido'?'receive':'send',23),h('span',{},it.kind==='minerado'?'Bloco #'+number(it.height):confirmationLabel(chain,it.txid)),h('b',{},(it.kind==='enviado'?'−':'+')+number(it.value/100000000))));
+      if(filtered.length>visible.length){
+        nodes.push(h('button',{type:'button',class:'wallet-load-more',onclick:()=>{historyPage+=40;previous='';paintWallet();}},`Mostrar mais (${number(filtered.length-visible.length)} restantes)`));
+      }
+      if(!nodes.length)activity.replaceChildren(h('small',{class:'wallet-history-empty'},historyTab==='transferencias'?'Nenhuma transferência ainda':'Nenhum bloco minerado ainda'));
+      else activity.replaceChildren(...nodes);
     }
-    walletContent.replaceChildren(h('div',{class:'wallet-summary'},total,sub),receiveAddressCard(ctx, walletCleanup),bondPanel,buildSecurity(walletCleanup),h('details',{class:'wallet-history'},h('summary',{},'Movimentações'),activity));paintWallet();walletCleanup.add(chain.onChange(paintWallet));
+    walletContent.replaceChildren(h('div',{class:'wallet-summary'},total,sub),receiveAddressCard(ctx, walletCleanup),bondPanel,buildSecurity(walletCleanup),h('details',{class:'wallet-history'},h('summary',{},'Movimentações'),historyTabs,activity));paintWallet();walletCleanup.add(chain.onChange(paintWallet));
   }
   commands.addEventListener('toggle',()=>{if(commands.open)closeWallet();else localBlocks.open=false;});
   async function toggleMining(){
