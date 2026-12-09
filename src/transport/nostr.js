@@ -18,7 +18,7 @@ import { sha256 } from '../core/hash.js';
 import { decodeTx, txidOf } from '../core/tx.js';
 import { freshTipMatches, INTERNET_EVIDENCE_MS } from './sync-evidence.js';
 
-export const RELAYS = ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net', 'wss://relay.snort.social', 'wss://nostr.wine'];
+export const RELAYS = ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net'];
 export const KIND_BLOCK = 4747;
 export const KIND_TX = 4748;
 const PARENT_BATCH_SIZE = 32;
@@ -107,8 +107,8 @@ export class NostrSync {
     if (this.relays.includes(url)) return false;
     this.relays = [...this.relays, url];
     this._saveRelays();
-    if (this.running) this._connect(url);
-    this._emitStatus();
+    if (this.running) this._connect(url, 0);
+    this._status();
     return true;
   }
 
@@ -117,12 +117,8 @@ export class NostrSync {
     this.relays = this.relays.filter(u => u !== url);
     this._saveRelays();
     const c = this.conns.get(url);
-    if (c) {
-      clearTimeout(c.timer);
-      try { c.ws?.close(); } catch { /* ok */ }
-      this.conns.delete(url);
-    }
-    this._emitStatus();
+    if (c) this._disconnect(c);
+    this._status();
   }
 
   resetRelays() {
@@ -131,7 +127,7 @@ export class NostrSync {
     this.relays = [...RELAYS];
     this._saveRelays();
     if (wasRunning) this.start();
-    else this._emitStatus();
+    else this._status();
   }
 
   // ------------------------------------------------------------ conexão
