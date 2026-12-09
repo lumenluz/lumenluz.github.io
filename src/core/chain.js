@@ -13,7 +13,7 @@ import { NET, blockReward, powLimit } from './params.js';
 import { decodeTx, encodeTx, txidOf, verifyTxSigs, verifySlash, outKey } from './tx.js';
 import { MAX_STORED_PAYMENTS, MAX_STORED_PAYMENT_BYTES } from './store.js';
 import {
-  HEADER_BYTES, encodeHeader, decodeBlock, headerHash, merkleRoot, compactToTarget, targetToCompact,
+  HEADER_BYTES, BLOCK_VERSION, BLOCK_VERSION_ARGON2, encodeHeader, decodeBlock, headerHash, headerPowHash, merkleRoot, compactToTarget, targetToCompact,
   workOf, hashMeetsTarget, encodeBlock,
 } from './block.js';
 
@@ -193,7 +193,8 @@ export class Chain {
     }
     if (parent.status === 'invalid') return { status: 'inválido', hex, reason: 'descende de bloco inválido' };
 
-    const reason = await this._checkStateless(blk, hash, parent, trusted);
+    const powHash = blk.header.version === BLOCK_VERSION_ARGON2 ? await headerPowHash(bytes.subarray(0, HEADER_BYTES), this.net) : hash;
+    const reason = await this._checkStateless(blk, powHash, parent, trusted);
     if (reason) return { status: 'inválido', hex, reason };
 
     const txs = await this._decorate(blk.txs);
@@ -236,7 +237,8 @@ export class Chain {
 
   async _checkStateless(blk, hash, parent, trusted) {
     const h = blk.header;
-    if (h.version !== 1) return 'versão de bloco desconhecida';
+    const expectedVer = this.net.powAlgo === 'argon2id' ? BLOCK_VERSION_ARGON2 : BLOCK_VERSION;
+    if (h.version !== expectedVer) return 'versão de bloco incompatível com o algoritmo PoW desta rede';
     if (h.bits !== this.nextBits(parent)) return 'dificuldade diferente da exigida pelo ajuste LWMA';
     if (!hashMeetsTarget(hash, compactToTarget(h.bits))) return 'prova de trabalho insuficiente';
     if (h.time <= this.medianTimePast(parent)) return 'horário anterior à mediana dos últimos blocos';
@@ -579,6 +581,7 @@ export class Chain {
     const cbBytes = encodeTx(cb);
     const txids = [await txidOf(cb), ...picked.map((m) => m.txid)];
     const header = {
+      version: this.net.powAlgo === 'argon2id' ? BLOCK_VERSION_ARGON2 : BLOCK_VERSION,
       prev: tip.hash,
       merkle: await merkleRoot(txids),
       time: Math.max(this.clock(), this.medianTimePast(tip) + 1),
