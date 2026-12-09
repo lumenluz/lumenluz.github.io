@@ -1171,9 +1171,13 @@ body.single-return .top .net{font-size:10px}
   box-shadow: none;
   animation: none;
 }
-.conversation-flow.stage-is-busy .rx-mic .listen.live {
+.conversation-flow.stage-is-busy .rx-mic .listen.live,
+.conversation-flow.stage-is-busy .tx-sound .emit {
   opacity: 0;
   pointer-events: none;
+}
+.conversation-flow.stage-is-busy .channel-alternatives {
+  display: none;
 }
 
 /* Hierarquia limpa: durante o processamento, esconde atalhos secundários; no erro, destaca 1 única ação */
