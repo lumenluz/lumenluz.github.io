@@ -1,6 +1,6 @@
 import {diag,packetKind,errorKind,diagnosticSnapshot} from '../transport/diagnostics.js';
 import {packetArchive,ARCHIVE_MAX_BYTES} from '../transport/archive.js';
-import {fragmentPacket, FragmentReceiver, isFragmentFrame, isRepairFrame, decodeRepair, FRAGMENT_BYTES, MAX_TRANSFER_BYTES} from '../transport/fragments.js';
+import {fragmentPacket, FragmentReceiver, isFragmentFrame, isRepairFrame, decodeRepair, FRAGMENT_BYTES, OFDM_FRAGMENT_BYTES, MAX_TRANSFER_BYTES} from '../transport/fragments.js';
 import {materialIcon} from './material-icon.js';
 // LUMEN — transmissor e receptor (Som · Luz · Texto). Mínimo de palavras: o gesto explica.
 import { h, svgIcon, toast, copyText, downloadBlob, pickFile, fmtDuration } from './dom.js';
@@ -53,7 +53,8 @@ export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, g
   let player = null, qr = null, wave=null, epoch=0, playing=false, startSound=null, destroyed=false, transfer=null, repairRounds=0;
   let fast=fullTransport===true, useFragments=false;
   const segmented=()=>useFragments||soundPacket.length>(fast?fullFrameBytes:360)||(!fast&&estimateSeconds(soundPacket.length,profile)>SOUND_MAX_SECONDS);
-  const duration=()=>fast?(segmented()?Math.ceil(soundPacket.length/FRAGMENT_BYTES):1)*4:segmented()?Array.from({length:Math.ceil(soundPacket.length/FRAGMENT_BYTES)},(_,i)=>estimateSeconds(Math.min(FRAGMENT_BYTES,soundPacket.length-i*FRAGMENT_BYTES)+42,profile)+.25).reduce((a,b)=>a+b,0):estimateSeconds(soundPacket.length,profile)+.25;
+  const chunkSize=()=>fast?OFDM_FRAGMENT_BYTES:FRAGMENT_BYTES;
+  const duration=()=>fast?(segmented()?Math.ceil(soundPacket.length/chunkSize()):1)*4:segmented()?Array.from({length:Math.ceil(soundPacket.length/FRAGMENT_BYTES)},(_,i)=>estimateSeconds(Math.min(FRAGMENT_BYTES,soundPacket.length-i*FRAGMENT_BYTES)+42,profile)+.25).reduce((a,b)=>a+b,0):estimateSeconds(soundPacket.length,profile)+.25;
   const repair=async frame=>{if(destroyed||playing||!transfer||repairRounds>=maxRepairs)return false;const missing=decodeRepair(frame,transfer);if(!missing?.length)return false;repairRounds++;return startSound(missing);};
   const body = h('div', { class: 'tx-body' });
   const stopAll = () => { epoch++;playing=false;player?.stop();player=null;wave?.stop();qr?.stop();qr=null; };
@@ -63,7 +64,7 @@ export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, g
     const upd = () => {
       const sec=duration();
       const big=soundPacket.length>MAX_TRANSFER_BYTES;
-      info.textContent=big?'Limite de áudio · use QR ou texto':segmented()?`${Math.ceil(soundPacket.length/FRAGMENT_BYTES)} partes · até ${fmtDuration(sec)}`:fmtDuration(sec);
+      info.textContent=big?'Limite de áudio · use QR ou texto':segmented()?`${Math.ceil(soundPacket.length/chunkSize())} partes · até ${fmtDuration(sec)}`:fmtDuration(sec);
       info.classList.toggle('warn', big);
     };
     upd();
@@ -80,7 +81,7 @@ export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, g
         const ready=unlockSound();
         info.textContent='Preparando som…';
         if(!await ready){if(token===epoch)info.textContent='Som bloqueado · toque para ativar';return false;}if(token!==epoch)return false;
-        if((segmented()||indices)&&!transfer)transfer=await fragmentPacket(soundPacket);
+        if((segmented()||indices)&&!transfer)transfer=await fragmentPacket(soundPacket,{chunkBytes:chunkSize()});
         if(token!==epoch||destroyed)return false;
         const frames=transfer?(indices||transfer.frames.map((_,i)=>i)).map(i=>transfer.frames[i]):[soundPacket];
         ring.classList.add('live');ring.querySelector('.emit-core').replaceChildren(svgIcon('stop',22));
