@@ -233,24 +233,54 @@ export class KeyWallet {
     if (!master || this.master !== master || this.state !== state) throw new Error('A sessão da carteira mudou');
   }
 
+  _syncUsedFromChain(chain) {
+    if (!this.state?.keys || !chain?.allOutputs) return;
+    let changed = false;
+    const markSpentInputs = (tx) => {
+      if (!tx || tx.coinbase || tx.slash) return;
+      for (const inp of tx.inputs || []) {
+        const prev = chain.allOutputs.get(toHex(inp.prevTxid))?.[inp.prevIndex];
+        if (!prev?.addr) continue;
+        const addrHex = toHex(prev.addr);
+        const k = this.state.keys[addrHex];
+        if (k && !k.used) { k.used = true; changed = true; }
+      }
+    };
+    if (Array.isArray(chain.best)) {
+      for (const hex of chain.best) {
+        const entry = chain.entries?.get(hex);
+        if (!entry?.txs) continue;
+        for (const t of entry.txs) markSpentInputs(t.tx);
+      }
+    }
+    if (chain.mempool) {
+      for (const m of chain.mempool.values()) markSpentInputs(m.tx);
+    }
+    if (changed) this.save();
+  }
+
   async #signPayment(chain, toAddr, amount, fee, { eligibleKeys = null, channel = null }) {
     const { master, state } = this;
     if(!Number.isSafeInteger(amount)||amount<=0||!Number.isSafeInteger(fee)||fee<0||!Number.isSafeInteger(amount+fee))throw new Error('Valor ou taxa inválida');
     if (this.isMine(toHex(toAddr))) throw new Error('Esse endereço é da sua própria carteira');
+    // Proteção W-OTS+ multi-dispositivo: marca como usadas quaisquer chaves já gastas na cadeia ou mempool.
+    this._syncUsedFromChain(chain);
     const c = this.coins(chain);
     const candidates = channel === 'internet' ? c.spendable : [...c.spendable, ...c.incoming];
     const pool = candidates.filter(u=>!eligibleKeys||eligibleKeys.has(u.key)).sort((a, b) => b.value - a.value);
     const picked = [],pickedAddresses=new Set();
-    let total = 0;
+    const neededBig = BigInt(amount) + BigInt(fee);
+    let totalBig = 0n;
     for (const u of pool) {
-      if (total >= amount + fee) break;
+      if (totalBig >= neededBig) break;
       const key = this.state.keys[u.addrHex];
       if(key.used||pickedAddresses.has(u.addrHex))continue;
       pickedAddresses.add(u.addrHex); // one WOTS signature per key, including within one payment
-      picked.push(u); total += u.value;
+      picked.push(u); totalBig += BigInt(u.value);
       if (picked.length >= 50) break;
     }
-    if (total < amount + fee) throw new Error(`Saldo disponível insuficiente (${total} < ${amount + fee} fótons)`);
+    const total = Number(totalBig);
+    if (totalBig < neededBig) throw new Error(`Saldo disponível insuficiente (${total} < ${amount + fee} fótons)`);
     const outputs = [{ value: amount, addr: toAddr }];
     const change = total - amount - fee;
     if (change > 0) outputs.push({ value: change, addr: await this.newAddress('troco') });
