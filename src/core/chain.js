@@ -10,7 +10,7 @@
 
 import { toHex, fromHex, textEncoder, bytesEqual } from './bytes.js';
 import { NET, blockReward, powLimit } from './params.js';
-import { decodeTx, encodeTx, txidOf, verifyTxSigs, outKey } from './tx.js';
+import { decodeTx, encodeTx, txidOf, verifyTxSigs, verifySlash, outKey } from './tx.js';
 import { MAX_STORED_PAYMENTS, MAX_STORED_PAYMENT_BYTES } from './store.js';
 import {
   HEADER_BYTES, encodeHeader, decodeBlock, headerHash, merkleRoot, compactToTarget, targetToCompact,
@@ -250,7 +250,14 @@ export class Chain {
   async _checkSigs(txs) {
     const local = new Map();
     for (const t of txs) {
-      if (!t.tx.coinbase) {
+      if (t.tx.slash) {
+        const ph = toHex(t.tx.slash.bondTxid);
+        const outs = local.get(ph) || this.allOutputs.get(ph);
+        const bondOut = outs?.[t.tx.slash.bondIndex];
+        if (!bondOut?.bond) return `caução desconhecida (${ph.slice(0, 12)}…)`;
+        const err = await verifySlash(t.tx, bondOut.bond.guardAddr);
+        if (err) return err;
+      } else if (!t.tx.coinbase) {
         const addrs = [];
         for (const inp of t.tx.inputs) {
           const ph = toHex(inp.prevTxid);
@@ -273,21 +280,31 @@ export class Chain {
     let fees = 0;
     for (const t of entry.txs.slice(1)) {
       let sumIn = 0;
-      for (const inp of t.tx.inputs) {
-        const k = outKey(toHex(inp.prevTxid), inp.prevIndex);
+      if (t.tx.slash) {
+        const k = outKey(toHex(t.tx.slash.bondTxid), t.tx.slash.bondIndex);
         const u = get(k);
-        if (!u) return { err: `gasta saída inexistente ou já gasta (${k.slice(0, 14)}…)` };
-        if (u.coinbase && entry.height - u.height < this.net.coinbaseMaturity) return { err: 'gasta recompensa antes do amadurecimento' };
+        if (!u || !u.bond) return { err: `caução inexistente ou já confiscada (${k.slice(0, 14)}…)` };
         removed.add(k);
         added.delete(k);
-        sumIn += u.value;
-        if(!Number.isSafeInteger(sumIn)||sumIn>this.net.maxSupply)return {err:'soma de entradas fora do limite'};
+        sumIn = u.value;
+      } else {
+        for (const inp of t.tx.inputs) {
+          const k = outKey(toHex(inp.prevTxid), inp.prevIndex);
+          const u = get(k);
+          if (!u) return { err: `gasta saída inexistente ou já gasta (${k.slice(0, 14)}…)` };
+          if (u.coinbase && entry.height - u.height < this.net.coinbaseMaturity) return { err: 'gasta recompensa antes do amadurecimento' };
+          if (u.bond && entry.height < u.bond.unlockHeight) return { err: `caução ainda travada até o bloco #${u.bond.unlockHeight}` };
+          removed.add(k);
+          added.delete(k);
+          sumIn += u.value;
+          if(!Number.isSafeInteger(sumIn)||sumIn>this.net.maxSupply)return {err:'soma de entradas fora do limite'};
+        }
       }
       const sumOut = t.tx.outputs.reduce((s, o) => s + o.value, 0);
       if(!Number.isSafeInteger(sumOut)||sumOut>this.net.maxSupply)return {err:'soma de saídas fora do limite'};
       if (sumOut > sumIn) return { err: 'transação cria valor do nada' };
       fees += sumIn - sumOut;
-      t.tx.outputs.forEach((o, i) => added.set(outKey(t.txidHex, i), { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: entry.height, coinbase: false }));
+      t.tx.outputs.forEach((o, i) => added.set(outKey(t.txidHex, i), { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: entry.height, coinbase: false, bond: o.bond || null }));
     }
     const cb = entry.txs[0];
     const cbOut = cb.tx.outputs.reduce((s, o) => s + o.value, 0);
@@ -392,7 +409,8 @@ export class Chain {
       seen.add(h);
       const m = this.mempool.get(h);
       if (!m) return;
-      for (const inp of m.tx.inputs) visit(toHex(inp.prevTxid));
+      if (m.tx.slash) visit(toHex(m.tx.slash.bondTxid));
+      else for (const inp of m.tx.inputs) visit(toHex(inp.prevTxid));
       out.push(m.bytes);
     };
     visit(txidHex);
@@ -401,7 +419,10 @@ export class Chain {
 
   _mempoolSpent() {
     const spent = new Map();
-    for (const m of this.mempool.values()) for (const inp of m.tx.inputs) spent.set(outKey(toHex(inp.prevTxid), inp.prevIndex), m.txidHex);
+    for (const m of this.mempool.values()) {
+      if (m.tx.slash) spent.set(outKey(toHex(m.tx.slash.bondTxid), m.tx.slash.bondIndex), m.txidHex);
+      else for (const inp of m.tx.inputs) spent.set(outKey(toHex(inp.prevTxid), inp.prevIndex), m.txidHex);
+    }
     return spent;
   }
 
@@ -411,7 +432,7 @@ export class Chain {
     if (u) return u;
     const [txh, idx] = k.split(':');
     const m = this.mempool.get(txh);
-    if (m && m.tx.outputs[+idx]) { const o = m.tx.outputs[+idx]; return { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: Infinity, coinbase: false, unconfirmed: true }; }
+    if (m && m.tx.outputs[+idx]) { const o = m.tx.outputs[+idx]; return { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: Infinity, coinbase: false, unconfirmed: true, bond: o.bond || null }; }
     return null;
   }
 
@@ -474,28 +495,48 @@ export class Chain {
       return { status: 'duplicada', txidHex };
     }
     const spent = this._mempoolSpent();
-    const ownInputs=new Set();
-    for(const inp of tx.inputs){const k=outKey(toHex(inp.prevTxid),inp.prevIndex);if(ownInputs.has(k))return {status:'inválida',txidHex,reason:'entrada repetida'};ownInputs.add(k);}
-    const addrs = [];
     const mayWait = remember || this.savedPayments.has(txidHex);
     let sumIn = 0, waiting = false;
-    for (const inp of tx.inputs) {
-      const k = outKey(toHex(inp.prevTxid), inp.prevIndex);
-      if (spent.has(k)) return { status: 'conflito', txidHex, reason: 'gasta uma saída que outra transação pendente já gastou (tentativa de gasto duplo)' };
+    const addrs = [];
+    let slashGuardAddr = null;
+    if (tx.slash) {
+      const k = outKey(toHex(tx.slash.bondTxid), tx.slash.bondIndex);
+      if (spent.has(k)) return { status: 'conflito', txidHex, reason: 'caução já está sendo confiscada ou resgatada na mempool' };
       const u = this._findOutput(k);
       if (!u) {
-        const previous=toHex(inp.prevTxid);
-        if(this.txLoc.has(previous))return {status:'conflito',txidHex,reason:'saída já gasta ou inexistente na cadeia local'};
+        const previous = toHex(tx.slash.bondTxid);
+        if (this.txLoc.has(previous)) return { status: 'conflito', txidHex, reason: 'caução já gasta ou confiscada na cadeia local' };
         waiting = true;
-        continue;
+      } else if (!u.bond) {
+        return { status: 'inválida', txidHex, reason: 'saída referenciada pelo SLASH não é uma caução' };
+      } else {
+        sumIn = u.value;
+        slashGuardAddr = u.bond.guardAddr;
       }
-      if (u.coinbase && this.height + 1 - u.height < this.net.coinbaseMaturity) {
-        if (!mayWait) return { status: 'inválida', txidHex, reason: 'recompensa ainda não amadureceu' };
-        waiting = true;
+    } else {
+      const ownInputs=new Set();
+      for(const inp of tx.inputs){const k=outKey(toHex(inp.prevTxid),inp.prevIndex);if(ownInputs.has(k))return {status:'inválida',txidHex,reason:'entrada repetida'};ownInputs.add(k);}
+      for (const inp of tx.inputs) {
+        const k = outKey(toHex(inp.prevTxid), inp.prevIndex);
+        if (spent.has(k)) return { status: 'conflito', txidHex, reason: 'gasta uma saída que outra transação pendente já gastou (tentativa de gasto duplo)' };
+        const u = this._findOutput(k);
+        if (!u) {
+          const previous=toHex(inp.prevTxid);
+          if(this.txLoc.has(previous))return {status:'conflito',txidHex,reason:'saída já gasta ou inexistente na cadeia local'};
+          waiting = true;
+          continue;
+        }
+        if (u.coinbase && this.height + 1 - u.height < this.net.coinbaseMaturity) {
+          if (!mayWait) return { status: 'inválida', txidHex, reason: 'recompensa ainda não amadureceu' };
+          waiting = true;
+        }
+        if (u.bond && this.height + 1 < u.bond.unlockHeight) {
+          return { status: 'inválida', txidHex, reason: `caução ainda travada até o bloco #${u.bond.unlockHeight}` };
+        }
+        addrs.push(u.addr);
+        sumIn += u.value;
+        if(!Number.isSafeInteger(sumIn)||sumIn>this.net.maxSupply)return {status:'inválida',txidHex,reason:'soma de entradas fora do limite'};
       }
-      addrs.push(u.addr);
-      sumIn += u.value;
-      if(!Number.isSafeInteger(sumIn)||sumIn>this.net.maxSupply)return {status:'inválida',txidHex,reason:'soma de entradas fora do limite'};
     }
     const sumOut = tx.outputs.reduce((s, o) => s + o.value, 0);
     if(!Number.isSafeInteger(sumOut)||sumOut>this.net.maxSupply)return {status:'inválida',txidHex,reason:'soma de saídas fora do limite'};
@@ -509,7 +550,9 @@ export class Chain {
       return { status: 'pendente', txidHex, stored, reason: 'Faltam dados para validar as moedas deste pagamento' };
     }
     if (sumOut > sumIn) return { status: 'inválida', txidHex, reason: 'gasta mais do que tem' };
-    const err = await this._verifyPaymentSignatures(bytes, signedBytes, tx, txid, addrs);
+    const err = tx.slash
+      ? await verifySlash(tx, slashGuardAddr)
+      : await this._verifyPaymentSignatures(bytes, signedBytes, tx, txid, addrs);
     if (err) return { status: 'inválida', txidHex, reason: err };
     if (mayWait) await this._savePayment(txidHex, bytes, true);
     this.pendingTx.delete(txidHex);
