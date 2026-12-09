@@ -1103,12 +1103,117 @@ body.single-return .top .net{font-size:10px}
 .wallet-history-empty { display: block; text-align: center; padding: 12px 6px; color: var(--faint); font-size: 11.5px; }
 
 
-/* ================================================================= UX ETAPA 3: INDICADOR DE ETAPA E PROCESSAMENTO */
-.stage-stepper { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
-.stage-step { padding: 4px 10px; border-radius: 999px; font: 500 10.5px var(--sans); letter-spacing: .04em; color: var(--faint); border: 1px solid var(--line); background: rgba(16, 19, 24, .55); transition: color .2s, border-color .2s, background .2s; }
-.stage-step.done { color: var(--ok); border-color: rgba(110, 242, 176, .28); }
-.stage-step.on { color: var(--amber2); border-color: rgba(215, 199, 168, .45); background: rgba(215, 199, 168, .12); }
-.stage-head { display: flex; align-items: center; justify-content: center; gap: 10px; }
-.stage-busy-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 12px var(--amber); flex: none; animation: stage-pulse 1.2s ease-in-out infinite; }
-.stage-busy-dot[hidden] { display: none; }
-@keyframes stage-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.78); } }
+/* ================================================================= UX CINEMATOGRÁFICA: FOCO ÚNICO + ONDAS PURAS */
+.conversation-flow {
+  min-height: calc(100svh - 128px);
+  align-content: center;
+  justify-items: center;
+  gap: 20px;
+  padding: clamp(16px, 4vh, 36px) 0 40px;
+  transition: opacity .3s var(--ease);
+}
+.conversation-flow[data-phase="internet"] {
+  min-height: 0;
+  align-content: start;
+  padding-top: clamp(12px, 3vh, 28px);
+}
+.stage-rail {
+  width: min(220px, 62vw);
+  height: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .09);
+  overflow: hidden;
+  position: relative;
+}
+.stage-rail[hidden] { display: none; }
+.stage-rail-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(215, 199, 168, .55), #ffe4b5, #7ef0ff);
+  box-shadow: 0 0 14px rgba(255, 217, 154, .75);
+  transition: width .65s var(--ease);
+}
+.conversation-flow.stage-is-busy .stage-rail-fill {
+  animation: rail-breathe 2.2s ease-in-out infinite;
+}
+.conversation-flow.stage-is-retry .stage-rail-fill {
+  background: linear-gradient(90deg, rgba(255, 93, 108, .55), #ff9aa3);
+  box-shadow: 0 0 14px rgba(255, 93, 108, .65);
+}
+@keyframes rail-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .48; } }
+
+.conversation-flow .conversation-title {
+  font: 300 clamp(26px, 6.8vw, 40px)/1.12 var(--sans);
+  letter-spacing: -.035em;
+  color: #f4f1ea;
+  text-align: center;
+  margin: 0;
+  transition: opacity .25s var(--ease);
+}
+.conversation-flow .conversation-note {
+  font: 400 13.5px/1.45 var(--sans);
+  color: rgba(216, 211, 200, .72);
+  text-align: center;
+  margin: -10px 0 0;
+  max-width: 34ch;
+}
+
+/* Ondas puras sem ícone em cima e sem moldura */
+.conversation-content > .link-pulse.pure-wave,
+.conversation-content .spectrum-wrap {
+  width: min(460px, 100%);
+  height: clamp(160px, 30vh, 250px);
+  border-radius: 0;
+  border: 0;
+  background: radial-gradient(ellipse at 50% 50%, rgba(215, 199, 168, .08), transparent 68%);
+  box-shadow: none;
+  animation: none;
+}
+.conversation-flow.stage-is-busy .rx-mic .listen.live {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Hierarquia limpa: durante o processamento, esconde atalhos secundários; no erro, destaca 1 única ação */
+.conversation-flow.stage-is-busy .conversation-extra .channel-shortcut {
+  opacity: .22;
+  transform: scale(.88);
+  transition: opacity .25s, transform .25s;
+}
+.conversation-flow.stage-is-busy .conversation-extra .channel-shortcut:hover {
+  opacity: .85;
+  transform: scale(1);
+}
+.conversation-flow.stage-is-retry .conversation-title { color: #ffd4d8; }
+.conversation-flow.stage-is-retry .conversation-extra {
+  gap: 14px;
+  margin-top: 8px;
+}
+.conversation-flow.stage-is-retry .conversation-extra .channel-shortcut[title="Tentar novamente"],
+.conversation-flow.stage-is-retry .conversation-extra .cta {
+  width: auto;
+  min-width: 210px;
+  height: 54px;
+  padding: 0 28px;
+  border-radius: 999px;
+  background: linear-gradient(150deg, #ead8b8, #c4ad82);
+  color: #161410;
+  box-shadow: 0 12px 34px rgba(215, 199, 168, .28);
+}
+.conversation-flow.stage-is-retry .conversation-extra .channel-shortcut[title="Tentar novamente"]::after {
+  content: 'Tentar novamente';
+  font: 600 14px var(--sans);
+  margin-left: 8px;
+}
+.conversation-flow.stage-is-retry .conversation-extra .channel-shortcut[title="Tentar novamente"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.conversation-flow.stage-is-retry .conversation-extra .channel-shortcut[title="Trocar meio de conexão"] {
+  opacity: .55;
+  width: 44px;
+  height: 44px;
+}
