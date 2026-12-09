@@ -123,17 +123,22 @@ export function leadingZeroBits(u8) {
   return n;
 }
 
-/** Inteiro sem sinal de 64 bits (até 2^53 com segurança) em big-endian. */
+const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
+
+/** Inteiro sem sinal de 64 bits em big-endian com aritmética exata em BigInt. */
 export function u64be(n) {
-  if (!Number.isSafeInteger(n) || n < 0) throw new Error('Valor u64 inválido');
-  const hi = Math.floor(n / 0x100000000), lo = n % 0x100000000;
+  const v = typeof n === 'bigint' ? n : (Number.isSafeInteger(n) ? BigInt(n) : -1n);
+  if (v < 0n || v > 0xffffffffffffffffn) throw new Error('Valor u64 inválido');
+  const hi = Number((v >> 32n) & 0xffffffffn), lo = Number(v & 0xffffffffn);
   return concatBytes(u32be(hi), u32be(lo));
 }
 
 export function readU64be(u8, off = 0) {
-  const v = readU32be(u8, off) * 0x100000000 + readU32be(u8, off + 4);
-  if (!Number.isSafeInteger(v)) throw new Error('Valor u64 grande demais');
-  return v;
+  const hi = BigInt(readU32be(u8, off));
+  const lo = BigInt(readU32be(u8, off + 4));
+  const v = (hi << 32n) | lo;
+  if (v > MAX_SAFE_BIG) throw new Error('Valor u64 grande demais');
+  return Number(v);
 }
 
 /** Bytes big-endian → BigInt. */
