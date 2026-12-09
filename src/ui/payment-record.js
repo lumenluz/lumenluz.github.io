@@ -46,3 +46,48 @@ export function describePaymentRecord(record, chain, published = false) {
     evidence: record.receipt === 'receipt-unanswered' ? `${evidence} · recibo sem retorno` : evidence,
     confirmation: acoustic && (validated || pending) ? `${confirmationLabel(chain, record.txid)} na cadeia local` : '' };
 }
+
+export function describeOfflineBond(record, chain) {
+  if (!record || record.kind !== 'recebido') return null;
+  if (chain.txLoc?.has(record.txid)) return null; // já confirmado em bloco
+  const isOffline = record.receipt !== 'internet' && record.channel !== 'internet';
+  if (!isOffline) return null;
+  const mem = chain.mempool?.get?.(record.txid);
+  const inputAddrs = new Set();
+  if (mem?.tx?.inputs && chain.allOutputs) {
+    for (const inp of mem.tx.inputs) {
+      const prevHex = Array.from(inp.prevTxid, b => b.toString(16).padStart(2, '0')).join('');
+      const prevOut = chain.allOutputs.get(prevHex)?.[inp.prevIndex];
+      if (prevOut?.addr) inputAddrs.add(Array.from(prevOut.addr, b => b.toString(16).padStart(2, '0')).join(''));
+    }
+  }
+  let covered = 0n;
+  let minUnlock = Infinity;
+  if (chain.utxo && inputAddrs.size) {
+    for (const u of chain.utxo.values()) {
+      if (!u?.bond || u.bond.unlockHeight <= chain.height) continue;
+      const guardHex = u.bond.guardAddr ? Array.from(u.bond.guardAddr, b => b.toString(16).padStart(2, '0')).join('') : '';
+      if (inputAddrs.has(u.addrHex) || (guardHex && inputAddrs.has(guardHex))) {
+        covered += BigInt(u.value);
+        if (u.bond.unlockHeight < minUnlock) minUnlock = u.bond.unlockHeight;
+      }
+    }
+  }
+  const needed = BigInt(Math.max(0, Math.trunc(Number(record.value) || 0)));
+  if (covered >= needed && needed > 0n) {
+    return {
+      level: 'protected',
+      label: `Protegido por caução offline · ${fmtLMN(covered, 4)} LMN travados até o bloco #${minUnlock.toLocaleString('pt-BR')}`,
+    };
+  }
+  if (covered > 0n) {
+    return {
+      level: 'partial',
+      label: `Caução parcial (${fmtLMN(covered, 4)} LMN) · aguarde 1 bloco para garantia total`,
+    };
+  }
+  return {
+    level: 'none',
+    label: 'Recebimento offline sem caução · risco de gasto duplo até sincronizar 1 bloco',
+  };
+}
