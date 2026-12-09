@@ -279,16 +279,17 @@ export class Chain {
   _apply(entry, utxo) {
     const added = new Map(), removed = new Set();
     const get = (k) => (removed.has(k) ? null : added.get(k) || utxo.get(k));
-    let fees = 0;
+    const maxSupBig = BigInt(this.net.maxSupply);
+    let feesBig = 0n;
     for (const t of entry.txs.slice(1)) {
-      let sumIn = 0;
+      let sumInBig = 0n;
       if (t.tx.slash) {
         const k = outKey(toHex(t.tx.slash.bondTxid), t.tx.slash.bondIndex);
         const u = get(k);
         if (!u || !u.bond) return { err: `caução inexistente ou já confiscada (${k.slice(0, 14)}…)` };
         removed.add(k);
         added.delete(k);
-        sumIn = u.value;
+        sumInBig = BigInt(u.value);
       } else {
         for (const inp of t.tx.inputs) {
           const k = outKey(toHex(inp.prevTxid), inp.prevIndex);
@@ -298,20 +299,30 @@ export class Chain {
           if (u.bond && entry.height < u.bond.unlockHeight) return { err: `caução ainda travada até o bloco #${u.bond.unlockHeight}` };
           removed.add(k);
           added.delete(k);
-          sumIn += u.value;
-          if(!Number.isSafeInteger(sumIn)||sumIn>this.net.maxSupply)return {err:'soma de entradas fora do limite'};
+          sumInBig += BigInt(u.value);
+          if (sumInBig > maxSupBig) return { err: 'soma de entradas fora do limite' };
         }
       }
-      const sumOut = t.tx.outputs.reduce((s, o) => s + o.value, 0);
-      if(!Number.isSafeInteger(sumOut)||sumOut>this.net.maxSupply)return {err:'soma de saídas fora do limite'};
-      if (sumOut > sumIn) return { err: 'transação cria valor do nada' };
-      fees += sumIn - sumOut;
+      let sumOutBig = 0n;
+      for (const o of t.tx.outputs) {
+        sumOutBig += BigInt(o.value);
+        if (sumOutBig > maxSupBig) return { err: 'soma de saídas fora do limite' };
+      }
+      if (sumOutBig > sumInBig) return { err: 'transação cria valor do nada' };
+      feesBig += sumInBig - sumOutBig;
+      if (feesBig > maxSupBig) return { err: 'soma de taxas fora do limite' };
       t.tx.outputs.forEach((o, i) => added.set(outKey(t.txidHex, i), { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: entry.height, coinbase: false, bond: o.bond || null }));
     }
     const cb = entry.txs[0];
-    const cbOut = cb.tx.outputs.reduce((s, o) => s + o.value, 0);
-    if (!Number.isSafeInteger(cbOut)||cbOut>this.net.maxSupply||cbOut > blockReward(entry.height, this.net) + fees) return { err: 'recompensa maior que a permitida' };
+    let cbOutBig = 0n;
+    for (const o of cb.tx.outputs) {
+      cbOutBig += BigInt(o.value);
+      if (cbOutBig > maxSupBig) return { err: 'recompensa maior que a permitida' };
+    }
+    if (cbOutBig > BigInt(blockReward(entry.height, this.net)) + feesBig) return { err: 'recompensa maior que a permitida' };
     cb.tx.outputs.forEach((o, i) => added.set(outKey(cb.txidHex, i), { value: o.value, addr: o.addr, addrHex: toHex(o.addr), height: entry.height, coinbase: true }));
+    const fees = Number(feesBig);
+    const cbOut = Number(cbOutBig);
     return {
       fees,
       minted: Math.max(0, cbOut - fees),
@@ -498,7 +509,8 @@ export class Chain {
     }
     const spent = this._mempoolSpent();
     const mayWait = remember || this.savedPayments.has(txidHex);
-    let sumIn = 0, waiting = false;
+    const maxSupBig = BigInt(this.net.maxSupply);
+    let sumInBig = 0n, waiting = false;
     const addrs = [];
     let slashGuardAddr = null;
     if (tx.slash) {
@@ -512,7 +524,7 @@ export class Chain {
       } else if (!u.bond) {
         return { status: 'inválida', txidHex, reason: 'saída referenciada pelo SLASH não é uma caução' };
       } else {
-        sumIn = u.value;
+        sumInBig = BigInt(u.value);
         slashGuardAddr = u.bond.guardAddr;
       }
     } else {
@@ -536,12 +548,15 @@ export class Chain {
           return { status: 'inválida', txidHex, reason: `caução ainda travada até o bloco #${u.bond.unlockHeight}` };
         }
         addrs.push(u.addr);
-        sumIn += u.value;
-        if(!Number.isSafeInteger(sumIn)||sumIn>this.net.maxSupply)return {status:'inválida',txidHex,reason:'soma de entradas fora do limite'};
+        sumInBig += BigInt(u.value);
+        if (sumInBig > maxSupBig) return { status: 'inválida', txidHex, reason: 'soma de entradas fora do limite' };
       }
     }
-    const sumOut = tx.outputs.reduce((s, o) => s + o.value, 0);
-    if(!Number.isSafeInteger(sumOut)||sumOut>this.net.maxSupply)return {status:'inválida',txidHex,reason:'soma de saídas fora do limite'};
+    let sumOutBig = 0n;
+    for (const o of tx.outputs) {
+      sumOutBig += BigInt(o.value);
+      if (sumOutBig > maxSupBig) return { status: 'inválida', txidHex, reason: 'soma de saídas fora do limite' };
+    }
     if (waiting) {
       if (!this.pendingTx.has(txidHex) && this.pendingTx.size >= MAX_STORED_PAYMENTS) {
         return { status: 'inválida', txidHex, reason: 'Fila de validação cheia' };
@@ -551,7 +566,8 @@ export class Chain {
       if (!quiet) this._emit({ type: 'tx', txidHex });
       return { status: 'pendente', txidHex, stored, reason: 'Faltam dados para validar as moedas deste pagamento' };
     }
-    if (sumOut > sumIn) return { status: 'inválida', txidHex, reason: 'gasta mais do que tem' };
+    if (sumOutBig > sumInBig) return { status: 'inválida', txidHex, reason: 'gasta mais do que tem' };
+    const sumIn = Number(sumInBig), sumOut = Number(sumOutBig);
     const err = tx.slash
       ? await verifySlash(tx, slashGuardAddr)
       : await this._verifyPaymentSignatures(bytes, signedBytes, tx, txid, addrs);
