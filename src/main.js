@@ -14,16 +14,17 @@ import { NostrSync } from './transport/nostr.js';
 import {networkOptIn} from './transport/net-preference.js';
 import { clearDiagnostic } from './transport/diagnostics.js';
 import { publicIssuance } from './ui/issuance.js';
+import { guideTab, guideView } from './ui/guide.js';
 
 // Only transfers and technical inspection leave the universe.
 const HOME_ALIASES=new Set(['luz','universo','minerar','cofre','conectar']);
 const fromHash=location.hash.slice(1);
-let current=['enviar','receber','radio','cadeia','confirmacoes'].includes(fromHash)?fromHash:'universo';
+let current=['enviar','receber','radio','cadeia','confirmacoes','guia'].includes(fromHash)?fromHash:'universo';
 let homeIntent=HOME_ALIASES.has(fromHash)?fromHash:'universo';
 const TABS=[
   {id:'luz',view:walletTab},
   {id:'universo',view:(ctx,refresh,cleanup)=>universeView(ctx,getMiner(ctx),show,cleanup,local=>activeTransfer?h('p',{class:'whisper'},'Encerre a transferência antes de alterar as chaves da carteira.'):vaultTab(ctx,refresh,local))},
-  {id:'enviar',view:sendTab},{id:'receber',view:receiveTab},{id:'radio',view:radioTab},{id:'transacao',view:transactionRecordTab},
+  {id:'enviar',view:sendTab},{id:'receber',view:receiveTab},{id:'radio',view:radioTab},{id:'transacao',view:transactionRecordTab},{id:'guia',view:guideTab},
   {id:'cadeia',view:(ctx,refresh,cleanup)=>{
     const scan=chainTab(ctx,refresh,cleanup);
     const history=h('details',{class:'scan-history',open:current==='confirmacoes'},h('summary',{},'Confirmações de transferências'),confirmationsTab(ctx,refresh,cleanup));
@@ -223,6 +224,12 @@ addEventListener('pageshow', (event) => { if (event.persisted) location.reload()
 
 async function boot() {
   clearDiagnostic();
+  if (fromHash === 'guia') {
+    document.body.classList.add('product-shell');
+    heightEl.classList.add('hidden');
+    main.replaceChildren(guideView({ publicMode: true }));
+    return;
+  }
   let chain;
   const publicScan = fromHash === 'scan';
   const wallet = publicScan ? null : new KeyWallet(localKeyStore());
