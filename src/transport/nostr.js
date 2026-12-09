@@ -18,7 +18,7 @@ import { sha256 } from '../core/hash.js';
 import { decodeTx, txidOf } from '../core/tx.js';
 import { freshTipMatches, INTERNET_EVIDENCE_MS } from './sync-evidence.js';
 
-export const RELAYS = ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net'];
+export const RELAYS = ['wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net', 'wss://relay.snort.social', 'wss://nostr.wine'];
 export const KIND_BLOCK = 4747;
 export const KIND_TX = 4748;
 const PARENT_BATCH_SIZE = 32;
@@ -45,7 +45,16 @@ export async function makeEvent(sk, kind, tags, content, createdAt = Math.floor(
 export class NostrSync {
   constructor(chain, { relays = RELAYS, WebSocketImpl = globalThis.WebSocket, store = null, onStatus = null, retainFor = null, backlog = 200, gapMs = 600, repairMs = 60_000, okTimeoutMs = 20_000 } = {}) {
     this.chain = chain;
-    this.relays = relays;
+    this.relays = [...relays];
+    if (relays === RELAYS && store) {
+      try {
+        const savedRelays = JSON.parse(store.get('lumen.nostr.relays') ?? 'null');
+        if (Array.isArray(savedRelays)) {
+          const valid = savedRelays.filter(u => typeof u === 'string' && /^wss:\/\/[^\s]+$/i.test(u));
+          if (valid.length) this.relays = [...new Set(valid)];
+        }
+      } catch { /* usa relays padrão */ }
+    }
     this.WS = WebSocketImpl;
     this.store = store; // { get(key), set(key, value) } — localStorage no app
     this.onStatus = onStatus;
@@ -84,6 +93,45 @@ export class NostrSync {
       if (Array.isArray(ids)) this.published = new Set(ids.filter(id => /^[a-f0-9]{64}$/.test(id)));
     } catch { /* recibos locais ilegíveis serão reconstruídos pelo relay */ }
     this._off = chain.onChange((ev) => this._onChain(ev));
+  }
+
+  _saveRelays() {
+    this.store?.set('lumen.nostr.relays', JSON.stringify(this.relays));
+  }
+
+  addRelay(rawUrl) {
+    const url = String(rawUrl || '').trim().replace(/\/+$/, '');
+    if (!/^wss:\/\/[a-z0-9.-]+(:\d+)?(\/[^\s]*)?$/i.test(url)) {
+      throw new Error('Endereço inválido · use wss://dominio.com');
+    }
+    if (this.relays.includes(url)) return false;
+    this.relays = [...this.relays, url];
+    this._saveRelays();
+    if (this.running) this._connect(url);
+    this._emitStatus();
+    return true;
+  }
+
+  removeRelay(url) {
+    if (this.relays.length <= 1) throw new Error('Mantenha pelo menos 1 relay ativo');
+    this.relays = this.relays.filter(u => u !== url);
+    this._saveRelays();
+    const c = this.conns.get(url);
+    if (c) {
+      clearTimeout(c.timer);
+      try { c.ws?.close(); } catch { /* ok */ }
+      this.conns.delete(url);
+    }
+    this._emitStatus();
+  }
+
+  resetRelays() {
+    const wasRunning = this.running;
+    if (wasRunning) this.stop();
+    this.relays = [...RELAYS];
+    this._saveRelays();
+    if (wasRunning) this.start();
+    else this._emitStatus();
   }
 
   // ------------------------------------------------------------ conexão
