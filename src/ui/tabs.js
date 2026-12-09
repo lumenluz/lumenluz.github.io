@@ -355,18 +355,58 @@ export function welcomeScreen(start, restoreWallet = null) {
 
 // ================================================================= ENVIAR
 
+const STAGE_BUSY = new Set(['prepare', 'discover', 'pairing', 'announce', 'send', 'listen', 'payment', 'repair', 'validate', 'ack', 'receipt-wait', 'receipt-return']);
+const STAGE_GUIDE = {
+  prepare: 'Preparando canal… aguarde um instante.',
+  discover: 'Procurando o outro aparelho… aproxime e aguarde.',
+  pairing: 'Conectando por som… mantenha os aparelhos próximos.',
+  announce: 'Enviando seu endereço por som… aguarde.',
+  amount: 'Informe o valor e toque em Enviar para assinar com sua senha.',
+  send: 'Transmitindo pagamento… mantenha os aparelhos próximos.',
+  listen: 'Aguardando confirmação do outro aparelho…',
+  payment: 'Conectado! Aguarde o pagamento chegar.',
+  repair: 'Recuperando sinal automaticamente… continue próximo.',
+  validate: 'Verificando assinatura e saldo neste aparelho…',
+  ack: 'Recebido! Enviando recibo para quem pagou…',
+  'receipt-wait': 'Aguardando o outro aparelho confirmar o recibo…',
+  'receipt-return': 'Recibo validado! Concluindo transferência…',
+  retry: 'Não foi possível concluir. Tente novamente ou escolha outro meio.',
+};
+function stageStepIndex(stage) {
+  if (['internet', 'manual', 'prepare', 'discover', 'pairing', 'announce', 'retry'].includes(stage)) return 0;
+  if (['amount', 'payment', 'choice'].includes(stage)) return 1;
+  return 2;
+}
 function conversationStage(root){
-  const heading=h('h2',{class:'conversation-title',role:'status','aria-live':'polite'});
-  const note=h('p',{class:'conversation-note'});
-  const content=h('div',{class:'conversation-content'});
-  const extra=h('div',{class:'conversation-extra'});
-  root.replaceChildren(heading,note,content,extra);
-  const mount=(...panels)=>{content.replaceChildren(...panels);};
-  const show=(stage,title,description,panel)=>{
-    diag('phase',{role:root.classList.contains('product-send')?'send':'receive',phase:stage,online:navigator.onLine});root.dataset.phase=stage;heading.textContent=title;note.textContent=description||'';
-    for(const el of content.children)el.hidden=el!==panel;
+  const isSend = root.classList.contains('product-send');
+  const stepNames = isSend ? ['1. Destino', '2. Valor', '3. Entrega'] : ['1. Canal', '2. Receber', '3. Recibo'];
+  const stepEls = stepNames.map(label => h('span', { class: 'stage-step' }, label));
+  const stepper = h('div', { class: 'stage-stepper', 'aria-hidden': 'true' }, ...stepEls);
+  const busyDot = h('i', { class: 'stage-busy-dot', 'aria-hidden': 'true', hidden: true });
+  const heading = h('h2', { class: 'conversation-title', role: 'status', 'aria-live': 'polite' });
+  const headRow = h('div', { class: 'stage-head' }, busyDot, heading);
+  const note = h('p', { class: 'conversation-note' });
+  const content = h('div', { class: 'conversation-content' });
+  const extra = h('div', { class: 'conversation-extra' });
+  root.replaceChildren(stepper, headRow, note, content, extra);
+  const mount = (...panels) => { content.replaceChildren(...panels); };
+  const show = (stage, title, description, panel) => {
+    diag('phase', { role: isSend ? 'send' : 'receive', phase: stage, online: navigator.onLine });
+    root.dataset.phase = stage;
+    heading.textContent = title;
+    const busy = STAGE_BUSY.has(stage);
+    busyDot.hidden = !busy;
+    root.classList.toggle('stage-is-busy', busy);
+    const activeIdx = stageStepIndex(stage);
+    stepper.hidden = stage === 'internet';
+    stepEls.forEach((el, idx) => {
+      el.classList.toggle('on', idx === activeIdx);
+      el.classList.toggle('done', idx < activeIdx);
+    });
+    note.textContent = description || STAGE_GUIDE[stage] || '';
+    for (const el of content.children) el.hidden = el !== panel;
   };
-  return {mount,show,extra};
+  return { mount, show, extra };
 }
 
 function outgoingSignal(){const wave=emissionWave();return {...wave,el:h('div',{class:'link-pulse spectrum-wrap emission-panel'},wave.canvas,h('span',{class:'emission-glyph'},materialIcon('sound',48)))};}
