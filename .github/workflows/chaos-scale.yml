@@ -1,0 +1,44 @@
+name: Simulador de Escala e Caos
+on:
+  push:
+    paths:
+      - 'src/core/**'
+      - 'tests/chaos-scale.mjs'
+      - '.github/workflows/chaos-scale.yml'
+  workflow_dispatch:
+    inputs:
+      nodes:
+        description: 'Aparelhos criptográficos reais (12 a 200)'
+        required: false
+        default: '100'
+      scale_mult:
+        description: 'Multiplicador planetário (1 = 1 bilhão, 10 = 10 bilhões)'
+        required: false
+        default: '10'
+permissions:
+  contents: read
+concurrency:
+  group: chaos-scale-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  chaos-scale:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verificar sintaxe do simulador
+        run: node --check tests/chaos-scale.mjs
+      - name: Rodar Simulador de Escala e Caos
+        run: node tests/chaos-scale.mjs
+        env:
+          LUMEN_CHAOS_NODES: ${{ inputs.nodes || '100' }}
+          LUMEN_CHAOS_MULT: ${{ inputs.scale_mult || '10' }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lumen-chaos-report
+          path: qa-chaos/
+          if-no-files-found: ignore
