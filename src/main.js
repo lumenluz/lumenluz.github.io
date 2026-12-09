@@ -157,14 +157,15 @@ function pauseMining() {
   if (miner.running) miner.stop();
 }
 
-function lockNow() {
+async function lockNow() {
   if (locking || !ctx?.wallet.protected || ctx.wallet.locked) return;
   locking = true;
   deadline = 0;
-  pauseMining();
+  const mining = getMiner(ctx).running;
   clearSessionView();
   ctx.net.stop();
-  ctx.wallet.closeSession();
+  if (mining) await ctx.wallet.lock();
+  else ctx.wallet.closeSession();
   locking = false;
   current = 'luz'; homeIntent = 'universo';
   history.replaceState(null, '', location.pathname + location.search);
