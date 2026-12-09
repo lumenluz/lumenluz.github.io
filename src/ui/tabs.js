@@ -1049,18 +1049,34 @@ export function chainTab(ctx, refresh, cleanup) {
     detail.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  // ---- internet opcional (relays Nostr)
+  // ---- internet opcional (relays Nostr customizáveis)
   const netBox = h('div', { class: 'panel net-panel' });
   const renderNet = () => {
     const st = ctx.netStatus || { running: false, relays: [], received: 0, published: 0, connected: 0 };
     const sw = h('button', { class: `switch ${st.running ? 'on' : ''}`, role: 'switch', 'aria-label': 'Internet do LUMEN',
       'aria-checked': String(st.running), onclick: () => ctx.setInternet(!ctx.net.running) }, h('i'));
+    const relayInput = h('input', { type: 'url', placeholder: 'wss://seu-relay.com', autocomplete: 'off', spellcheck: 'false' });
+    const addBtn = h('button', { type: 'button', class: 'icon-btn', title: 'Adicionar relay', 'aria-label': 'Adicionar relay', onclick: () => {
+      try {
+        if (ctx.net.addRelay(relayInput.value)) { relayInput.value = ''; toast('Relay adicionado', 'ok'); renderNet(); }
+      } catch (e) { toast(e.message, 'err'); }
+    } }, '+');
+    const relayRows = (st.relays.length ? st.relays : ctx.net.relays.map(url => ({ url, state: 'desligado' }))).map((r) =>
+      h('div', { class: `relay ${r.state}` },
+        h('i'),
+        h('code', {}, r.url.replace('wss://', '')),
+        h('span', {}, r.state),
+        ctx.net.relays.length > 1
+          ? h('button', { type: 'button', class: 'link', title: 'Remover relay', 'aria-label': 'Remover relay', onclick: () => { try { ctx.net.removeRelay(r.url); renderNet(); } catch (e) { toast(e.message, 'err'); } } }, '×')
+          : null));
     netBox.replaceChildren(
       h('div', { class: 'row between' }, h('p', { class: 'cue' }, 'internet · opcional'), sw),
       st.running
-        ? h('div', { class: 'relays' }, ...st.relays.map((r) => h('div', { class: `relay ${r.state}` }, h('i'), h('code', {}, r.url.replace('wss://', '')), h('span', {}, r.state))),
+        ? h('div', { class: 'relays' }, ...relayRows,
           h('div', { class: 'meta' }, `${st.received} recebidos · ${st.published} publicados · tudo validado aqui`))
-        : h('p', { class: 'whisper' }, 'desligada · o LUMEN funciona sem internet'));
+        : h('p', { class: 'whisper' }, 'desligada · o LUMEN funciona sem internet'),
+      h('div', { class: 'row' }, relayInput, addBtn),
+      h('div', { class: 'row center' }, h('button', { type: 'button', class: 'link', onclick: () => { ctx.net.resetRelays(); toast('Relays padrão restaurados', 'ok'); renderNet(); } }, 'restaurar relays padrão')));
   };
   const onNet = () => renderNet();
   addEventListener('lumen:net', onNet);
