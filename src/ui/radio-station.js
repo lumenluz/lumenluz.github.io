@@ -296,7 +296,7 @@ export function radioStation(ctx, cleanup, { authorize, fee, openRecord }) {
       h('div', { class: 'radio-ble-bar' },
         h('div', {}, h('b', {}, 'Bluetooth (BLE)'), bleStatus),
         bleConnectBtn),
-      h('details', { class: 'scan-option' }, h('summary', {}, 'Sincronizar e importar arquivo'),
+      h('details', { class: 'scan-option' }, h('summary', {}, 'Importar pacote ou gravação'),
         h('div', { class: 'radio-actions' },
           action('Pedir blocos', () => {
             prepare(radioRequest(chain, ctx.radioCursor), 'lumen-pedido-radio', 'Pedido de sincronização pronto');
