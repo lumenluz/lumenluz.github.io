@@ -12,7 +12,7 @@ import { concatBytes, u16be, readU16be, u32be, readU32be } from './bytes.js';
 
 export const PACKET_VERSION = 2;
 export const PKT = { RECEIVE: 2, TX: 0x10, LOCATOR: 0x11, BLOCKS: 0x12, PAYMENT: 0x13, PAYMENT_PROOF: 0x14, ACK: 0x15, PAIR: 0x16,
-  PENDING_ACK: 0x17, SESSION_HELLO: 0x18, SESSION_OFFER: 0x19, SESSION_ACK: 0x1a, RADIO_BLOCKS: 0x1b, SESSION_ACK_SEEN: 0x1c };
+  PENDING_ACK: 0x17, SESSION_HELLO: 0x18, SESSION_OFFER: 0x19, SESSION_ACK: 0x1a, RADIO_BLOCKS: 0x1b, SESSION_ACK_SEEN: 0x1c, SESSION_QR: 0x1d };
 
 const head = (type) => Uint8Array.of(0x4c, 0x4d, PACKET_VERSION, type);
 
@@ -42,6 +42,7 @@ export function encodeSessionAck(txid, pending, signature) {
 export function encodeSessionAckSeen(signature) {
   return concatBytes(head(PKT.SESSION_ACK_SEEN), signature.subarray(0, 16));
 }
+export function encodeSessionQR(nonce) { return concatBytes(head(PKT.SESSION_QR), nonce); }
 export function encodeLocator(hashes) { return concatBytes(head(PKT.LOCATOR), Uint8Array.of(hashes.length), ...hashes); }
 export function encodeBlocks(blocks) {
   return concatBytes(head(PKT.BLOCKS), u16be(blocks.length), ...blocks.flatMap((b) => [u32be(b.length), b]));
@@ -103,7 +104,7 @@ export function decodePacket(u8) {
     if (body.length !== 32) throw new Error('Recebido truncado');
     return { type, txid: body };
   }
-  if (type === PKT.SESSION_HELLO) {
+  if (type === PKT.SESSION_HELLO || type === PKT.SESSION_QR) {
     if (body.length !== 8) throw Error('Solicitação de pagamento inválida');
     return { type, nonce: body.slice() };
   }
