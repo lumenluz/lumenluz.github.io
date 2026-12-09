@@ -23,6 +23,24 @@ export const NETWORKS = {
     genesisTime: 1796428800,     // 05/12/2026 00:00 UTC
     genesisText: 'LUMEN teste-1 · 05/12/2026 · Fase 1 da Cadeia de Luz',
   },
+  // Rede principal (Fase 3): pronta para ativação com Argon2id (anti-ASIC) e trava de caução de 24h.
+  principal: {
+    id: 'lumen-1',
+    blockTime: 600,              // 10 minutos
+    lwmaN: 60,
+    initialReward: 50 * COIN,
+    halvingInterval: 210_000,
+    maxSupply: 21_000_000 * COIN,
+    powLimitBits: 16,
+    maxBlockBytes: 65_536,
+    maxFutureSeconds: 2 * 3600,
+    coinbaseMaturity: 100,
+    bondMinLockBlocks: 144,      // ~24 horas
+    powAlgo: 'argon2id',
+    argon2: { memoryKiB: 4096, time: 1, parallelism: 1 },
+    genesisTime: 1798761600,
+    genesisText: 'LUMEN mainnet · dinheiro pós-quântico em som, luz e rádio',
+  },
 };
 
 export const NET = NETWORKS.teste;
