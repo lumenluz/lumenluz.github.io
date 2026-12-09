@@ -6,10 +6,12 @@
 
 import { concatBytes, u32be, readU32be, u16be, readU16be, bytesToBig, bigToBytes, toHex } from './bytes.js';
 import { sha256 } from './hash.js';
+import { argon2idPow } from './argon2id.js';
 import { encodeTx, decodeTx } from './tx.js';
 
 export const HEADER_BYTES = 81;
 export const BLOCK_VERSION = 1;
+export const BLOCK_VERSION_ARGON2 = 2;
 
 export function encodeHeader(h) {
   return concatBytes(Uint8Array.of(h.version ?? BLOCK_VERSION), h.prev, h.merkle, u32be(h.time), u32be(h.bits), h.nonce);
@@ -28,6 +30,14 @@ export function decodeHeader(u8, off = 0) {
 }
 
 export async function headerHash(headerBytes) {
+  return sha256(headerBytes);
+}
+
+/** Hash de Prova de Trabalho: SHA-256 (v1) ou Argon2id memory-hard (v2 / Fase 3). */
+export async function headerPowHash(headerBytes, net = null) {
+  if (headerBytes[0] === BLOCK_VERSION_ARGON2) {
+    return argon2idPow(headerBytes, net?.argon2 || { memoryKiB: 4096, time: 1, parallelism: 1 });
+  }
   return sha256(headerBytes);
 }
 
