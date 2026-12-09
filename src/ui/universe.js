@@ -8,6 +8,7 @@ import { sceneBlocks, sceneSignature, randomFor, wrap, accretionPath } from './u
 import { freshTipMatches } from '../transport/sync-evidence.js';
 import { receiveAddressCard } from './online-payment.js';
 import { confirmationLabel } from './payment-record.js';
+import { parseLMN, fmtLMN } from '../core/params.js';
 
 const TAU=Math.PI*2;
 const number=v=>Number(v).toLocaleString('pt-BR');
@@ -60,14 +61,58 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     commands.open=false;
     walletPanel.hidden=false;root.classList.add('wallet-open');back.setAttribute('aria-expanded','true');
     const total=h('strong',{class:'wallet-balance'}),sub=h('small',{class:'wallet-held'}),activity=h('div',{class:'wallet-activity'});
+    const bondSummaryBadge=h('small',{class:'wallet-bond-badge'}),bondList=h('div',{class:'wallet-bond-list'}),bondStatus=h('p',{class:'wallet-bond-status',role:'status','aria-live':'polite'});
+    const minLock=chain.net.bondMinLockBlocks||20;
+    const bondAmountInput=h('input',{type:'text',inputmode:'decimal',placeholder:'Ex.: 10',ariaLabel:'Valor da caução em LMN'});
+    const bondBlocksInput=h('input',{type:'number',min:String(minLock),step:'1',value:String(minLock),ariaLabel:'Prazo da caução em blocos'});
+    const bondBtn=h('button',{type:'button',class:'cta wallet-bond-btn',onclick:async()=>{
+      bondStatus.textContent='';
+      bondBtn.disabled=true;
+      try{
+        const fotons=parseLMN(bondAmountInput.value);
+        const blocks=Math.floor(Number(bondBlocksInput.value));
+        const guardAddr=await wallet.newAddress('caução-offline');
+        const {bytes,unlockHeight}=await wallet.createBond(chain,guardAddr,fotons,blocks,0);
+        const r=await chain.addTx(bytes);
+        if(r.status!=='aceita')throw new Error(r.reason||'Caução recusada');
+        bondAmountInput.value='';
+        bondStatus.textContent=`Caução de ${fmtLMN(fotons,4)} LMN criada · destrava no bloco #${number(unlockHeight)}`;
+        paintWallet();
+      }catch(e){
+        bondStatus.textContent=e.message||'Não foi possível criar a caução';
+      }finally{
+        bondBtn.disabled=false;
+      }
+    }},'Travar caução 1x');
+    const bondPanel=h('details',{class:'wallet-bond'},
+      h('summary',{},h('span',{},'Caução offline (1x)'),bondSummaryBadge),
+      h('div',{class:'wallet-bond-body'},
+        h('p',{class:'wallet-bond-hint'},'Trave 1x antes de pagar sem internet. Se agir honestamente, 100% volta ao vencer o prazo.'),
+        h('div',{class:'wallet-bond-fields'},
+          h('label',{},h('span',{},'Valor (LMN)'),bondAmountInput),
+          h('label',{},h('span',{},'Prazo (blocos)'),bondBlocksInput)),
+        bondBtn,
+        bondStatus,
+        bondList));
     let previous='';
     function paintWallet(){
-      const b=wallet.balance(chain),rows=wallet.history(chain,12),sig=JSON.stringify([b.spendable,b.incoming,b.immature,rows.map(x=>[x.txid,x.kind,x.height,x.value,x.confirmations])]);if(sig===previous)return;previous=sig;
-      total.textContent=number(b.spendable/100000000)+' LMN';sub.textContent=[b.immature?number(b.immature/100000000)+' em maturação':'',b.incoming?number(b.incoming/100000000)+' pendentes':''].filter(Boolean).join(' · ');
+      const b=wallet.balance(chain),rows=wallet.history(chain,12),sig=JSON.stringify([b.spendable,b.incoming,b.immature,b.bonded||0,chain.height,rows.map(x=>[x.txid,x.kind,x.height,x.value,x.confirmations])]);if(sig===previous)return;previous=sig;
+      total.textContent=number(b.spendable/100000000)+' LMN';
+      sub.textContent=[b.bonded?number(b.bonded/100000000)+' em caução':'',b.immature?number(b.immature/100000000)+' em maturação':'',b.incoming?number(b.incoming/100000000)+' pendentes':''].filter(Boolean).join(' · ');
+      bondSummaryBadge.textContent=b.bonded?`${fmtLMN(b.bonded,4)} LMN ativa`:'inativa';
+      const activeBonds=b.coins?.bonded||[];
+      if(activeBonds.length){
+        bondList.replaceChildren(...activeBonds.map(item=>{
+          const left=Math.max(0,item.bond.unlockHeight-chain.height);
+          return h('div',{class:'wallet-bond-item'},h('b',{},`${fmtLMN(item.value,4)} LMN`),h('small',{},`destrava no bloco #${number(item.bond.unlockHeight)} (faltam ${number(left)})`));
+        }));
+      }else{
+        bondList.replaceChildren(h('small',{class:'wallet-bond-empty'},'Nenhuma caução travada no momento.'));
+      }
       activity.replaceChildren(...rows.map(it=>h('button',{class:'wallet-entry',onclick:()=>{if(it.kind==='minerado'){ctx.scanBlock=chain.entryAt(it.height)?.hex;onNavigate('cadeia');}else{const channel=wallet.state.sent.find(s=>s.txidHex===it.txid)?.channel;ctx.transferRecord={txid:it.txid,value:it.value,kind:it.kind,receipt:'history',channel};onNavigate('transacao');}}},materialIcon(it.kind==='minerado'?'mine':it.kind==='recebido'?'receive':'send',23),h('span',{},it.kind==='minerado'?'#'+number(it.height):confirmationLabel(chain,it.txid)),h('b',{},(it.kind==='enviado'?'−':'+')+number(it.value/100000000)))));
       if(!rows.length)activity.replaceChildren(h('small',{},'Sem movimentações'));
     }
-    walletContent.replaceChildren(h('div',{class:'wallet-summary'},total,sub),receiveAddressCard(ctx, walletCleanup),buildSecurity(walletCleanup),h('details',{class:'wallet-history'},h('summary',{},'Movimentações'),activity));paintWallet();walletCleanup.add(chain.onChange(paintWallet));
+    walletContent.replaceChildren(h('div',{class:'wallet-summary'},total,sub),receiveAddressCard(ctx, walletCleanup),bondPanel,buildSecurity(walletCleanup),h('details',{class:'wallet-history'},h('summary',{},'Movimentações'),activity));paintWallet();walletCleanup.add(chain.onChange(paintWallet));
   }
   commands.addEventListener('toggle',()=>{if(commands.open)closeWallet();else localBlocks.open=false;});
   async function toggleMining(){
