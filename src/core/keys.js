@@ -194,12 +194,13 @@ export class KeyWallet {
 
   coins(chain) {
     const spentInMempool = chain._mempoolSpent();
-    const out = { spendable: [], immature: [], incoming: [], outgoing: 0 };
+    const out = { spendable: [], immature: [], bonded: [], incoming: [], outgoing: 0 };
     for (const [k, u] of chain.utxo) {
       if (!this.isMine(u.addrHex)) continue;
       const item = { key: k, ...u, confirmations: chain.height - u.height + 1 };
       if (spentInMempool.has(k)||this.state.keys[u.addrHex]?.used) continue;
       if (u.coinbase && chain.height + 1 - u.height < chain.net.coinbaseMaturity) out.immature.push(item);
+      else if (u.bond && chain.height + 1 < u.bond.unlockHeight) out.bonded.push(item);
       else out.spendable.push(item);
     }
     for (const m of chain.mempool.values()) {
@@ -211,7 +212,7 @@ export class KeyWallet {
   balance(chain) {
     const c = this.coins(chain);
     const sum = (a) => a.reduce((s, x) => s + x.value, 0);
-    return { spendable: sum(c.spendable), immature: sum(c.immature), incoming: sum(c.incoming), coins: c };
+    return { spendable: sum(c.spendable), immature: sum(c.immature), bonded: sum(c.bonded), incoming: sum(c.incoming), coins: c };
   }
 
   // ------------------------------------------------------------ pagar
@@ -284,6 +285,67 @@ export class KeyWallet {
   }
 
   /**
+   * Cria uma caução offline 1x (`BOND`) travando `amount` fótons até `chain.height + lockBlocks`,
+   * protegendo o endereço W-OTS+ `guardAddr` contra gasto duplo offline.
+   */
+  async createBond(chain, guardAddr, amount, lockBlocks = chain.net.bondMinLockBlocks || 20, fee = 0) {
+    if (!this.master) throw new Error('Carteira trancada');
+    if (this.#paymentInProgress) throw new Error('Já existe um pagamento sendo assinado');
+    const minLock = chain.net.bondMinLockBlocks || 20;
+    if (!Number.isSafeInteger(lockBlocks) || lockBlocks < minLock) {
+      throw new Error(`Prazo mínimo da caução é de ${minLock} blocos`);
+    }
+    if (!Number.isSafeInteger(amount) || amount <= 0 || !Number.isSafeInteger(fee) || fee < 0 || !Number.isSafeInteger(amount + fee)) {
+      throw new Error('Valor ou taxa inválida para caução');
+    }
+    this.#paymentInProgress = true;
+    try {
+      const { master, state } = this;
+      const c = this.coins(chain);
+      const pool = [...c.spendable].sort((a, b) => b.value - a.value);
+      const picked = [], pickedAddresses = new Set();
+      let total = 0;
+      for (const u of pool) {
+        if (total >= amount + fee) break;
+        const key = state.keys[u.addrHex];
+        if (key.used || pickedAddresses.has(u.addrHex)) continue;
+        pickedAddresses.add(u.addrHex);
+        picked.push(u); total += u.value;
+        if (picked.length >= 50) break;
+      }
+      if (total < amount + fee) throw new Error(`Saldo disponível insuficiente para caução (${total} < ${amount + fee} fótons)`);
+      const ownerAddr = await this.newAddress('caução');
+      const unlockHeight = chain.height + lockBlocks;
+      const outputs = [{ value: amount, addr: ownerAddr, bond: { unlockHeight, guardAddr } }];
+      const change = total - amount - fee;
+      if (change > 0) outputs.push({ value: change, addr: await this.newAddress('troco') });
+      const tx = {
+        coinbase: null,
+        slash: null,
+        inputs: picked.map((u) => { const [h, i] = u.key.split(':'); return { prevTxid: fromHex(h), prevIndex: +i, sig: new Uint8Array(304) }; }),
+        outputs,
+      };
+      const txid = await txidOf(tx);
+      const txidHex = toHex(txid);
+      this.#checkSession(master, state);
+      const keys = picked.map(({ addrHex }) => state.keys[addrHex]);
+      for (const key of keys) key.used = txidHex;
+      try { this.save(); }
+      catch (error) { for (const key of keys) key.used = null; throw error; }
+      for (let i = 0; i < picked.length; i++) {
+        const digest = await sighash(txid, i);
+        this.#checkSession(master, state);
+        tx.inputs[i].sig = await wotsSign(master, keys[i].index, digest);
+      }
+      this.#checkSession(master, state);
+      const bytes = encodeTx(tx);
+      return { bytes, txidHex, bondIndex: 0, unlockHeight };
+    } finally {
+      this.#paymentInProgress = false;
+    }
+  }
+
+  /**
    * Histórico da carteira, lido da cadeia: minerado, recebido e enviado (mais os pendentes).
    * Cada item: { kind, value, fee?, height|null, time, txid, confirmations }
    */
@@ -353,4 +415,3 @@ export class KeyWallet {
 
   sentTx(txidHex) { const s = this.state.sent.find((x) => x.txidHex === txidHex); return s ? fromBase64(s.bytes) : null; }
 }
-
