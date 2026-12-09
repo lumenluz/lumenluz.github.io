@@ -1101,3 +1101,14 @@ body.single-return .top .net{font-size:10px}
 .wallet-load-more { width: 100%; margin-top: 4px; padding: 10px 12px; border-radius: 12px; border: 1px dashed var(--line2); background: rgba(255, 255, 255, .03); color: var(--amber2); font: 500 11.5px var(--sans); cursor: pointer; text-align: center; }
 .wallet-load-more:hover { background: rgba(255, 181, 71, .1); }
 .wallet-history-empty { display: block; text-align: center; padding: 12px 6px; color: var(--faint); font-size: 11.5px; }
+
+
+/* ================================================================= UX ETAPA 3: INDICADOR DE ETAPA E PROCESSAMENTO */
+.stage-stepper { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
+.stage-step { padding: 4px 10px; border-radius: 999px; font: 500 10.5px var(--sans); letter-spacing: .04em; color: var(--faint); border: 1px solid var(--line); background: rgba(16, 19, 24, .55); transition: color .2s, border-color .2s, background .2s; }
+.stage-step.done { color: var(--ok); border-color: rgba(110, 242, 176, .28); }
+.stage-step.on { color: var(--amber2); border-color: rgba(215, 199, 168, .45); background: rgba(215, 199, 168, .12); }
+.stage-head { display: flex; align-items: center; justify-content: center; gap: 10px; }
+.stage-busy-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 12px var(--amber); flex: none; animation: stage-pulse 1.2s ease-in-out infinite; }
+.stage-busy-dot[hidden] { display: none; }
+@keyframes stage-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.78); } }
