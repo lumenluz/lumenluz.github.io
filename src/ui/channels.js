@@ -119,7 +119,7 @@ export function makeTransmitter(packet, { filename = 'lumen', onState, onMode, g
     const canvas = h('canvas', { class: 'qr' });
     const counter = h('span', { class: 'meta' });
     const stage = h('div', { class: 'qr-stage' }, canvas);
-    requestAnimationFrame(() => { if(destroyed||mode!=='luz'||!canvas.isConnected)return;qr = animateQR(canvas, packet, { fps: 5, onFrame: (i, n) => { counter.textContent = n > 1 ? `${i + 1} / ${n}` : ''; } }); });
+    requestAnimationFrame(() => { if(destroyed||mode!=='luz'||!canvas.isConnected)return;qr = animateQR(canvas, packet, { fps: 8, onFrame: (i, n) => { counter.textContent = n > 1 ? `${i + 1} / ${n}` : ''; } }); });
     return h('div', { class: 'tx-light' }, stage,
       h('div', { class: 'row center' }, counter, h('button', { class: 'icon-btn', title: 'Tela cheia', onclick: () => stage.requestFullscreen?.() }, svgIcon('expand', 18))));
   };
