@@ -649,7 +649,10 @@ export function sendTab(ctx, refresh, cleanup) {
         if (ended || closed) return;
         tx.selectQR();
         stage.show('manual','Mostre o QR Code','O outro aparelho abriu a câmera. Aproxime para concluir.',tx.el);
-        retry.hidden=true;qr.hidden=true;view.hidden=false;return;
+        retry.hidden=true;qr.hidden=true;view.hidden=false;
+        // Mantém o microfone ouvindo o recibo sonoro (SESSION_ACK) que o receptor envia ao terminar de ler o QR.
+        void ackRx.startListening();
+        return;
       } else if(!extended&&tx.duration()>45){
         endMedia();stage.show('choice','Pagamento com blocos adicionais','Áudio estimado: '+fmtDuration(tx.duration())+'. Use QR para agilizar ou autorize o áudio longo.',tx.el);retry.hidden=true;long.hidden=false;qr.hidden=false;view.hidden=false;return;
       }
