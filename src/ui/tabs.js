@@ -11,7 +11,7 @@ import { makeTransmitter, makeReceiver } from './channels.js';
 import {unlockSound,playPacket,retainAudio} from '../transport/audio.js';
 import { drawNoteSeal, Constellation, MinerOrb, logoSVG, celebrate,emissionWave } from './visual.js';
 import { addressToText, shortHex } from '../core/address.js';
-import { decodePacket, encodeReceiveCode, encodePayment, encodeLocator, encodeBlocks, encodeAck, encodePair, encodeSessionHello, encodeSessionOffer, encodeSessionAckSeen, PKT } from '../core/packets.js';
+import { decodePacket, encodeReceiveCode, encodePayment, encodeLocator, encodeBlocks, encodeAck, encodePair, encodeSessionHello, encodeSessionOffer, encodeSessionAckSeen, encodeSessionQR, PKT } from '../core/packets.js';
 import { decodeTx } from '../core/tx.js';
 import { toHex, fromBase64, textDecoder, bytesEqual, randomBytes } from '../core/bytes.js';
 import { COIN, NET, fmtLMN, parseLMN, blockReward } from '../core/params.js';
@@ -639,8 +639,17 @@ export function sendTab(ctx, refresh, cleanup) {
       if(ended||closed||arrived||starting||tx.isPlaying())return;
       if(tx.mode()!=='som'){failure('Escolha Som em Outros meios para reenviar.');return;}
       if(session&&tx.duration()>45){
-        // Mantém a conversa completa por som até o fim (sem travar na tela de escolha nem trocar para QR).
-        tx.useFragments();
+        // Pagamento grande demais para som: avisa o outro aparelho por som (1 s) para abrir a câmera QR automaticamente.
+        endMedia();
+        stage.show('send','Mudando para QR Code','Avisando o outro aparelho para abrir a câmera…',tx.el);
+        try {
+          const p = await playPacket(encodeSessionQR(session.nonce), 'ofdm-full', { strictOfdm: true, volume: .85 });
+          if (!ended && !closed) await p.done;
+        } catch { /* mesmo sem áudio, mostra o QR */ }
+        if (ended || closed) return;
+        tx.selectQR();
+        stage.show('manual','Mostre o QR Code','O outro aparelho abriu a câmera. Aproxime para concluir.',tx.el);
+        retry.hidden=true;qr.hidden=true;view.hidden=false;return;
       } else if(!extended&&tx.duration()>45){
         endMedia();stage.show('choice','Pagamento com blocos adicionais','Áudio estimado: '+fmtDuration(tx.duration())+'. Use QR para agilizar ou autorize o áudio longo.',tx.el);retry.hidden=true;long.hidden=false;qr.hidden=false;view.hidden=false;return;
       }
@@ -795,6 +804,14 @@ export function receiveTab(ctx, refresh, cleanup) {
         const packet = decodePacket(bytes);
         if (done) { if (packet.type === PKT.SESSION_ACK_SEEN) onReceiptReturn?.(packet.tag); return; }
         if (packet.type === PKT.SESSION_HELLO) await answer(packet);
+        if (packet.type === PKT.SESSION_QR && receiptSession && bytesEqual(packet.nonce, receiptSession.nonce)) {
+          clearTimeout(receiveTimer);
+          rx.destroy();
+          rx = makeReceiver({ guided: true, initialMode: 'cam', hidePicker: true, onPacket: (b, o, p) => live() && accept(b, o, p) });
+          stage.mount(rx.el, wave.el);
+          stage.show('payment', 'Aponte para o QR', 'O pagador mudou para QR Code. Aponte a câmera para concluir.', rx.el);
+          return;
+        }
         if (receiptSession && (packet.type === PKT.TX || packet.type === PKT.PAYMENT)) await accept(bytes, origin, profile);
       }
     });
