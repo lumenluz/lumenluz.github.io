@@ -1,0 +1,40 @@
+name: Simulador Red-Team e Ataques Quânticos
+on:
+  push:
+    paths:
+      - 'src/core/**'
+      - 'src/transport/**'
+      - 'tests/redteam-quantum.mjs'
+      - '.github/workflows/redteam-quantum.yml'
+  workflow_dispatch:
+    inputs:
+      fuzz_iters:
+        description: 'Iterações de fuzzing adversário (200 a 20000)'
+        required: false
+        default: '4000'
+permissions:
+  contents: read
+concurrency:
+  group: redteam-quantum-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  redteam:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verificar sintaxe do simulador Red-Team
+        run: node --check tests/redteam-quantum.mjs
+      - name: Executar Ataques Cibernéticos, Super IA e Quânticos
+        run: node tests/redteam-quantum.mjs
+        env:
+          LUMEN_REDTEAM_FUZZ: ${{ inputs.fuzz_iters || '4000' }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lumen-redteam-quantum-report
+          path: qa-redteam/
+          if-no-files-found: ignore
