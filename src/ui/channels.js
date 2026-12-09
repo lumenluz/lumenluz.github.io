@@ -225,13 +225,17 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
     const btn = h('button', { class: 'listen cam-btn', title: 'Câmera' }, svgIcon('camera', 24));
     const swap = h('button', { class: 'cam-swap', title: 'Trocar câmera' }, 'trocar câmera');
     swap.style.display = 'none';
-    let devId = prefs.camId;
+    let facing = prefs.camFacing === 'user' ? 'user' : 'environment';
+    let devId = null;
     swap.onclick = async () => {
-      const list = await CameraReceiver.cameras();
-      if (list.length < 2) return;
-      const i = list.findIndex((d) => d.deviceId === cam?.deviceId);
-      devId = list[(i + 1) % list.length].deviceId; prefs.camId = devId; savePrefs();
-      stopAll(); btn.classList.remove('live'); btn.click();
+      facing = facing === 'environment' ? 'user' : 'environment';
+      prefs.camFacing = facing;
+      devId = null;
+      savePrefs();
+      stopAll();
+      btn.classList.remove('live');
+      await new Promise((r) => setTimeout(r, 150));
+      if (!destroyed && video.isConnected) btn.click();
     };
     btn.onclick = async () => {
       if (cam) { stopAll(); btn.classList.remove('live'); return; }
@@ -242,7 +246,7 @@ export function makeReceiver({ onPacket,onRepair,autoRepair=false,ignoreSound,on
           onProgress: (n, t) => { setProg(n / t); setStatus(`${n} / ${t}`, 'live'); },
           onPacket: (bytes) => { setProg(1); setStatus('recebido por luz · completo', 'ok'); deliver(bytes, 'luz'); },
         });
-        try { await candidate.start(devId); } catch { if(destroyed||token!==generation||cam!==candidate){candidate.stop();return;}await candidate.start(); } // câmera salva sumiu: volta ao padrão
+        try { await candidate.start(devId, facing); } catch { if(destroyed||token!==generation||cam!==candidate){candidate.stop();return;}await candidate.start(null, facing === 'environment' ? 'user' : 'environment'); }
         if(destroyed||token!==generation||cam!==candidate){candidate.stop();return;}
         btn.classList.add('live');
         setStatus('', 'live');
