@@ -289,7 +289,7 @@ export function vaultTab(ctx, refresh, cleanup=new Set()) {
   const downloadCard=async()=>{
     try{
       const [addr]=await wallet.receiveAddresses(chain,1);
-      const blob=await buildBackupCardBlob(wallet.phrase||'',addressToText(addr));
+      const blob=await buildBackupCardBlob(wallet.phrase||'',await addressToText(addr));
       downloadBlob(blob,'lumen-cartao-backup.png');
       toast('Cartão de backup salvo (PNG)','ok');
     }catch(e){toast(e.message||'Não foi possível gerar o cartão','err');}
