@@ -518,7 +518,7 @@ export function sendTab(ctx, refresh, cleanup) {
     };
     const discoveryFailed = () => { if (live()) { rx.pause(); retry.hidden = false; stage.show('retry', 'Som interrompido', '', rx.el); } };
     retry.onclick=()=>{if(link&&live()&&!link.closed){void rx.startListening().then(ok=>{if(ok&&live()){retry.hidden=true;link.retry();}});}else stepDest(channel,nonce);};
-    discoveryRx=rx;stopDiscovery=()=>{clearTimeout(discoveryTimer);clearTimeout(probeTimer);link?.stop();player?.stop();wave.stop();rx.destroy();};cleanup.add(stopDiscovery);stage.mount(rx.el,signal);stage.show(channel==='mic'?'discover':'manual',channel==='mic'?'Procurando carteira':'Ler destino',channel==='mic'&&!quick?'Aproxime o aparelho que vai receber.':'',rx.el);stage.extra.append(retry,changeChannel(chooseDest));
+    discoveryRx=rx;stopDiscovery=()=>{clearTimeout(discoveryTimer);clearTimeout(probeTimer);link?.stop();player?.stop();wave.stop();rx.destroy();};cleanup.add(stopDiscovery);stage.mount(rx.el,signal);stage.show(channel==='mic'?'discover':'manual',channel==='mic'?'Procurando carteira':channel==='cam'?'Aponte para o QR':'Ler destino',channel==='mic'&&!quick?'Aproxime o aparelho que vai receber.':channel==='cam'?'Leia o QR de recebimento no outro aparelho.':'',rx.el);stage.extra.append(retry,changeChannel(chooseDest));
     const pending=pendingSends();if(pending)stage.extra.append(h('details',{class:'conversation-pending'},h('summary',{},'Pagamentos anteriores'),pending));
     if(channel!=='mic')return;
     discoveryTimer=setTimeout(()=>{if(live()){epoch++;link?.stop();player?.stop();rx.pause();retry.hidden=false;stage.show('retry','Carteira não detectada','Aproxime os aparelhos e tente novamente.',rx.el);}},120000);
@@ -666,7 +666,7 @@ export function sendTab(ctx, refresh, cleanup) {
     stage.mount(tx.el,ackRx.el);stage.extra.append(qr,retry,view);
     if(!quickAudio())stage.extra.append(long,native);
     if(!session&&!proof.complete)stage.extra.append(h('p',{class:'conversation-warning'},'O destino pode precisar de mais blocos no Scan.'));
-    if(automatic){qr.hidden=true;view.hidden=true;stage.show('send','Preparando envio',amount,tx.el);void start();}else{stage.show('manual','Entregar pagamento',amount,tx.el);long.hidden=tx.mode()!=='som';}
+    if(automatic){qr.hidden=true;view.hidden=true;stage.show('send','Preparando envio',amount,tx.el);void start();}else{const isQR=tx.mode()==='luz';qr.hidden=isQR;stage.show('manual',isQR?'Mostre o QR Code':'Entregar pagamento',isQR?`${amount} · Peça para o outro aparelho ler este QR.`:amount,tx.el);long.hidden=tx.mode()!=='som';}
     cleanup.add(()=>{ended=true;endMedia();tx.destroy();ackRx.destroy();});
   };
 
@@ -907,10 +907,12 @@ export function receiveTab(ctx, refresh, cleanup) {
     if (mode === 'cam' && locator.length > 10) locator.splice(2, 1);
     codeTx=makeTransmitter(encodeReceiveCode(addrs,locator),{filename:'lumen-endereco',guided:true,initialMode:mode==='cam'?'luz':mode==='file'?'som':'texto'});
     const code=codeTx.el;code.querySelector('.channel-alternatives')?.remove();
+    if(mode==='cam')stage.show('manual','Mostre seu QR','Mostre este QR para quem vai pagar. Depois toque na câmera abaixo.',panel);
     const scan=h('button',{class:'material-command channel-shortcut',title:mode==='cam'?'Ler pagamento por QR':mode==='file'?'Ler gravação':'Colar pagamento','aria-label':mode==='cam'?'Ler pagamento por QR':mode==='file'?'Ler gravação':'Colar pagamento'},materialIcon(mode==='cam'?'camera':mode==='file'?'file':'text',32));
     scan.onclick=()=>{
       if(!live())return;codeTx?.destroy();codeTx=null;rx?.destroy();
       rx=makeReceiver({guided:true,initialMode:mode,hidePicker:true,onPacket:(bytes,origin,profile)=>{if(live())return accept(bytes,origin,profile);}});
+      if(mode==='cam')stage.show('payment','Aponte para o QR','Leia o QR Code de pagamento no outro aparelho.',panel);
       panel.replaceChildren(rx.el);
     };
     panel.replaceChildren(code,scan);
