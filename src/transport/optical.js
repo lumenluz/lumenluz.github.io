@@ -9,8 +9,8 @@
 
 import { crc32, u32be, readU32be, concatBytes, toBase64, fromBase64 } from '../core/bytes.js';
 
-export const CHUNK_BYTES = 110; // v0.4.3: medido numa webcam 720p de foco fixo — quadrados maiores (≈49 módulos)
-const MAX_CHUNK_BYTES = 240; // permite pacotes grandes (até ~61 KB) sem estourar 255 quadros
+export const CHUNK_BYTES = 180; // equilíbrio entre leitura rápida e menos quadros no carrossel
+const MAX_CHUNK_BYTES = 260; // permite pacotes grandes (até ~66 KB) sem estourar 255 quadros
 
 export function packetToFrames(packet) {
   const chunkBytes = Math.ceil(packet.length / CHUNK_BYTES) <= 255 ? CHUNK_BYTES : Math.ceil(packet.length / 255);
@@ -72,7 +72,7 @@ export function drawQR(canvas, text, size = 360) {
 }
 
 /** Carrossel de quadros QR num canvas. Retorna stop(). */
-export function animateQR(canvas, packet, { fps = 5, onFrame } = {}) {
+export function animateQR(canvas, packet, { fps = 8, onFrame } = {}) {
   const frames = packetToFrames(packet);
   let i = 0;
   const show = () => { const w = canvas.parentElement?.clientWidth || 360; drawQR(canvas, frames[i], Math.max(260, Math.min(520, w))); onFrame?.(i, frames.length); i = (i + 1) % frames.length; };
@@ -170,8 +170,8 @@ export class CameraReceiver {
         const text = await this._scan();
         if (text&&this.running&&token===this.generation) { this.onText?.(text); this.assembler?.push(text); }
       } catch (e) { console.warn(e); }
-      // ~10 leituras por segundo no máximo: mais que isso só trava o aparelho (o QR muda 5×/s)
-      await new Promise((r) => setTimeout(r, 70));
+      // ~25 leituras por segundo para acompanhar o carrossel rápido (8 fps)
+      await new Promise((r) => setTimeout(r, 35));
     }
   }
 
