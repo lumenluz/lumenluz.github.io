@@ -1221,3 +1221,27 @@ body.single-return .top .net{font-size:10px}
   width: 44px;
   height: 44px;
 }
+
+
+/* ================================================================= BLINDAGEM 3: SELO DE CAUÇÃO OFFLINE */
+.record-bond-badge {
+  max-width: 100%;
+  padding: 10px 14px;
+  border-radius: 14px;
+  font: 500 12px/1.45 var(--sans);
+  text-align: center;
+  border: 1px solid rgba(255, 181, 71, .34);
+  background: rgba(255, 181, 71, .08);
+  color: #ffd99a;
+}
+.record-bond-badge[hidden] { display: none; }
+.record-bond-badge[data-level="protected"] {
+  border-color: rgba(110, 242, 176, .42);
+  background: rgba(110, 242, 176, .10);
+  color: var(--ok);
+}
+.record-bond-badge[data-level="none"] {
+  border-color: rgba(255, 93, 108, .38);
+  background: rgba(255, 93, 108, .09);
+  color: #ffb8bf;
+}
