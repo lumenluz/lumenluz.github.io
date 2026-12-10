@@ -184,7 +184,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     refreshConnection();
     const next=sceneBlocks(chain,miner),sig=sceneSignature(next);
     const bal=wallet.balance(chain);const val=bal.spendable;const text=(val/100000000).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:4});if(balance.textContent!==text)balance.textContent=text;
-    pending.textContent=[bal.incoming?number(bal.incoming/100000000)+' LMN pendentes':'',bal.immature?number(bal.immature/100000000)+' LMN em maturação':''].filter(Boolean).join(' · ');
+    pending.textContent=[bal.incoming?number(bal.incoming/100000000)+' BLUN pendentes':'',bal.immature?number(bal.immature/100000000)+' BLUN em maturação':''].filter(Boolean).join(' · ');
     if(sig!==signature){blocks=next;signature=sig;
       if(selected){const b=blocks.find(x=>x.id===selected);if(b)show(b);else{selected=null;details.replaceChildren();}}
       list.replaceChildren(...blocks.filter(b=>!b.candidate).map(b=>h('button',{onclick:()=>{commands.open=false;show(b);}},'#'+number(b.height),h('span',{},b.height===0?'Gênese':'Validado'))));
@@ -201,7 +201,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     if(rect.width<16||rect.height<16)return;
     w=rect.width;hh=rect.height;
     cubeBoundary=tools.getBoundingClientRect().left-rect.left-12;
-    dpr=Math.min(window.devicePixelRatio||1,1.6*quality,Math.sqrt(1250000/(w*hh)));
+    dpr=Math.min(window.devicePixelRatio||1,1.5*quality,Math.sqrt(1250000/(w*hh)));
     const bw=Math.max(1,Math.round(w*dpr)),bh=Math.max(1,Math.round(hh*dpr));
     if(canvas.width!==bw||canvas.height!==bh){canvas.width=bw;canvas.height=bh;}
     g.setTransform(bw/w,0,0,bh/hh,0,0);invalidate();
@@ -219,9 +219,47 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     for(let k=0;k<Math.round(l.stars.length*quality);k++){const st=l.stars[k],f=.25+st.z*.65,x=wrap(st.x*w+px*f,w),y=wrap(st.y*hh+py*f,hh),r=st.r*(.65+Math.min(1.2,scale)*.35);g.globalAlpha=opacity*st.a;g.fillStyle=st.z>.94?'#ddd4bc':'#c3c8ce';g.fillRect(x,y,r,r);}
     g.restore();
   }
-  function drawHole(cx,cy,size,angle){
-    if(size<2||!ring.complete||!ring.naturalWidth)return;
-    g.save();g.translate(cx,cy);g.rotate(angle*.45);g.drawImage(ring,-size*.67,-size*.67,size*1.34,size*1.34);g.restore();
+  const lowPower=(navigator.hardwareConcurrency||4)<=4;
+  const subCubes=[];
+  for(let ix=-1;ix<=1;ix++)for(let iy=-1;iy<=1;iy++)for(let iz=-1;iz<=1;iz++){
+    subCubes.push({ix,iy,iz,core:ix===0&&iy===0&&iz===0,dist:Math.hypot(ix,iy,iz)});
+  }
+  function drawHole(cx,cy,size,angle,now,active){
+    if(size<8)return;
+    const isMobile=w<768;
+    const base=size*(isMobile?.22:.27);
+    const t=(now||0)*.00055*(active?1.85:1);
+    const rotY=t+angle*.65,rotX=.48+Math.sin(t*.7)*.16;
+    const cyR=Math.cos(rotY),syR=Math.sin(rotY),cxR=Math.cos(rotX),sxR=Math.sin(rotX);
+    const frag=reduced()?0:(.18+.22*(.5+.5*Math.sin(t*1.15))+(active?.16:0));
+    // Ondas concêntricas sutis em âmbar fosco (identidade Blokun)
+    g.save();
+    g.translate(cx,cy);
+    const glow=g.createRadialGradient(0,0,base*.12,0,0,base*1.85);
+    glow.addColorStop(0,active?'rgba(201,187,146,0.22)':'rgba(166,155,130,0.12)');
+    glow.addColorStop(1,'rgba(8,10,13,0)');
+    g.fillStyle=glow;g.beginPath();g.arc(0,0,base*1.85,0,TAU);g.fill();
+    g.strokeStyle=active?'rgba(201,187,146,0.24)':'rgba(166,155,130,0.13)';
+    g.lineWidth=1.1;
+    g.beginPath();g.arc(0,0,base*(1.32+frag*.25),0,TAU);g.stroke();
+    g.beginPath();g.arc(0,0,base*(1.62+frag*.38),0,TAU);g.stroke();
+    // Projeção 3D leve dos 27 sub-blocos (kostabs) com a paleta escovada de block-material.js
+    const proj=subCubes.map(c=>{
+      const spread=1+frag*(.65+c.dist*.35);
+      const x0=c.ix*spread,y0=c.iy*spread,z0=c.iz*spread;
+      const x1=x0*cyR-z0*syR,z1=x0*syR+z0*cyR;
+      const y2=y0*cxR-z1*sxR,z2=y0*sxR+z1*cxR;
+      const persp=4.4/(4.4-z2*.42);
+      return {c,px:x1*base*.34*persp,py:y2*base*.34*persp,z:z2,s:base*.25*persp};
+    }).sort((a,b)=>a.z-b.z);
+    const stepCount=lowPower?2:1;
+    for(let i=0;i<proj.length;i+=stepCount){
+      const p=proj[i];
+      const texImg=cached(tiles,p.c.core||active?'blokun-core':'blokun-body',k=>texture(k,p.c.core||active),8);
+      g.globalAlpha=p.c.core?1:Math.max(.55,Math.min(1,.78+p.z*.12));
+      g.drawImage(texImg,p.px-p.s,p.py-p.s,p.s*2,p.s*2);
+    }
+    g.restore();
   }
   function draw(){
     if(w<16||hh<16)return;
@@ -232,7 +270,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     layer(index,Math.exp(f*step),1-blend,cx,cy);layer(index+1,Math.exp((f-1)*step),blend,cx,cy);
     const now=performance.now(),active=!!(miner.running&&miner.workers?.length),phase=active&&!reduced()?now/3200:0;
     const ox=cx+wrap(px*.22+w/2,w)-w/2,oy=cy+wrap(py*.22+hh/2,hh)-hh/2;
-    g.save();drawHole(ox,oy,extent*(.85+.24*Math.sin(f*Math.PI)),-.32+Math.sin(index*.7)*.22);g.restore();
+    g.save();drawHole(ox,oy,extent*(.85+.24*Math.sin(f*Math.PI)),-.32+Math.sin(index*.7)*.22,now,active);g.restore();
     const local=.82+.55*Math.sin(f*Math.PI),ax=wrap(px*.34+w/2,w)-w/2,ay=wrap(py*.34+hh/2,hh)-hh/2;
     let n=0,drawnBlocks=0;positions=(active?blocks.slice(0,10):[]).map(b=>{
       const i=n,z=b.candidate?0:i*.21;if(!b.candidate)n++;
