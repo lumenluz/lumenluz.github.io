@@ -343,10 +343,8 @@ async function sameJourney(browser, profile) {
       ['Carteira', 'Internet do Blokun', 'Operações', 'Mineração']);
     for (const [label, selector] of [['Transferir', '.product-send'], ['Receber', '.product-receive']]) {
       await page.getByRole('button', { name: label, exact: true }).click();
-      const choices = page.locator(`${selector} .channel-choice button`);
-      await choices.first().waitFor();
+      await page.locator(`${selector} .online-payment`).waitFor();
       assert.equal(await page.locator(selector).evaluate(el => getComputedStyle(el, '::before').content), 'none');
-      assert.deepEqual(await choices.evaluateAll(items => items.map(el => el.getAttribute('aria-label'))), ['Som', 'QR', 'Gravação', 'Texto', 'Rádio']);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
       await page.getByRole('button', { name: 'Voltar ao universo', exact: true }).click();
     }
