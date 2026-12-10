@@ -23,7 +23,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const canvas=h('canvas',{class:'universe-canvas',tabindex:'0','aria-label':'Universo interativo. Arraste para mover. Use a pinça, a roda do mouse ou as teclas mais e menos para mudar o zoom.'});
   const g=canvas.getContext('2d');
   const back=h('button',{class:'universe-back material-command','aria-label':'Carteira','aria-expanded':'false',title:'Carteira',onclick:()=>toggleWallet()},materialIcon('wallet',30));
-  const brand=document.createElementNS('http://www.w3.org/2000/svg','svg');brand.setAttribute('viewBox','0 0 40 40');brand.setAttribute('aria-hidden','true');brand.innerHTML='<path d="M20 2 23 11 20 8 17 11Z M38 20 29 23 32 20 29 17Z M20 38 17 29 20 32 23 29Z M2 20 11 17 8 20 11 23Z" fill="#c6b79a"/><circle cx="20" cy="20" r="13" fill="none" stroke="#c6b79a" stroke-opacity=".65" stroke-width=".7"/><path d="M20 11 22 18 29 20 22 22 20 29 18 22 11 20 18 18Z" fill="#d4c7ac"/>';
+  const brand=document.createElementNS('http://www.w3.org/2000/svg','svg');brand.setAttribute('viewBox','0 0 64 64');brand.setAttribute('aria-hidden','true');brand.innerHTML='<circle cx="32" cy="32" r="26" fill="none" stroke="#d49b38" stroke-opacity=".75" stroke-width="2.4" stroke-dasharray="28 12.8" stroke-dashoffset="6"/><circle cx="32" cy="32" r="19" fill="none" stroke="#d49b38" stroke-opacity=".9" stroke-width="2.2" stroke-dasharray="20 9.8" stroke-dashoffset="4"/><polygon points="32,18 44,25 32,32 20,25" fill="#f5d08a"/><polygon points="20,25 32,32 32,46 20,39" fill="#b57d24"/><polygon points="44,25 32,32 32,46 44,39" fill="#d49b38"/>';
   const title=h('div',{class:'universe-wordmark'},brand,h('span',{},'Blokun'));
   const network=h('div',{class:'universe-network'},'Rede de teste · BLUN pós-quântico');
   const internet = h('button', { class: 'universe-internet material-command', type: 'button', role: 'switch', 'aria-label': 'Internet do Blokun',
@@ -232,13 +232,13 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const t=(now||0)*.00038*(active?1.7:1);
     const rotY=t+angle*.7,rotX=.54+Math.sin(t*.55)*.14,rotZ=Math.cos(t*.38)*.08;
     const cyR=Math.cos(rotY),syR=Math.sin(rotY),cxR=Math.cos(rotX),sxR=Math.sin(rotX),czR=Math.cos(rotZ),szR=Math.sin(rotZ);
-    const breath=reduced()?0:(.5+.5*Math.sin(t*1.05));
-    const frag=reduced()?0:(.02+.12*(breath*breath)+(active?.10:0));
+    const open=reduced()?0:miningBlend;
+    const pulse=reduced()?0:(.5+.5*Math.sin(t*2.2));
     const faces=[];
-    const half=0.43;
     for(let ci=0;ci<SUB_CUBES.length;ci++){
       const c=SUB_CUBES[ci];
-      const sp=0.92+frag*(0.24+c.dist*0.20)+Math.sin(t*1.4+c.phase)*frag*0.04;
+      const half=c.core?(0.43+open*0.18):(0.43-open*0.04);
+      const sp=0.89+open*(0.52+c.dist*0.32+pulse*0.10)+Math.sin(t*1.8+c.phase)*open*0.07;
       const bx=c.ix*sp,by=c.iy*sp,bz=c.iz*sp;
       const pts=new Array(8);
       for(let vi=0;vi<8;vi++){
@@ -259,7 +259,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
         if(nz<=0)continue;
         const nl=Math.hypot(nx,ny,nz)||1;
         const lum=Math.max(0.06,(nx*LIGHT.x+ny*LIGHT.y+nz*LIGHT.z)/nl*.72+.32);
-        faces.push({p0,p1,p2,p3,z:(p0.z+p1.z+p2.z+p3.z)*.25,lum,gold:c.core||active});
+        faces.push({p0,p1,p2,p3,z:(p0.z+p1.z+p2.z+p3.z)*.25,lum,gold:c.core});
       }
     }
     faces.sort((a,b)=>a.z-b.z);
