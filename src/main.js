@@ -1,10 +1,10 @@
 import {shouldLock,transferDeadline} from './ui/session-lock.js';
-// LUMEN v0.2 — ponto de entrada (Cadeia de Luz, rede de teste).
+// Blokun — ponto de entrada (protocolo P2P pós-quântico).
 import { h, svgIcon } from './ui/dom.js';
 import { logoSVG, celebrate } from './ui/visual.js';
 import { universeView } from './ui/universe.js';
 import {installProductArt,confirmationsTab,transactionRecordTab} from './ui/product-shell.js';
-import { walletTab, welcomeScreen, sendTab, receiveTab, chainTab, radioTab, vaultTab, getMiner, lockScreen, pinSetup } from './ui/tabs.js';
+import { walletTab, welcomeScreen, sendTab, receiveTab, chainTab, vaultTab, getMiner, lockScreen, pinSetup } from './ui/tabs.js';
 import { Chain, memoryChainStore } from './core/chain.js';
 import { indexedDbChainStore } from './core/store.js';
 import { KeyWallet, localKeyStore } from './core/keys.js';
@@ -19,12 +19,12 @@ import { guideTab, guideView } from './ui/guide.js';
 // Only transfers and technical inspection leave the universe.
 const HOME_ALIASES=new Set(['luz','universo','minerar','cofre','conectar']);
 const fromHash=location.hash.slice(1);
-let current=['enviar','receber','radio','cadeia','confirmacoes','guia'].includes(fromHash)?fromHash:'universo';
+let current=['enviar','receber','cadeia','confirmacoes','guia'].includes(fromHash)?fromHash:'universo';
 let homeIntent=HOME_ALIASES.has(fromHash)?fromHash:'universo';
 const TABS=[
   {id:'luz',view:walletTab},
   {id:'universo',view:(ctx,refresh,cleanup)=>universeView(ctx,getMiner(ctx),show,cleanup,local=>activeTransfer?h('p',{class:'whisper'},'Encerre a transferência antes de alterar as chaves da carteira.'):vaultTab(ctx,refresh,local))},
-  {id:'enviar',view:sendTab},{id:'receber',view:receiveTab},{id:'radio',view:radioTab},{id:'transacao',view:transactionRecordTab},{id:'guia',view:guideTab},
+  {id:'enviar',view:sendTab},{id:'receber',view:receiveTab},{id:'transacao',view:transactionRecordTab},{id:'guia',view:guideTab},
   {id:'cadeia',view:(ctx,refresh,cleanup)=>{
     const scan=chainTab(ctx,refresh,cleanup);
     const history=h('details',{class:'scan-history',open:current==='confirmacoes'},h('summary',{},'Confirmações de transferências'),confirmationsTab(ctx,refresh,cleanup));
@@ -38,7 +38,7 @@ function endTransfer(){if(!activeTransfer)return;const old=activeTransfer;active
 function transferNotice(){const t=activeTransfer;if(!t)return null;const status=h('span',{});const update=()=>{status.textContent=t.view.querySelector('.conversation-title')?.textContent||'Transferência aberta';};update();const observer=new MutationObserver(update);observer.observe(t.view,{childList:true,subtree:true,characterData:true});cleanup.add(()=>observer.disconnect());return h('aside',{class:'transfer-notice'},h('span',{role:'status','aria-live':'polite'},status),h('button',{class:'link',onclick:()=>show(t.id)},'Retomar'),h('button',{class:'link',onclick:()=>{if(window.confirm('Encerrar a comunicação? Uma transação já assinada continua no histórico.')){endTransfer();deadline=0;render();}}},'Encerrar'));}
 const navHost = h('div',{class:'product-nav-host',hidden:true});
 installProductArt();
-const startupStatus = h('p', { role: 'status' }, 'Abrindo o LUMEN…');
+const startupStatus = h('p', { role: 'status' }, 'Abrindo o Blokun…');
 const startupRetry = h('button', { class: 'link', type: 'button', hidden: true, onclick: (event) => {
   event.currentTarget.disabled = true;
   event.currentTarget.textContent = 'Abrindo…';
@@ -259,7 +259,7 @@ async function boot() {
   await nextTask();
   if (pageLeaving) return;
   const store = indexedDbChainStore(`lumen-${NET.id}`, { onBlocked() {
-    bootMessage('Feche as outras abas ou janelas do LUMEN para concluir a atualização. Esta tela continua sozinha.');
+    bootMessage('Feche as outras abas ou janelas do Blokun para concluir a atualização. Esta tela continua sozinha.');
     startupRetry.hidden = false;
   } });
   const chainStore = publicScan ? { ...memoryChainStore(), loadBlocks: store.loadBlocks } : store;
@@ -330,7 +330,7 @@ async function boot() {
   let primed = false;
   const watchWallet = () => {
     if (pageLeaving || locking || !wallet.ready) return;
-    const announce = primed && !activeTransfer && current !== 'radio';
+    const announce = primed && !activeTransfer && true;
     const items = wallet.history(chain, 25);
     for (const it of items) {
       if (it.kind === 'minerado') continue;
@@ -386,7 +386,7 @@ boot().catch(() => {
   clearView();
   ctx = null;
   if (pageLeaving) return;
-  startupStatus.textContent = 'Não foi possível abrir os dados locais do LUMEN.';
+  startupStatus.textContent = 'Não foi possível abrir os dados locais do Blokun.';
   startupRetry.hidden = false;
   main.replaceChildren(startup);
 }).finally(() => {
