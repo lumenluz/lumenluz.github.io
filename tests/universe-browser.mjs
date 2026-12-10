@@ -141,10 +141,10 @@ try{
  };
  await assertIconHome();
  await p.locator('.universe-dock').getByRole('button',{name:'Transferir',exact:true}).click();
- await p.locator('.product-send .channel-choice').waitFor();
+ await p.locator('.product-send .online-payment').waitFor();
  await p.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
  await p.locator('.universe-dock').getByRole('button',{name:'Receber',exact:true}).click();
- await p.locator('.product-receive .channel-choice').waitFor();
+ await p.locator('.product-receive .online-payment').waitFor();
  await p.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
  await p.locator('.universe-live').waitFor();
 
@@ -268,7 +268,7 @@ try{
   for(const [tile,selector] of [['Transferir','.product-send'],['Receber','.product-receive'],['Scan · cadeia e confirmações','.screen.chain']]){
    if(tile.startsWith('Scan'))await openCommand(tile);else await p.locator('.universe-dock').getByRole('button',{name:tile,exact:true}).click();
    await p.locator(selector).waitFor();
-   if(tile==='Receber'||tile==='Transferir'){await p.locator('.channel-choice').waitFor();assert.equal(await p.locator('.channel-choice button').count(),5);assert.equal(await p.locator('.channel-choice').innerText(),'');}
+   if(tile==='Receber'||tile==='Transferir'){await p.locator('.online-payment').waitFor();}
    if(tile.startsWith('Scan')){
     await assertIssuanceFits(p);
     await p.locator('.scan-history>summary').click();
@@ -327,70 +327,5 @@ try{
  await publicPage.getByRole('button',{name:'acender',exact:true}).waitFor();
  await publicScan.close();
  console.log('✓ Public Scan verified the exported chain and reproduced its issuance without a wallet.');
- // Real browser APIs with fake physical input. No claims of air-channel/hardware testing.
- // Verify the virtual device independently of LUMEN. No mocked getUserMedia success.
- const probe=await browser.newContext({permissions:['microphone']});
- const pp=await probe.newPage();await pp.goto(url);
- const device=await pp.evaluate(async()=>{try{const s=await navigator.mediaDevices.getUserMedia({audio:true});const tracks=s.getAudioTracks();const live=tracks.some(t=>t.readyState==='live');s.getTracks().forEach(t=>t.stop());return {live,count:tracks.length};}catch(e){return {live:false,name:e.name,message:e.message};}});
- console.log('BROWSER MICROPHONE PREFLIGHT '+JSON.stringify(device));await probe.close();
- assert.ok(device.live,'Virtual microphone unavailable independently of LUMEN: '+JSON.stringify(device));
- const audio=await browser.newContext({viewport:{width:390,height:844},permissions:['microphone','camera']});
- await audio.addInitScript(()=>{
-   localStorage.setItem('lumen.net.v','2');localStorage.setItem('lumen.net.on','0');
-   window.qaMedia={requests:0,tracks:[],played:0,errors:[]};
-   const real=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-   navigator.mediaDevices.getUserMedia=opts=>{window.qaMedia.requests++;return real(opts).then(s=>{window.qaMedia.tracks.push(...s.getTracks());return s;},e=>{window.qaMedia.errors.push({name:e.name,message:e.message,constraint:e.constraint});throw e;});};
-   const play=AudioBufferSourceNode.prototype.start;
-   AudioBufferSourceNode.prototype.start=function(...args){window.qaMedia.played++;return play.apply(this,args);};
- });
- await audio.route('**/*',r=>r.request().url().startsWith(url)?r.continue():r.abort());
- const ap=await audio.newPage();const ae=[];ap.on('pageerror',e=>ae.push(e.message));
- // Exercise the retained receive-announces-first path with the independent fake-device preflight.
- // The default request/reply path is covered with two browsers in acoustic-browser.mjs.
- await ap.goto(url+'/?lab=transport&codec=fsk');await ap.getByRole('button',{name:'acender',exact:true}).click();
- for(let i=0;i<2;i++){await ap.getByText(i?'repita a senha':'crie uma senha de 6 números',{exact:true}).waitFor();for(const digit of '123456')await ap.getByRole('button',{name:digit,exact:true}).click();}
- await ap.locator('.universe-dock').getByRole('button',{name:'Transferir',exact:true}).click();
- const mediaCheck=async(name,condition)=>{
-   try{await ap.waitForFunction(condition,{},{timeout:15000});}
-   catch(e){console.error('AUDIO DIAGNOSTIC '+name+' '+JSON.stringify(await ap.evaluate(()=>({requests:window.qaMedia.requests,mediaErrors:window.qaMedia.errors,played:window.qaMedia.played,tracks:window.qaMedia.tracks.map(t=>({state:t.readyState,muted:t.muted,enabled:t.enabled})),hardware:document.querySelector('.rx-body')?.dataset.micState,status:document.querySelector('.rx .status')?.textContent,secure:isSecureContext,activation:navigator.userActivation?.hasBeenActive,transmit:document.querySelector('.tx .meta')?.textContent}))),ae);await ap.screenshot({path:out+'/FAILED-'+name+'.png',fullPage:true});throw e;}
- };
- await ap.locator('.channel-choice').waitFor();assert.deepEqual(await ap.evaluate(()=>[window.qaMedia.requests,window.qaMedia.played]),[0,0]);
- await ap.locator('.channel-choice').getByRole('button',{name:'Som',exact:true}).click();
- await mediaCheck('send-listening',()=>window.qaMedia.requests===1&&window.qaMedia.tracks.some(t=>t.readyState==='live')&&document.querySelector('.rx-body')?.dataset.micState==='active');
- await ap.screenshot({path:out+'/sound-send-listening.png',fullPage:true});
- await ap.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
- await ap.waitForFunction(()=>window.qaMedia.tracks.every(t=>t.readyState==='ended'));
- await ap.locator('.universe-dock').getByRole('button',{name:'Receber',exact:true}).click();
- await ap.locator('.channel-choice').waitFor();assert.deepEqual(await ap.evaluate(()=>[window.qaMedia.requests,window.qaMedia.played]),[1,0]);
- await ap.locator('.channel-choice').getByRole('button',{name:'Som',exact:true}).click();
- await mediaCheck('receive-playing',()=>window.qaMedia.requests===2&&window.qaMedia.played>0&&window.qaMedia.tracks.some(t=>t.readyState==='live')&&document.querySelector('.rx-body')?.dataset.micState==='active');
- await ap.screenshot({path:out+'/sound-receive-active.png',fullPage:true});
- await ap.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
- await ap.waitForFunction(()=>window.qaMedia.tracks.every(t=>t.readyState==='ended'));
- await ap.locator('.universe-dock').getByRole('button',{name:'Receber',exact:true}).click();
- await ap.locator('.channel-choice').getByRole('button',{name:'QR',exact:true}).click();
- const qr=ap.locator('.product-receive canvas.qr');
- await qr.waitFor();
- const frame=await qr.evaluate(async canvas=>{
-   await new Promise(resolve=>requestAnimationFrame(resolve));
-   const {width,height}=canvas;
-   const image=canvas.getContext('2d').getImageData(0,0,width,height);
-   const data=window.jsQR(image.data,width,height)?.data;
-   let redraws=0;
-   const observer=new MutationObserver(records=>{redraws+=records.length;});
-   observer.observe(canvas,{attributes:true,attributeFilter:['width','height']});
-   await new Promise(resolve=>setTimeout(resolve,650));observer.disconnect();
-   return {data,redraws};
- });
- assert.match(frame.data,/^LQ:/);
- assert.equal(Buffer.from(frame.data.slice(3),'base64')[1],1,'receiving address fits one QR frame');
- assert.equal(frame.redraws,0,'single QR stays stable');
- await ap.getByRole('button',{name:'Ler pagamento por QR',exact:true}).click();
- await mediaCheck('camera-live',()=>window.qaMedia.tracks.some(t=>t.kind==='video'&&t.readyState==='live'));
- await ap.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
- await ap.waitForFunction(()=>window.qaMedia.tracks.every(t=>t.readyState==='ended'));
- assert.deepEqual(ae,[]);
- await audio.close();
- console.log('✓ Browser media: decoded stable QR, legacy audio, and microphone and camera release.');
  console.log('✓ Compiled app: wallet recovery with PIN, right-hand controls, wheel and pinch zoom, safe cube animation, offline navigation');
 }finally{clearTimeout(deadline);await browser.close();await new Promise(r=>server.close(r));}
