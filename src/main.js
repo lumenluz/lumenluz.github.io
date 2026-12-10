@@ -52,7 +52,7 @@ const startup = h('div', { class: 'startup' }, startupStatus, h('div', { class: 
 const main = h('main', { class: 'view' }, startup);
 const heightEl = h('span', { class: 'net' });
 const menuBtn=h('span',{class:'hidden','aria-hidden':'true'});
-const brandBtn = h('button', { class: 'brand', disabled: true, 'aria-label':'Voltar ao universo', onclick: () => show('universo'), html: `${logoSVG(28)}<b>LUMEN</b>` });
+const brandBtn = h('button', { class: 'brand', disabled: true, 'aria-label':'Voltar ao universo', onclick: () => show('universo'), html: `${logoSVG(28)}<b>Blokun</b>` });
 let ctx = null, pageLeaving = false, bootWallet = null;
 let stallTimer;
 
