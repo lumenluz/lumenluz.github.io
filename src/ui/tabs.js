@@ -342,9 +342,9 @@ export function welcomeScreen(start, restoreWallet = null) {
   const ignite = h('button', { class: 'ignite', type: 'button', onclick: () => action(ignite, start) }, h('i'), h('span', {}, 'acender'));
   root.append(
     h('div', { class: 'brand-big', html: logoSVG(64) }),
-    h('h1', { class: 'wordmark' }, 'LUMEN'),
-    h('p', { class: 'tagline' }, 'dinheiro feito de luz'),
-    ignite, h('p', { class: 'promise' }, 'rede de teste · comunicação por som, luz e internet opcional'));
+    h('h1', { class: 'wordmark' }, 'Blokun'),
+    h('p', { class: 'tagline' }, 'protocolo monetário pós-quântico'),
+    ignite, h('p', { class: 'promise' }, 'rede de teste · assinaturas W-OTS+ e mineração justa'));
   if (restoreWallet) {
     const confirm = h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Restaurar carteira', onclick: () => action(confirm, () => restoreWallet(input.value)) }, svgIcon('check', 18));
     const restore = h('div', { class: 'restore hidden' }, input, confirm);
@@ -416,9 +416,8 @@ function channelChoice(onChoose){
  const options=[['mic','Som','sound'],['cam','QR','light'],['file','Gravação','file'],['text','Texto','text'],['radio','Rádio','radio']];
  return h('div',{class:'channel-choice',role:'group','aria-label':'Meios de conexão'},...options.map(([mode,label,icon])=>h('button',{class:'material-command channel-choice-symbol',type:'button',title:label,'aria-label':label,'data-channel':mode,onclick:()=>mode==='radio'?go('radio'):onChoose(mode)},materialIcon(icon,42))));
 }
-function paymentMethods(online, offline) {
-  return h('div', { class: 'payment-methods' }, online,
-    h('section', { class: 'offline-methods', 'aria-label': 'Outros meios' }, h('h3', {}, 'Outros meios'), channelChoice(offline)));
+function paymentMethods(online) {
+  return h('div', { class: 'payment-methods' }, online);
 }
 function paymentRecord(ctx, record) {
   ctx.transferRecord = record;
