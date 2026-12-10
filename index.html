@@ -4,22 +4,28 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#07080a" />
-  <meta name="description" content="LUMEN — protocolo monetário P2P offline-first: carteiras, mineração e transferências por som e luz com assinaturas pós-quânticas baseadas em hash." />
+  <meta name="description" content="Blokun — protocolo monetário P2P offline-first: carteiras, mineração justa e transferências por som, luz e rádio com assinaturas pós-quânticas." />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' blob: data:; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; connect-src 'self' wss:; media-src 'self' blob: mediastream:; worker-src 'self' blob:; manifest-src 'self';" />
-  <title>LUMEN · dinheiro em som e luz</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Ccircle cx='20' cy='20' r='12' fill='%23ffb547'/%3E%3Ccircle cx='20' cy='20' r='4' fill='%23fff8e6'/%3E%3C/svg%3E" />
+  <title>Blokun · protocolo soberano offline-first</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2307080a'/%3E%3Ccircle cx='32' cy='32' r='24' fill='none' stroke='%23d49b38' stroke-width='2.6' stroke-dasharray='26 11.7' stroke-dashoffset='6'/%3E%3Ccircle cx='32' cy='32' r='17' fill='none' stroke='%23d49b38' stroke-width='2.4' stroke-dasharray='18 8.7' stroke-dashoffset='4'/%3E%3Cpolygon points='32,20 42,26 32,32 22,26' fill='%23f5d08a'/%3E%3Cpolygon points='22,26 32,32 32,44 22,38' fill='%23b57d24'/%3E%3Cpolygon points='42,26 32,32 32,44 42,38' fill='%23d49b38'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="src/styles.css" />
 </head>
 <body>
-  <div id="app"><main class="startup" id="lumen-startup-fallback"><p role="status">Abrindo o LUMEN…</p><button type="button" class="link" hidden onclick="location.reload()">Tentar novamente</button></main></div>
-  <noscript>O LUMEN precisa de JavaScript (roda 100% local, sem rede).</noscript>
+  <div id="app"><main class="startup" id="lumen-startup-fallback"><p role="status">Abrindo o Blokun…</p><button type="button" class="link" hidden onclick="location.reload()">Tentar novamente</button></main></div>
+  <noscript>O Blokun precisa de JavaScript (roda 100% local, sem rede).</noscript>
   <script>
     setTimeout(() => {
       const fallback = document.getElementById('lumen-startup-fallback');
       if (!fallback) return;
-      fallback.querySelector('p').textContent = 'O LUMEN está demorando a abrir.';
+      fallback.querySelector('p').textContent = 'O Blokun está demorando a abrir.';
       fallback.querySelector('button').hidden = false;
     }, 12000);
+    if ('serviceWorker' in navigator && location.protocol === 'https:') {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
   </script>
   <!-- Bibliotecas vendorizadas (sem CDN): geração e leitura de QR -->
   <script src="src/vendor/qrcode.js"></script>
