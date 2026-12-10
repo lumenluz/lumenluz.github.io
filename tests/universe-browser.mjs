@@ -57,10 +57,10 @@ try{
  // Unlock/setup now lands directly in the immersive home, not a separate preview.
  await p.locator('.universe-live').waitFor({timeout:20000});
  await p.locator('.universe-live').waitFor({timeout:10000});
- await p.getByText('Rede de teste · LMN sem valor',{exact:true}).waitFor();
+ await p.getByText('Rede de teste · BLUN pós-quântico',{exact:true}).waitFor();
  assert.deepEqual(await p.evaluate(()=>[localStorage.getItem('lumen.net.v'),localStorage.getItem('lumen.net.on')]),['3','0']);
  assert.deepEqual(sockets,[],'fresh wallet must not contact external relays');assert.deepEqual(external,[],'fresh wallet must not request external resources');
- const networkSwitch=p.getByRole('switch',{name:'Internet do LUMEN'});
+ const networkSwitch=p.getByRole('switch',{name:'Internet do Blokun'});
  const syncBadge=p.locator('.universe-verification');
  assert.equal(await networkSwitch.getAttribute('aria-checked'),'false');
  await p.getByText('Sincronização pendente',{exact:true}).waitFor();
@@ -118,7 +118,7 @@ try{
      return {label:e.getAttribute('aria-label'), text:e.innerText, rect:rect.toJSON(),
        hit:e.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2))};
    }));
-   assert.deepEqual(keys.map(key=>key.label),['Carteira','Internet do LUMEN','Operações','Estação de rádio','Mineração']);
+   assert.deepEqual(keys.map(key=>key.label),['Carteira','Internet do Blokun','Operações','Mineração']);
    const width=await p.evaluate(()=>innerWidth);
    assert.ok(keys.every(({rect,text,hit})=>rect.x>width/2&&rect.width>=44&&rect.height>=44&&!text.trim()&&hit),'right-hand controls are independent and tappable');
    assert.ok(keys.every(({rect},i)=>rect.x===keys[0].rect.x&&(!i||rect.y>keys[i-1].rect.bottom)),'single right column');
@@ -389,29 +389,8 @@ try{
  await mediaCheck('camera-live',()=>window.qaMedia.tracks.some(t=>t.kind==='video'&&t.readyState==='live'));
  await ap.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
  await ap.waitForFunction(()=>window.qaMedia.tracks.every(t=>t.readyState==='ended'));
- const beforeRadio=await ap.evaluate(()=>window.qaMedia.requests);
- await ap.locator('.universe-dock').getByRole('button',{name:'Receber',exact:true}).click();
- await ap.locator('.channel-choice').getByRole('button',{name:'Rádio',exact:true}).click();
- await ap.getByRole('heading',{name:'Estação de rádio'}).waitFor();
- assert.equal(await ap.evaluate(()=>window.qaMedia.requests),beforeRadio,'radio needs an explicit listening gesture');
- await ap.getByText('Sincronização por rádio pendente',{exact:true}).waitFor();
- await ap.getByRole('button',{name:'Escutar rádio',exact:true}).click();
- await mediaCheck('radio-listening',()=>document.querySelector('.radio-antenna')?.dataset.signal==='listening'&&window.qaMedia.tracks.some(t=>t.kind==='audio'&&t.readyState==='live'));
- await ap.getByRole('button',{name:'Parar escuta',exact:true}).click();
- await ap.waitForFunction(()=>window.qaMedia.tracks.every(t=>t.readyState==='ended'));
- const station=await new Chain().init();
- const reply=radioReply(station,decodePacket(radioRequest(station)).hashes).packet;
- const wav=await packetArchive(reply,{repeat:1});
- await ap.getByText('Importar pacote ou gravação',{exact:true}).click();
- const [radioFile]=await Promise.all([ap.waitForEvent('filechooser'),ap.locator('.radio-station').getByText('.wav · .mp3 · gravação',{exact:true}).click()]);
- await radioFile.setFiles({name:'estacao.wav',mimeType:'audio/wav',buffer:Buffer.from(await wav.blob.arrayBuffer())});
- await ap.getByText('Sincronizado com a ponta anunciada · #0',{exact:true}).waitFor();
- await ap.getByRole('button',{name:'Voltar ao universo',exact:true}).click();
- assert.equal(await ap.locator('.universe-radio').getAttribute('data-synchronized'),'false','the antenna requires a fresh audio input');
- assert.equal(await ap.locator('.universe-verification').getAttribute('data-verified'),'false','a WAV import is not live radio evidence');
  assert.deepEqual(ae,[]);
  await audio.close();
  console.log('✓ Browser media: decoded stable QR, legacy audio, and microphone and camera release.');
- console.log('✓ Radio: explicit capture and release, WAV decoding, verified local tip and antenna on the home screen.');
  console.log('✓ Compiled app: wallet recovery with PIN, right-hand controls, wheel and pinch zoom, safe cube animation, offline navigation');
 }finally{clearTimeout(deadline);await browser.close();await new Promise(r=>server.close(r));}
