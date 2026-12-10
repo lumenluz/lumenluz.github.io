@@ -77,7 +77,7 @@ async function migrate(browser, version) {
     assert.equal(await page.locator('.pin-dots .on').count(), 5);
     assert.equal(await legacy.evaluate(() => !!window.qaUpgradeStarted), false);
     await page.getByRole('button', { name: '6', exact: true }).click();
-    await page.getByRole('status').filter({ hasText: 'Feche as outras abas ou janelas do LUMEN' }).waitFor();
+    await page.getByRole('status').filter({ hasText: 'Feche as outras abas ou janelas do Blokun' }).waitFor();
     assert.equal(await page.locator('.universe-live').count(), 0, 'a senha não pula a verificação local');
     await legacy.close();
     assert.equal(await page.evaluate(key => localStorage.getItem(key), walletKey), walletRecord);
@@ -95,14 +95,14 @@ async function migrate(browser, version) {
     await page.locator('.universe-live').waitFor();
     await page.evaluate(key => {
       localStorage.setItem(key, 'diagnóstico antigo');
-      dispatchEvent(new CustomEvent('lumen:go', { detail: 'radio' }));
+      dispatchEvent(new CustomEvent('lumen:go', { detail: 'cadeia' }));
     }, diagnosticKey);
-    await page.locator('.radio-station').waitFor();
+    await page.locator('.scan-history').waitFor();
     await page.evaluate(() => dispatchEvent(new CustomEvent('lumen:go', { detail: 'trancar' })));
     await pinScreen(page).waitFor();
     assert.equal(new URL(page.url()).hash, '');
     assert.equal(await page.evaluate(key => localStorage.getItem(key), diagnosticKey), null);
-    assert.equal(await page.locator('.radio-station').count(), 0);
+    assert.equal(await page.locator('.scan-history').count(), 0);
     await page.reload();
     await openPin(page);
     for (const digit of '123456') await page.getByRole('button', { name: digit, exact: true }).click();
@@ -125,7 +125,7 @@ async function retryStorage(browser) {
     const page = await ctx.newPage();
     await page.goto(url);
     await enter(page).click();
-    await page.getByText('Não foi possível abrir os dados locais do LUMEN.', { exact: true }).waitFor();
+    await page.getByText('Não foi possível abrir os dados locais do Blokun.', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Tentar novamente' }).click();
     await page.getByRole('button', { name: 'acender', exact: true }).waitFor();
   } finally { await ctx.close(); }
@@ -160,10 +160,10 @@ async function cachedPublicFiles(browser, engine) {
     assert.deepEqual(stored.requests, ['icon.svg', 'index.html', 'manifest.webmanifest'].map(file => url + file));
     assert.ok(stored.html.includes(`content="${build}"`));
     const verifyCached = async offline => {
-      await offline.goto(`${url}#radio`);
+      await offline.goto(`${url}#cadeia`);
       await openPin(offline);
       assert.equal(await offline.locator('meta[name=lumen-build]').getAttribute('content'), build);
-      assert.equal(await offline.locator('.radio-station').count(), 0);
+      assert.equal(await offline.locator('.scan-history').count(), 0);
       const download = await offline.evaluate(async () => (await fetch('./index.html')).text());
       assert.equal(download, stored.html);
     };
@@ -340,7 +340,7 @@ async function sameJourney(browser, profile) {
     const rail = page.getByRole('navigation', { name: 'Controles do Universo' });
     await rail.waitFor();
     assert.deepEqual(await rail.locator('.material-command').evaluateAll(items => items.map(el => el.getAttribute('aria-label'))),
-      ['Carteira', 'Internet do LUMEN', 'Operações', 'Estação de rádio', 'Mineração']);
+      ['Carteira', 'Internet do Blokun', 'Operações', 'Mineração']);
     for (const [label, selector] of [['Transferir', '.product-send'], ['Receber', '.product-receive']]) {
       await page.getByRole('button', { name: label, exact: true }).click();
       const choices = page.locator(`${selector} .channel-choice button`);
