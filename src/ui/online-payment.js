@@ -21,7 +21,7 @@ function watchInternet(cleanup, update) {
 function internetControl(ctx, cleanup) {
   const status = h('span', { role: 'status' });
   const toggle = h('button', { type: 'button', class: 'link', onclick: () => ctx.setInternet(!ctx.net.running) });
-  const bar = h('div', { class: 'payment-network' }, materialIcon('internet', 22), status, toggle);
+  const bar = h('div', { class: 'payment-network', hidden: true }, materialIcon('internet', 22), status, toggle);
   watchInternet(cleanup, () => {
     const connected = internetReady(ctx);
     bar.dataset.connected = String(connected);
@@ -137,9 +137,9 @@ export function internetSend(ctx, cleanup, { fee, authorize, openRecord }) {
     'aria-label': 'Ler QR do endereço', 'aria-expanded': 'false', onclick: () => void toggleScanner() }, materialIcon('camera', 22));
   const form = h('form', { class: 'payment-form' }, h('div', { class: 'payment-recipient' },
     h('label', {}, h('span', {}, 'Endereço do destinatário'), address), scan), preview,
-    h('label', {}, h('span', {}, 'Valor em LMN'), amount), balance, error, review);
+    h('label', {}, h('span', {}, 'Valor em BLUN'), amount), balance, error, review);
   const details = h('div', { class: 'payment-review', hidden: true });
-  const updateBalance = () => { balance.textContent = `${fmtLMN(wallet.balance(chain).spendable)} LMN confirmados · rede ${NET.id}`; };
+  const updateBalance = () => { balance.textContent = `${fmtLMN(wallet.balance(chain).spendable)} BLUN confirmados · rede ${NET.id}`; };
   updateBalance();
   cleanup.add(chain.onChange(updateBalance));
   cleanup.add(() => { alive = false; closeScanner(); });
@@ -147,7 +147,7 @@ export function internetSend(ctx, cleanup, { fee, authorize, openRecord }) {
   async function recipient(text) {
     let dest;
     try { dest = await addressFromText(text); }
-    catch { throw Error('Confira o endereço LUMEN (lm1…).'); }
+    catch { throw Error('Confira o endereço Blokun (lm1…).'); }
     if (wallet.isMine(toHex(dest))) throw Error('Este endereço é da sua carteira.');
     return dest;
   }
@@ -171,7 +171,7 @@ export function internetSend(ctx, cleanup, { fee, authorize, openRecord }) {
       reading = true;
       lastText = text;
       try {
-        if (text.length > address.maxLength) throw Error('Confira o endereço LUMEN (lm1…).');
+        if (text.length > address.maxLength) throw Error('Confira o endereço Blokun (lm1…).');
         const formatted = await addressToText(await recipient(text));
         if (camera !== reader) return;
         address.value = formatted;
@@ -224,7 +224,7 @@ export function internetSend(ctx, cleanup, { fee, authorize, openRecord }) {
         edit.disabled = confirm.disabled = true;
         let signed = null;
         try {
-          if (!await authorize(`Enviar ${fmtLMN(value)} LMN`) || !alive || wallet.locked) return;
+          if (!await authorize(`Enviar ${fmtLMN(value)} BLUN`) || !alive || wallet.locked) return;
           if (!internetReady(ctx)) throw Error('A conexão caiu. Conecte e tente de novo.');
           feedback.textContent = 'Assinando…';
           signed = await wallet.pay(chain, dest, value, fee, { channel: 'internet' });
@@ -241,8 +241,8 @@ export function internetSend(ctx, cleanup, { fee, authorize, openRecord }) {
           if (alive && signed) openRecord({ txid: signed.txidHex, value, kind: 'enviado', receipt: 'internet' });
         }
       } }, materialIcon('send', 22), 'Enviar');
-      details.replaceChildren(h('strong', { class: 'payment-review-amount' }, `${fmtLMN(value)} LMN`),
-        h('code', { class: 'payment-address' }, fullAddress), h('small', {}, `Taxa ${fmtLMN(fee)} LMN · Total ${fmtLMN(value + fee)} LMN`),
+      details.replaceChildren(h('strong', { class: 'payment-review-amount' }, `${fmtLMN(value)} BLUN`),
+        h('code', { class: 'payment-address' }, fullAddress), h('small', {}, `Taxa ${fmtLMN(fee)} LMN · Total ${fmtLMN(value + fee)} BLUN`),
         feedback, h('div', { class: 'payment-review-actions' }, edit, confirm));
       form.hidden = true;
       details.hidden = false;
