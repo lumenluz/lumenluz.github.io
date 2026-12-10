@@ -204,8 +204,8 @@ export function emissionWave(){
 
 /** Marca LUMEN: ponto de luz + ondas (som) + raio (luz). */
 export function logoSVG(size = 28) {
-  // The same compact LUMEN signature used in the universe; brand, not celestial illustration.
-  return `<svg width="${size}" height="${size}" viewBox="0 0 40 40" fill="none" aria-hidden="true"><path d="M20 2 23 11 20 8 17 11Z M38 20 29 23 32 20 29 17Z M20 38 17 29 20 32 23 29Z M2 20 11 17 8 20 11 23Z" fill="#c6b79a"/><circle cx="20" cy="20" r="13" stroke="#c6b79a" stroke-opacity=".65" stroke-width=".7"/><path d="M20 11 22 18 29 20 22 22 20 29 18 22 11 20 18 18Z" fill="#d4c7ac"/></svg>`;
+  // Marca geométrica Blokun: bloco isométrico central envolto por anéis concêntricos em âmbar fosco.
+  return `<svg width="${size}" height="${size}" viewBox="0 0 64 64" fill="none" aria-hidden="true"><circle cx="32" cy="32" r="26" stroke="#d49b38" stroke-opacity=".75" stroke-width="2.2" stroke-dasharray="28 12.8" stroke-dashoffset="6"/><circle cx="32" cy="32" r="19" stroke="#d49b38" stroke-opacity=".9" stroke-width="2" stroke-dasharray="20 9.8" stroke-dashoffset="4"/><polygon points="32,18 44,25 32,32 20,25" fill="#f5d08a"/><polygon points="20,25 32,32 32,46 20,39" fill="#b57d24"/><polygon points="44,25 32,32 32,46 44,39" fill="#d49b38"/></svg>`;
 }
 
 
