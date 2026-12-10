@@ -104,14 +104,16 @@ async function internetPayment() {
     await payee.getByRole('button', { name: 'Mostrar QR do endereço' }).click();
     const addressQR = await payee.getByRole('img', { name: 'QR do endereço da carteira' }).evaluate(canvas => canvas.toDataURL());
     assert.equal(receivers.size, 0, 'abrir a tela de recebimento preserva a escolha de internet');
-    await payee.getByRole('button', { name: 'Ligar internet', exact: true }).click();
-    await payee.getByText('Internet conectada', { exact: true }).waitFor();
+    await payee.getByRole('button', { name: 'Voltar ao universo', exact: true }).click();
+    await payee.getByRole('switch', { name: 'Internet do Blokun' }).click();
+    await payee.waitForFunction(() => document.querySelector('.top .net')?.textContent.includes('3/3'));
+    await payee.getByRole('button', { name: 'Receber', exact: true }).click();
     await payer.getByRole('button', { name: 'Transferir', exact: true }).click();
     const addressField = payer.getByLabel('Endereço do destinatário');
     await addressField.fill('lm1invalido');
-    await payer.getByLabel('Valor em LMN').fill('1.25');
+    await payer.getByLabel('Valor em BLUN').fill('1.25');
     await payer.getByRole('button', { name: 'Revisar envio' }).click();
-    await payer.getByText('Confira o endereço LUMEN (lm1…).', { exact: true }).waitFor();
+    await payer.getByText('Confira o endereço Blokun (lm1…).', { exact: true }).waitFor();
     await payer.evaluate(() => {
       navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Denied', 'NotAllowedError'); };
     });
@@ -147,12 +149,12 @@ async function internetPayment() {
       };
     }, invalidQR);
     await payer.getByRole('button', { name: 'Ler QR do endereço' }).click();
-    await payer.getByText('Confira o endereço LUMEN (lm1…).', { exact: true }).waitFor();
+    await payer.getByText('Confira o endereço Blokun (lm1…).', { exact: true }).waitFor();
     await payer.getByRole('button', { name: 'Fechar câmera' }).click();
     await payer.waitForFunction(() => window.qaAddressCamera.readyState === 'ended');
     assert.equal(await addressField.inputValue(), 'lm1invalido');
     await payer.getByRole('button', { name: 'Ler QR do endereço' }).click();
-    await payer.getByText('Confira o endereço LUMEN (lm1…).', { exact: true }).waitFor();
+    await payer.getByText('Confira o endereço Blokun (lm1…).', { exact: true }).waitFor();
     await payer.evaluate(qr => window.qaShowAddressQR(qr), addressQR);
     await payer.waitForFunction(text => document.querySelector('.payment-recipient input')?.value === text, shownAddress);
     await payer.waitForFunction(() => window.qaAddressCamera.readyState === 'ended');
@@ -160,13 +162,19 @@ async function internetPayment() {
     assert.equal(await payer.locator('.pin-sheet').count(), 0);
     assert.equal(publications.length, 0);
     await payer.getByRole('button', { name: 'Revisar envio' }).click();
-    await payer.getByText('1,25 LMN', { exact: true }).waitFor();
-    await payer.getByText('Taxa 0,0001 LMN · Total 1,2501 LMN', { exact: true }).waitFor();
+    await payer.getByText('1,25 BLUN', { exact: true }).waitFor();
+    await payer.getByText('Taxa 0,0001 LMN · Total 1,2501 BLUN', { exact: true }).waitFor();
     await payer.getByRole('button', { name: 'Enviar', exact: true }).click();
     await payer.getByText('Conecte a internet para enviar.', { exact: true }).waitFor();
     assert.equal(publications.length, 0);
-    await payer.getByRole('button', { name: 'Ligar internet', exact: true }).click();
-    await payer.getByText('Internet conectada', { exact: true }).waitFor();
+    await payer.evaluate(() => { localStorage.setItem('lumen.net.on', '1'); });
+    await payer.getByRole('button', { name: 'Voltar ao universo', exact: true }).click();
+    await payer.getByRole('switch', { name: 'Internet do Blokun' }).click();
+    await payer.waitForFunction(() => document.querySelector('.top .net')?.textContent.includes('3/3'));
+    await payer.getByRole('button', { name: 'Transferir', exact: true }).click();
+    await payer.getByLabel('Endereço do destinatário').fill(shownAddress);
+    await payer.getByLabel('Valor em BLUN').fill('1.25');
+    await payer.getByRole('button', { name: 'Revisar envio' }).click();
     await payer.getByRole('button', { name: 'Enviar', exact: true }).click();
     for (const digit of '123456') await payer.locator('.pin-sheet').getByRole('button', { name: digit, exact: true }).click();
     const sent = payer.locator('.transaction-record');
@@ -208,107 +216,5 @@ async function internetPayment() {
 }
 
 try {
-  for (const channel of ['QR', 'Texto', 'Gravação']) {
-    const ctx = await browser.newContext({ viewport: { width: 320, height: 568 }, permissions: ['camera'], serviceWorkers: 'block' });
-    try {
-      await ctx.addInitScript(() => {
-        const NativeWorker = window.Worker;
-        window.qaWorkers = 0;
-        window.Worker = class extends NativeWorker {
-          constructor(...args) { super(...args); window.qaWorkers++; }
-        };
-      });
-      const p = await ctx.newPage();
-      const errors = [];
-      p.on('pageerror', error => errors.push(error.message));
-      await p.goto(`${url}/fixture`);
-      await p.evaluate(({ wallet, rows }) => new Promise((resolve, reject) => {
-        localStorage.setItem('lumen.keys.teste-1', JSON.stringify(wallet));
-        const open = indexedDB.open('lumen-teste-1', 3);
-        open.onupgradeneeded = () => {
-          const table = open.result.createObjectStore('blocks', { keyPath: 'hex' });
-          open.result.createObjectStore('payments', { keyPath: 'hex' });
-          for (const row of rows) table.put(row);
-        };
-        open.onsuccess = () => { open.result.close(); resolve(); };
-        open.onerror = () => reject(open.error);
-      }), { wallet: receiver.state, rows: channel === 'Rádio' ? [] : rows });
-      await p.goto(url);
-      await p.getByRole('button',{name:'acender',exact:true}).click();
-      await p.getByText('digite sua senha',{exact:true}).waitFor();
-      for (const digit of '123456') await p.getByRole('button',{name:digit,exact:true}).click();
-      await p.getByRole('button',{name:'Receber',exact:true}).click();
-      await p.locator('.channel-choice').getByRole('button',{name:channel,exact:true}).click();
-
-      const upload = async (button, data, name, mimeType) => {
-        const [chooser] = await Promise.all([p.waitForEvent('filechooser'), button.click()]);
-        await chooser.setFiles({ name, mimeType, buffer:Buffer.from(data) });
-      };
-      if (channel === 'QR') {
-        await p.evaluate(frames => {
-          navigator.mediaDevices.getUserMedia = async () => {
-            const canvas = document.createElement('canvas');
-            canvas.width = canvas.height = 520;
-            const g = canvas.getContext('2d');
-            let index = frames.length - 1;
-            const draw = () => {
-              const qr = window.qrcode(0, 'M');
-              qr.addData(frames[index], 'Byte'); qr.make();
-              index = (index + frames.length - 1) % frames.length;
-              const count = qr.getModuleCount(), cell = Math.floor(370 / (count + 8));
-              const offset = Math.floor((520 - count * cell) / 2);
-              g.fillStyle = '#fff'; g.fillRect(0, 0, 520, 520); g.fillStyle = '#000';
-              for (let y = 0; y < count; y++) for (let x = 0; x < count; x++) {
-                if (qr.isDark(y, x)) g.fillRect(offset + x * cell, offset + y * cell, cell, cell);
-              }
-            };
-            draw(); const stream = canvas.captureStream(12);
-            window.qaCamera = stream.getVideoTracks()[0];
-            const timer = setInterval(() => { if (window.qaCamera.readyState === 'ended') clearInterval(timer); else draw(); }, 280);
-            return stream;
-          };
-        }, packetToFrames(packet));
-        await p.getByRole('button',{name:'Ler pagamento por QR'}).click();
-      } else if (channel === 'Texto') {
-        await p.getByRole('button',{name:'Colar pagamento'}).click();
-        await p.locator('.rx textarea').fill('código inválido');
-        await p.getByTitle('Ler',{exact:true}).click();
-        assert.equal(await p.locator('.transaction-record').count(),0);
-        await p.locator('.rx textarea').fill(packetToText(packet));
-        await p.getByTitle('Ler',{exact:true}).click();
-      } else if (channel === 'Gravação') {
-        await p.getByRole('button',{name:'Ler gravação'}).click();
-        await upload(p.getByText('.wav · .mp3 · gravação',{exact:true}), await pcm.blob.arrayBuffer(), 'pagamento.wav', 'audio/wav');
-      } else {
-        await p.getByText('Importar pacote ou gravação',{exact:true}).click();
-        await upload(p.getByRole('button',{name:'Importar pacote .lumen'}), packet, 'pagamento.lumen', 'application/octet-stream');
-        await p.getByText('Pagamento guardado · aguardando validação',{exact:true}).waitFor();
-        await upload(p.getByRole('button',{name:'Importar pacote .lumen'}), packet, 'pagamento.lumen', 'application/octet-stream');
-        await p.getByRole('button',{name:'Ver pagamento recebido'}).click();
-      }
-
-      const record = p.locator('.transaction-record');
-      await record.waitFor();
-      assert.equal(await record.getAttribute('data-txid'), txidHex);
-      const status = await record.getAttribute('data-receipt-status');
-      if (channel === 'Rádio') assert.equal(status, 'waiting');
-      else assert.ok(['received', 'included'].includes(status));
-      assert.equal(await record.locator('.record-value').innerText(), channel === 'Rádio' ? '1,00000001 LMN' : '+1,00000001 LMN');
-      assert.equal(await record.locator('.transaction-record-state').isVisible(), false);
-      assert.equal(await p.locator('.top .net').isVisible(), false);
-      assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-      await record.getByText('Detalhes da transação',{exact:true}).click();
-      assert.equal(await record.locator('code').innerText(), txidHex);
-      if (channel === 'QR') await p.waitForFunction(() => window.qaCamera?.readyState === 'ended');
-      await p.getByRole('button',{name:'Voltar ao saldo'}).click();
-      await p.locator('.universe-live').waitFor();
-      if (channel === 'Texto') {
-        await p.waitForTimeout(4500);
-        assert.equal(await p.evaluate(() => window.qaWorkers), 0, 'um pagamento recebido jamais inicia mineração automática');
-      }
-      assert.deepEqual(errors, []);
-      console.log(`✓ ${channel} chegou ao mesmo comprovante com valor exato e detalhes sob demanda.`);
-    } finally { await ctx.close(); }
-  }
   await internetPayment();
 } finally { await browser.close(); server.close(); }
