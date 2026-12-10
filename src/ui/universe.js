@@ -224,31 +224,30 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const d=Math.hypot(ix,iy,iz);
     SUB_CUBES.push({ix,iy,iz,core:ix===0&&iy===0&&iz===0,dist:d,phase:(ix*1.7+iy*2.3+iz*3.1)});
   }
-  const LIGHT={x:-0.42,y:-0.68,z:0.60};
+  const LIGHT={x:-0.45,y:-0.72,z:0.53};
   function drawHole(cx,cy,size,angle,now,active){
     if(size<8)return;
     const isMobile=w<768;
-    const scale=size*(isMobile?.155:.19);
-    const t=(now||0)*.00048*(active?1.75:1);
-    const rotY=t+angle*.8,rotX=.52+Math.sin(t*.62)*.22,rotZ=Math.cos(t*.41)*.12;
+    const scale=size*(isMobile?.068:.085);
+    const t=(now||0)*.00038*(active?1.7:1);
+    const rotY=t+angle*.7,rotX=.54+Math.sin(t*.55)*.14,rotZ=Math.cos(t*.38)*.08;
     const cyR=Math.cos(rotY),syR=Math.sin(rotY),cxR=Math.cos(rotX),sxR=Math.sin(rotX),czR=Math.cos(rotZ),szR=Math.sin(rotZ);
-    const breath=reduced()?0:(.5+.5*Math.sin(t*1.1));
-    const frag=reduced()?0:(.08+.36*(breath*breath)+(active?.14:0));
+    const breath=reduced()?0:(.5+.5*Math.sin(t*1.05));
+    const frag=reduced()?0:(.02+.12*(breath*breath)+(active?.10:0));
     const faces=[];
-    const half=0.41;
+    const half=0.43;
     for(let ci=0;ci<SUB_CUBES.length;ci++){
       const c=SUB_CUBES[ci];
-      const sp=1.06+frag*(0.45+c.dist*0.42)+Math.sin(t*1.6+c.phase)*frag*0.08;
+      const sp=0.92+frag*(0.24+c.dist*0.20)+Math.sin(t*1.4+c.phase)*frag*0.04;
       const bx=c.ix*sp,by=c.iy*sp,bz=c.iz*sp;
       const pts=new Array(8);
       for(let vi=0;vi<8;vi++){
         const v=CUBE_VERTS[vi];
         const vx=bx+v[0]*half,vy=by+v[1]*half,vz=bz+v[2]*half;
-        // Rotate Y -> X -> Z
         const x1=vx*cyR-vz*syR,z1=vx*syR+vz*cyR;
         const y2=vy*cxR-z1*sxR,z2=vy*sxR+z1*cxR;
         const x3=x1*czR-y2*szR,y3=x1*szR+y2*czR;
-        const persp=5.6/(5.6-z2*.58);
+        const persp=6.4/(6.4-z2*.48);
         pts[vi]={x:x3*scale*persp,y:y3*scale*persp,z:z2,rx:x3,ry:y3,rz:z2};
       }
       for(let fi=0;fi<6;fi++){
@@ -257,31 +256,38 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
         const ux=p1.rx-p0.rx,uy=p1.ry-p0.ry,uz=p1.rz-p0.rz;
         const wx=p2.rx-p0.rx,wy=p2.ry-p0.ry,wz=p2.rz-p0.rz;
         const nx=uy*wz-uz*wy,ny=uz*wx-ux*wz,nz=ux*wy-uy*wx;
-        if(nz<=0)continue; // Backface culling
+        if(nz<=0)continue;
         const nl=Math.hypot(nx,ny,nz)||1;
-        const lum=Math.max(0.08,(nx*LIGHT.x+ny*LIGHT.y+nz*LIGHT.z)/nl*.68+.36);
+        const lum=Math.max(0.06,(nx*LIGHT.x+ny*LIGHT.y+nz*LIGHT.z)/nl*.72+.32);
         faces.push({p0,p1,p2,p3,z:(p0.z+p1.z+p2.z+p3.z)*.25,lum,gold:c.core||active});
       }
     }
     faces.sort((a,b)=>a.z-b.z);
     g.save();
     g.translate(cx,cy);
-    const glow=g.createRadialGradient(0,0,scale*.2,0,0,scale*3.2);
-    glow.addColorStop(0,active?'rgba(201,187,146,0.22)':'rgba(166,155,130,0.11)');
+    const glow=g.createRadialGradient(0,0,scale*.2,0,0,scale*2.8);
+    glow.addColorStop(0,active?'rgba(201,187,146,0.20)':'rgba(166,155,130,0.09)');
     glow.addColorStop(1,'rgba(8,10,13,0)');
-    g.fillStyle=glow;g.beginPath();g.arc(0,0,scale*3.2,0,TAU);g.fill();
+    g.fillStyle=glow;g.beginPath();g.arc(0,0,scale*2.8,0,TAU);g.fill();
     for(let i=0;i<faces.length;i++){
       const f=faces[i],l=f.lum;
-      let r,gr,b;
-      if(f.gold){r=Math.round(58+146*l);gr=Math.round(52+133*l);b=Math.round(42+98*l);}
-      else{r=Math.round(28+130*l);gr=Math.round(32+133*l);b=Math.round(36+132*l);}
+      const grad=g.createLinearGradient(f.p0.x,f.p0.y,f.p2.x,f.p2.y);
+      if(f.gold){
+        const r1=Math.round(68+150*l),g1=Math.round(60+134*l),b1=Math.round(46+98*l);
+        const r2=Math.round(42+110*l),g2=Math.round(38+98*l),b2=Math.round(30+70*l);
+        grad.addColorStop(0,`rgb(${r1},${g1},${b1})`);grad.addColorStop(1,`rgb(${r2},${g2},${b2})`);
+      }else{
+        const r1=Math.round(36+132*l),g1=Math.round(40+134*l),b1=Math.round(44+134*l);
+        const r2=Math.round(18+90*l),g2=Math.round(21+92*l),b2=Math.round(24+94*l);
+        grad.addColorStop(0,`rgb(${r1},${g1},${b1})`);grad.addColorStop(1,`rgb(${r2},${g2},${b2})`);
+      }
       g.beginPath();
       g.moveTo(f.p0.x,f.p0.y);g.lineTo(f.p1.x,f.p1.y);g.lineTo(f.p2.x,f.p2.y);g.lineTo(f.p3.x,f.p3.y);
       g.closePath();
-      g.fillStyle=`rgb(${r},${gr},${b})`;
+      g.fillStyle=grad;
       g.fill();
-      g.strokeStyle=f.gold?`rgba(220,206,168,${(0.18+l*.32).toFixed(2)})`:`rgba(210,214,218,${(0.10+l*.22).toFixed(2)})`;
-      g.lineWidth=0.75;
+      g.strokeStyle=f.gold?`rgba(225,210,172,${(0.22+l*.35).toFixed(2)})`:`rgba(200,206,212,${(0.14+l*.24).toFixed(2)})`;
+      g.lineWidth=0.65;
       g.stroke();
     }
     g.restore();
