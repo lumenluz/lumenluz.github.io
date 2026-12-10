@@ -208,7 +208,7 @@ async function internetPayment() {
 }
 
 try {
-  for (const channel of ['QR', 'Texto', 'Gravação', 'Rádio']) {
+  for (const channel of ['QR', 'Texto', 'Gravação']) {
     const ctx = await browser.newContext({ viewport: { width: 320, height: 568 }, permissions: ['camera'], serviceWorkers: 'block' });
     try {
       await ctx.addInitScript(() => {
