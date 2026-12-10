@@ -215,43 +215,74 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     for(let k=0;k<Math.round(l.stars.length*quality);k++){const st=l.stars[k],f=.25+st.z*.65,x=wrap(st.x*w+px*f,w),y=wrap(st.y*hh+py*f,hh),r=st.r*(.65+Math.min(1.2,scale)*.35);g.globalAlpha=opacity*st.a;g.fillStyle=st.z>.94?'#ddd4bc':'#c3c8ce';g.fillRect(x,y,r,r);}
     g.restore();
   }
-  const lowPower=(navigator.hardwareConcurrency||4)<=4;
-  const subCubes=[];
+  const CUBE_VERTS=[[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
+  const CUBE_FACES=[
+    [4,5,6,7],[1,0,3,2],[0,4,7,3],[5,1,2,6],[3,7,6,2],[0,1,5,4]
+  ];
+  const SUB_CUBES=[];
   for(let ix=-1;ix<=1;ix++)for(let iy=-1;iy<=1;iy++)for(let iz=-1;iz<=1;iz++){
-    subCubes.push({ix,iy,iz,core:ix===0&&iy===0&&iz===0,dist:Math.hypot(ix,iy,iz)});
+    const d=Math.hypot(ix,iy,iz);
+    SUB_CUBES.push({ix,iy,iz,core:ix===0&&iy===0&&iz===0,dist:d,phase:(ix*1.7+iy*2.3+iz*3.1)});
   }
+  const LIGHT={x:-0.42,y:-0.68,z:0.60};
   function drawHole(cx,cy,size,angle,now,active){
     if(size<8)return;
     const isMobile=w<768;
-    const base=size*(isMobile?.22:.27);
-    const t=(now||0)*.00055*(active?1.85:1);
-    const rotY=t+angle*.65,rotX=.48+Math.sin(t*.7)*.16;
-    const cyR=Math.cos(rotY),syR=Math.sin(rotY),cxR=Math.cos(rotX),sxR=Math.sin(rotX);
-    const frag=reduced()?0:(.18+.22*(.5+.5*Math.sin(t*1.15))+(active?.16:0));
+    const scale=size*(isMobile?.155:.19);
+    const t=(now||0)*.00048*(active?1.75:1);
+    const rotY=t+angle*.8,rotX=.52+Math.sin(t*.62)*.22,rotZ=Math.cos(t*.41)*.12;
+    const cyR=Math.cos(rotY),syR=Math.sin(rotY),cxR=Math.cos(rotX),sxR=Math.sin(rotX),czR=Math.cos(rotZ),szR=Math.sin(rotZ);
+    const breath=reduced()?0:(.5+.5*Math.sin(t*1.1));
+    const frag=reduced()?0:(.08+.36*(breath*breath)+(active?.14:0));
+    const faces=[];
+    const half=0.41;
+    for(let ci=0;ci<SUB_CUBES.length;ci++){
+      const c=SUB_CUBES[ci];
+      const sp=1.06+frag*(0.45+c.dist*0.42)+Math.sin(t*1.6+c.phase)*frag*0.08;
+      const bx=c.ix*sp,by=c.iy*sp,bz=c.iz*sp;
+      const pts=new Array(8);
+      for(let vi=0;vi<8;vi++){
+        const v=CUBE_VERTS[vi];
+        const vx=bx+v[0]*half,vy=by+v[1]*half,vz=bz+v[2]*half;
+        // Rotate Y -> X -> Z
+        const x1=vx*cyR-vz*syR,z1=vx*syR+vz*cyR;
+        const y2=vy*cxR-z1*sxR,z2=vy*sxR+z1*cxR;
+        const x3=x1*czR-y2*szR,y3=x1*szR+y2*czR;
+        const persp=5.6/(5.6-z2*.58);
+        pts[vi]={x:x3*scale*persp,y:y3*scale*persp,z:z2,rx:x3,ry:y3,rz:z2};
+      }
+      for(let fi=0;fi<6;fi++){
+        const f=CUBE_FACES[fi];
+        const p0=pts[f[0]],p1=pts[f[1]],p2=pts[f[2]],p3=pts[f[3]];
+        const ux=p1.rx-p0.rx,uy=p1.ry-p0.ry,uz=p1.rz-p0.rz;
+        const wx=p2.rx-p0.rx,wy=p2.ry-p0.ry,wz=p2.rz-p0.rz;
+        const nx=uy*wz-uz*wy,ny=uz*wx-ux*wz,nz=ux*wy-uy*wx;
+        if(nz<=0)continue; // Backface culling
+        const nl=Math.hypot(nx,ny,nz)||1;
+        const lum=Math.max(0.08,(nx*LIGHT.x+ny*LIGHT.y+nz*LIGHT.z)/nl*.68+.36);
+        faces.push({p0,p1,p2,p3,z:(p0.z+p1.z+p2.z+p3.z)*.25,lum,gold:c.core||active});
+      }
+    }
+    faces.sort((a,b)=>a.z-b.z);
     g.save();
     g.translate(cx,cy);
-    const glow=g.createRadialGradient(0,0,base*.12,0,0,base*1.85);
-    glow.addColorStop(0,active?'rgba(201,187,146,0.22)':'rgba(166,155,130,0.12)');
+    const glow=g.createRadialGradient(0,0,scale*.2,0,0,scale*3.2);
+    glow.addColorStop(0,active?'rgba(201,187,146,0.22)':'rgba(166,155,130,0.11)');
     glow.addColorStop(1,'rgba(8,10,13,0)');
-    g.fillStyle=glow;g.beginPath();g.arc(0,0,base*1.85,0,TAU);g.fill();
-    g.strokeStyle=active?'rgba(201,187,146,0.24)':'rgba(166,155,130,0.13)';
-    g.lineWidth=1.1;
-    g.beginPath();g.arc(0,0,base*(1.32+frag*.25),0,TAU);g.stroke();
-    g.beginPath();g.arc(0,0,base*(1.62+frag*.38),0,TAU);g.stroke();
-    const proj=subCubes.map(c=>{
-      const spread=1+frag*(.65+c.dist*.35);
-      const x0=c.ix*spread,y0=c.iy*spread,z0=c.iz*spread;
-      const x1=x0*cyR-z0*syR,z1=x0*syR+z0*cyR;
-      const y2=y0*cxR-z1*sxR,z2=y0*sxR+z1*cxR;
-      const persp=4.4/(4.4-z2*.42);
-      return {c,px:x1*base*.34*persp,py:y2*base*.34*persp,z:z2,s:base*.25*persp};
-    }).sort((a,b)=>a.z-b.z);
-    const stepCount=lowPower?2:1;
-    for(let i=0;i<proj.length;i+=stepCount){
-      const p=proj[i];
-      const texImg=cached(tiles,p.c.core||active?'blokun-core':'blokun-body',k=>texture(k,p.c.core||active),8);
-      g.globalAlpha=p.c.core?1:Math.max(.55,Math.min(1,.78+p.z*.12));
-      g.drawImage(texImg,p.px-p.s,p.py-p.s,p.s*2,p.s*2);
+    g.fillStyle=glow;g.beginPath();g.arc(0,0,scale*3.2,0,TAU);g.fill();
+    for(let i=0;i<faces.length;i++){
+      const f=faces[i],l=f.lum;
+      let r,gr,b;
+      if(f.gold){r=Math.round(58+146*l);gr=Math.round(52+133*l);b=Math.round(42+98*l);}
+      else{r=Math.round(28+130*l);gr=Math.round(32+133*l);b=Math.round(36+132*l);}
+      g.beginPath();
+      g.moveTo(f.p0.x,f.p0.y);g.lineTo(f.p1.x,f.p1.y);g.lineTo(f.p2.x,f.p2.y);g.lineTo(f.p3.x,f.p3.y);
+      g.closePath();
+      g.fillStyle=`rgb(${r},${gr},${b})`;
+      g.fill();
+      g.strokeStyle=f.gold?`rgba(220,206,168,${(0.18+l*.32).toFixed(2)})`:`rgba(210,214,218,${(0.10+l*.22).toFixed(2)})`;
+      g.lineWidth=0.75;
+      g.stroke();
     }
     g.restore();
   }
@@ -310,7 +341,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const mining=!!(miner.running&&miner.workers?.length),goal=mining?1:0;
     miningBlend=reduced()?goal:miningBlend+(goal-miningBlend)*.12;
     if(Math.abs(goal-miningBlend)<.005)miningBlend=goal;
-    const animation=(!reduced()&&(mining||Math.abs(goal-miningBlend)>.005||!!foundAt))||foundHeight!==null;
+    const animation=!reduced()||foundHeight!==null;
     if((dirty||animation)&&t-last>=32){last=t;dirty=false;draw();}
     if(dirty||moving||animation)raf=requestAnimationFrame(tick);
   }
