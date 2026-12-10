@@ -19,20 +19,19 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const {chain,wallet}=ctx;
   // The previous tab owns its callbacks. Avoid drawing detached home/mining canvases.
   miner.h={};
-  const root=h('section',{class:'universe-live','aria-label':'Universo da cadeia LUMEN'});
+  const root=h('section',{class:'universe-live','aria-label':'Universo da cadeia Blokun'});
   const canvas=h('canvas',{class:'universe-canvas',tabindex:'0','aria-label':'Universo interativo. Arraste para mover. Use a pinça, a roda do mouse ou as teclas mais e menos para mudar o zoom.'});
   const g=canvas.getContext('2d');
   const back=h('button',{class:'universe-back material-command','aria-label':'Carteira','aria-expanded':'false',title:'Carteira',onclick:()=>toggleWallet()},materialIcon('wallet',30));
   const brand=document.createElementNS('http://www.w3.org/2000/svg','svg');brand.setAttribute('viewBox','0 0 40 40');brand.setAttribute('aria-hidden','true');brand.innerHTML='<path d="M20 2 23 11 20 8 17 11Z M38 20 29 23 32 20 29 17Z M20 38 17 29 20 32 23 29Z M2 20 11 17 8 20 11 23Z" fill="#c6b79a"/><circle cx="20" cy="20" r="13" fill="none" stroke="#c6b79a" stroke-opacity=".65" stroke-width=".7"/><path d="M20 11 22 18 29 20 22 22 20 29 18 22 11 20 18 18Z" fill="#d4c7ac"/>';
-  const title=h('div',{class:'universe-wordmark'},brand,h('span',{},'LUMEN'));
-  const network=h('div',{class:'universe-network'},'Rede de teste · LMN sem valor');
-  const internet = h('button', { class: 'universe-internet material-command', type: 'button', role: 'switch', 'aria-label': 'Internet do LUMEN',
+  const title=h('div',{class:'universe-wordmark'},brand,h('span',{},'Blokun'));
+  const network=h('div',{class:'universe-network'},'Rede de teste · BLUN pós-quântico');
+  const internet = h('button', { class: 'universe-internet material-command', type: 'button', role: 'switch', 'aria-label': 'Internet do Blokun',
     onclick: () => ctx.setInternet(!ctx.net.running) }, materialIcon('internet', 27));
   const verification = h('span', { class: 'universe-verification', role: 'status' });
   const balance=h('strong',{class:'universe-balance-value'},'—');
   const pending=h('small',{class:'universe-pending'});
-  const radio = h('button', { class: 'universe-radio material-command', 'aria-label': 'Estação de rádio', onclick: () => onNavigate('radio') }, materialIcon('radio', 27));
-  const details=h('div',{class:'universe-detail',role:'status','aria-live':'polite'});
+    const details=h('div',{class:'universe-detail',role:'status','aria-live':'polite'});
   const list=h('div',{class:'universe-list'});
   const localBlocks=h('details',{class:'universe-local-blocks'},
     h('summary',{class:'product-command'},svgIcon('chain',22),h('span',{},'Blocos locais')),list);
@@ -43,11 +42,11 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   const primary=(route,name,glyph)=>h('button',{class:'material-command analog-key main-'+glyph,'aria-label':name,title:name,onclick:()=>onNavigate(route)},materialIcon(glyph,48));
   let miningBusy=false, miningError='', miningIntent=0, miningBlend=0, foundAt=0, foundId=null, foundHeight=null;
   const mine=h('button',{class:'material-command main-mine','aria-label':'Mineração','aria-pressed':'false',title:'Iniciar mineração',onclick:()=>void toggleMining()},materialIcon('pickaxe',29));
-  const tools=h('nav',{class:'universe-tools','aria-label':'Controles do Universo'},back,internet,commands,radio,mine);
-  const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},title,h('div',{class:'universe-balance'},balance,h('small',{},'LMN')),pending,network),tools,verification);
+  const tools=h('nav',{class:'universe-tools','aria-label':'Controles do Universo'},back,internet,commands,mine);
+  const top=h('header',{class:'universe-top'},h('div',{class:'universe-brand-area'},title,h('div',{class:'universe-balance'},balance,h('small',{},'BLUN')),pending,network),tools,verification);
   const mineState=h('div',{class:'universe-mine-state',role:'status','aria-live':'polite'});
   const rewardState=h('div',{class:'universe-reward-state',role:'status','aria-live':'polite'});
-  const dock=h('nav',{class:'universe-dock unified-keys','aria-label':'Comandos do LUMEN'},h('div',{class:'analog-pair'},primary('enviar','Transferir','send'),primary('receber','Receber','receive')));
+  const dock=h('nav',{class:'universe-dock unified-keys','aria-label':'Comandos do Blokun'},h('div',{class:'analog-pair'},primary('enviar','Transferir','send'),primary('receber','Receber','receive')));
   const walletContent=h('div',{class:'universe-wallet-content'});
   const walletPanel=h('section',{class:'universe-wallet',hidden:true,'aria-label':'Minha carteira'},h('header',{},materialIcon('wallet',30),h('b',{},'Minha carteira'),h('button',{class:'material-command wallet-close','aria-label':'Fechar carteira',onclick:()=>toggleWallet(false)},'×')),walletContent);
   const walletCleanup=new Set();
@@ -106,7 +105,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       const visible=filtered.slice(0,historyPage);
       const sig=JSON.stringify([b.spendable,b.incoming,b.immature,b.bonded||0,chain.height,historyTab,historyPage,transferRows.length,miningRows.length,visible.map(x=>[x.txid,x.kind,x.height,x.value,x.confirmations])]);
       if(sig===previous)return;previous=sig;
-      total.textContent=number(b.spendable/100000000)+' LMN';
+      total.textContent=number(b.spendable/100000000)+' BLUN';
       sub.textContent=[b.bonded?number(b.bonded/100000000)+' em caução':'',b.immature?number(b.immature/100000000)+' em maturação':'',b.incoming?number(b.incoming/100000000)+' pendentes':''].filter(Boolean).join(' · ');
       bondSummaryBadge.textContent=b.bonded?`${fmtLMN(b.bonded,4)} LMN ativa`:'inativa';
       const activeBonds=b.coins?.bonded||[];
@@ -129,7 +128,7 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
       if(!nodes.length)activity.replaceChildren(h('small',{class:'wallet-history-empty'},historyTab==='transferencias'?'Nenhuma transferência ainda':'Nenhum bloco minerado ainda'));
       else activity.replaceChildren(...nodes);
     }
-    walletContent.replaceChildren(h('div',{class:'wallet-summary'},total,sub),receiveAddressCard(ctx, walletCleanup),bondPanel,buildSecurity(walletCleanup),h('details',{class:'wallet-history'},h('summary',{},'Movimentações'),historyTabs,activity));paintWallet();walletCleanup.add(chain.onChange(paintWallet));
+    walletContent.replaceChildren(h('div',{class:'wallet-summary'},total,sub),receiveAddressCard(ctx, walletCleanup),buildSecurity(walletCleanup),h('details',{class:'wallet-history'},h('summary',{},'Movimentações'),historyTabs,activity));paintWallet();walletCleanup.add(chain.onChange(paintWallet));
   }
   commands.addEventListener('toggle',()=>{if(commands.open)closeWallet();else localBlocks.open=false;});
   async function toggleMining(){
@@ -151,17 +150,14 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
   root.append(canvas,top,details,mineState,rewardState,dock,walletPanel);
   cleanup.add(()=>{miningIntent++;closeWallet();});
   function refreshConnection() {
-    const overRadio = freshTipMatches(chain, ctx.radioEvidence);
-    radio.dataset.synchronized = String(overRadio);
-    radio.title = overRadio ? 'Estação de rádio · ponta verificada por escuta recente' : 'Estação de rádio · sincronização pendente';
     const overInternet = navigator.onLine && !!ctx.net.verifiedTip;
-    const message = overInternet ? 'Verificado via internet' : overRadio ? 'Verificado via rádio' : 'Sincronização pendente';
+    const message = overInternet ? 'Verificado via internet' : 'Sincronização pendente';
     if (verification.textContent !== message) verification.textContent = message;
-    verification.dataset.verified = String(overRadio || overInternet);
+    verification.dataset.verified = String(overInternet);
     internet.dataset.verified = verification.dataset.verified;
     const enabled = ctx.net.running;
     internet.setAttribute('aria-checked', String(enabled));
-    internet.title = enabled ? 'Desligar a internet do LUMEN' : 'Ligar a internet do LUMEN';
+    internet.title = enabled ? 'Desligar a internet do Blokun' : 'Ligar a internet do Blokun';
   }
   refreshConnection();
   for (const event of ['online', 'offline', 'lumen:net']) {
@@ -232,7 +228,6 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     const rotY=t+angle*.65,rotX=.48+Math.sin(t*.7)*.16;
     const cyR=Math.cos(rotY),syR=Math.sin(rotY),cxR=Math.cos(rotX),sxR=Math.sin(rotX);
     const frag=reduced()?0:(.18+.22*(.5+.5*Math.sin(t*1.15))+(active?.16:0));
-    // Ondas concêntricas sutis em âmbar fosco (identidade Blokun)
     g.save();
     g.translate(cx,cy);
     const glow=g.createRadialGradient(0,0,base*.12,0,0,base*1.85);
@@ -243,7 +238,6 @@ export function universeView(ctx, miner, onNavigate, cleanup, buildSecurity){
     g.lineWidth=1.1;
     g.beginPath();g.arc(0,0,base*(1.32+frag*.25),0,TAU);g.stroke();
     g.beginPath();g.arc(0,0,base*(1.62+frag*.38),0,TAU);g.stroke();
-    // Projeção 3D leve dos 27 sub-blocos (kostabs) com a paleta escovada de block-material.js
     const proj=subCubes.map(c=>{
       const spread=1+frag*(.65+c.dist*.35);
       const x0=c.ix*spread,y0=c.iy*spread,z0=c.iz*spread;
