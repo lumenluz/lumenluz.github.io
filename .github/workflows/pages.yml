@@ -1,6 +1,6 @@
-# Publica a versão PWA no GitHub Pages a cada push na branch main.
-# Depois: Settings → Pages → Source: "GitHub Actions".
-name: Testes e GitHub Pages
+# O projeto mudou para blokun.org (repositório lumenluz/blokun).
+# Este site agora publica só uma página de aviso (pasta aviso/) e um service worker que desliga o antigo.
+name: Aviso de mudança (GitHub Pages)
 on:
   push:
     branches: [main]
@@ -17,32 +17,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: find src -name '*.js' -not -path 'src/vendor/*' -print0 | xargs -0 -n1 node --check
-      - run: npm test
-      - run: npm run build
-      - run: npm install --no-save --package-lock=false playwright@1.56.1
-      - name: Instalar e iniciar o Chromium
-        run: |
-          npx playwright install chromium
-          if ! node --input-type=module -e 'import { chromium } from "playwright"; const browser = await chromium.launch(); await browser.close();'; then
-            npx playwright install-deps chromium
-          fi
-      - run: node tests/startup-browser.mjs
-      - run: node tests/universe-browser.mjs
-      - run: node tests/receive-channels-browser.mjs
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: universo-evidencias-publicacao
-          path: |
-            qa-universe/
-          if-no-files-found: ignore
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: dist
+          path: aviso
   deploy:
     needs: build
     runs-on: ubuntu-latest

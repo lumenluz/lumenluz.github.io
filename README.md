@@ -1,3 +1,7 @@
+> **Projeto encerrado — este é o LUMEN, versão de testes.** O projeto virou **Blokun**: site [blokun.org](https://blokun.org) · código [github.com/lumenluz/blokun](https://github.com/lumenluz/blokun). Este repositório fica só para registro histórico.
+>
+> **Archived — this is LUMEN, the old test version.** The project is now **Blokun**: [blokun.org](https://blokun.org) · [github.com/lumenluz/blokun](https://github.com/lumenluz/blokun).
+
 <div align="center">
 
 # ◉ LUMEN
